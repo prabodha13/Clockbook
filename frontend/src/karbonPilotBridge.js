@@ -1,4 +1,4 @@
-// Read-only pilot: availability and approved work metadata. No task commands or credentials.
+// Pilot: availability, approved work context, and UI-only return navigation. No credentials or direct timer commands.
 const EXTENSION_ID = "akeehdafgfimmgabjdbeelcecibbhaeh";
 const CLOCKBOOK_ORIGIN = "https://clockbook.up.railway.app";
 const PORT_NAME = "clockbook-karbon-availability-v1";
@@ -45,7 +45,26 @@ export function checkPilotLocalLease(storage, key, tabId, mode = "strict", now =
 
 export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm }) {
   let port = null, disposed = false, busy = false, lastCheck = -Infinity;
+  let formNonce = null, returnPending = null;
   let retryTimer = null, retryCount = 0;
+  function settleReturn(ok) {
+    const request = returnPending;
+    if (!request) return;
+    returnPending = null;
+    clearTimeout(request.timeout);
+    if (ok && formNonce === request.nonce) formNonce = null;
+    request.resolve(ok === true);
+  }
+  // Navigation only: the existing authenticated tab is never closed or replaced.
+  function returnToKarbon() {
+    if (disposed || !port || !formNonce || returnPending) return Promise.resolve(false);
+    const connection = port, nonce = formNonce;
+    return new Promise(resolve => {
+      returnPending = { connection, nonce, resolve, timeout: setTimeout(() => settleReturn(false), 5000) };
+      try { connection.postMessage({ type: "work-form-return", protocol: 1, nonce }); }
+      catch (_) { settleReturn(false); }
+    });
+  }
   const retryDelays = [1000, 3000, 10000];
   function cancelRetry() {
     if (retryTimer !== null) clearTimeout(retryTimer);
@@ -71,11 +90,19 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
         // Chrome may disconnect when the extension is removed or its worker stops.
         void chrome.runtime.lastError;
         if (port === connection) {
+          if (returnPending?.connection === connection) settleReturn(false);
           port = null;
           scheduleRetry();
         }
       });
       connection.onMessage.addListener(async message => {
+        if (!disposed && port === connection && returnPending?.connection === connection &&
+            message && typeof message === "object" && Object.keys(message).sort().join(",") === "nonce,ok,protocol,type" &&
+            message.type === "work-form-return-response" && message.protocol === 1 &&
+            message.nonce === returnPending.nonce && typeof message.ok === "boolean") {
+          settleReturn(message.ok);
+          return;
+        }
         const work = isWorkChallenge(message);
         const form = work && message.type === "work-form-challenge";
         if (disposed || port !== connection || (!isChallenge(message) && !work)) return;
@@ -97,6 +124,7 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
           if (after !== "ready") { reply(false, REASONS.has(after) ? after : "local_check_failed"); return; }
           if (approved) {
             if (form && (typeof openWorkForm !== "function" || openWorkForm(result.metadata, message.workKey, result.task_context) !== true)) { reply(false, "form_blocked"); return; }
+            if (form) formNonce = message.nonce;
             reply(true, "available", result.metadata);
           }
           else reply(false, result?.protocol === 1 && REASONS.has(result.reason) ? result.reason : "backend_response");
@@ -108,6 +136,8 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
   function dispose() {
     disposed = true;
     cancelRetry();
+    settleReturn(false);
+    formNonce = null;
     const connection = port;
     port = null;
     try { connection?.disconnect(); } catch (_) {}
@@ -120,5 +150,5 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
     retryCount = 0;
     connectIfNeeded();
   }
-  return { connectIfNeeded: recoverConnection, dispose };
+  return { connectIfNeeded: recoverConnection, dispose, returnToKarbon };
 }
