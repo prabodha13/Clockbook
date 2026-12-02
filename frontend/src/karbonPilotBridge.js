@@ -143,7 +143,7 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
             if (disposed || port !== connection) return;
             try { connection.postMessage({ type: "work-controls-response", protocol: 1, nonce: message.nonce, available, reason, ...(available ? { details } : {}) }); } catch (_) {}
           };
-          if (busy || performance.now() - lastCheck < 3000) { reply(false, "rate_limited"); return; }
+          if (busy || performance.now() - lastCheck < 3000) { reply(false, "local_cooldown"); return; }
           if (controlNonces.has(message.nonce)) { reply(false, "control_expired"); return; }
           const prior = controlSession;
           if (action && (!prior || prior.nonce !== message.panelNonce || prior.workKey !== message.workKey || prior.expires <= Date.now())) { reply(false, "control_expired"); return; }
@@ -197,7 +197,7 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
           try { connection.postMessage({ type: form ? "work-form-response" : work ? "work-response" : "availability-response", protocol: 1, nonce: message.nonce, available: available === true, reason, ...(work && available && validMetadata(metadata) ? { metadata } : {}) }); } catch (_) {}
         };
         // Do not turn repeated messages into a new polling/monitoring mechanism.
-        if (busy || performance.now() - lastCheck < 3000) { reply(false, "rate_limited"); return; }
+        if (busy || performance.now() - lastCheck < 3000) { reply(false, "local_cooldown"); return; }
         retryCount = 0; cancelRetry();
         busy = true; lastCheck = performance.now();
         try {
