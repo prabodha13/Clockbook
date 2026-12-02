@@ -25,7 +25,7 @@ ready=true;location.origin='https://example.invalid';bridge.connectIfNeeded();as
 location.origin='https://clockbook.up.railway.app';ready=false;bridge.connectIfNeeded();bridge.connectIfNeeded();assert.equal(connections,1);await port.onMessage.emit(challenge);assert.equal(replies.at(-1).reason,"monitoring_inactive");assert.equal(calls,0);time+=4000;ready=true;
 await port.onMessage.emit({...challenge,type:'start-timer'});await port.onMessage.emit({...challenge,extra:'x'});await port.onMessage.emit({...challenge,nonce:'bad'});assert.equal(calls,0);
 await port.onMessage.emit(challenge);assert.deepEqual(replies.at(-1),{type:'availability-response',protocol:1,nonce,available:true,reason:"available"});assert.equal(calls,1);
-await port.onMessage.emit(challenge);assert.equal(replies.at(-1).available,false);assert.equal(calls,1);
+await port.onMessage.emit(challenge);assert.equal(replies.at(-1).available,false);assert.equal(replies.at(-1).reason,"local_cooldown");assert.equal(calls,1);
 time+=4000;ready=false;await port.onMessage.emit(challenge);assert.equal(replies.at(-1).available,false);assert.equal(calls,1);
 time+=4000;ready=true;response=new Error('network failure');await port.onMessage.emit(challenge);assert.equal(replies.at(-1).available,false);assert.equal(calls,2);
 time+=4000;response={protocol:2,available:true};await port.onMessage.emit(challenge);assert.equal(replies.at(-1).available,false);
