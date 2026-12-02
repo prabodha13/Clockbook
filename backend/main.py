@@ -15,6 +15,7 @@ from io import StringIO
 from datetime import date, datetime, timezone, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.staticfiles import StaticFiles
@@ -8031,10 +8032,40 @@ def _karbon_pilot_mapping_history(db, member, work_key, client):
             models.TaskInstance.id.in_(ids[offset:offset + 500]),
         ).all()
         tasks_by_id.update({task.id: task for task in rows})
+    # A missing row is not evidence of deletion. Use the existing immutable
+    # deletion audit, scoped to this tenant, and verify the deleted owner/client.
+    # Keep all historical mapping slots; never recreate or expose a deleted task.
+    missing_ids = [m.task_id for m in mappings if m.task_id not in tasks_by_id]
+    deleted_ids = set()
+    if client:
+        for offset in range(0, len(missing_ids), 500):
+            batch = missing_ids[offset:offset + 500]
+            audits = db.query(models.AuditEvent.entity_id, models.AuditEvent.changes).filter(
+                models.AuditEvent.tenant_id == member.tenant_id,
+                models.AuditEvent.entity_type == "TaskInstance",
+                models.AuditEvent.action == "delete",
+                models.AuditEvent.entity_id.in_(batch),
+            ).all()
+            # Only check existence of previously mapped IDs. A live row in another
+            # tenant is an invalid mapping, not a deletion; never retrieve its data.
+            live_ids = {row.id for row in db.query(models.TaskInstance.id).filter(
+                models.TaskInstance.id.in_(batch),
+            ).execution_options(skip_tenant_scope=True).all()}
+            for audit in audits:
+                changes = audit.changes
+                if (audit.entity_id not in live_ids and isinstance(changes, dict) and
+                        changes.get("id") == audit.entity_id and
+                        changes.get("owner_id") == member.id and changes.get("client_id") == client.id):
+                    deleted_ids.add(audit.entity_id)
     for mapping in mappings:
         task = tasks_by_id.get(mapping.task_id)
-        if (not client or mapping.client_id != client.id or not task or
-                task.tenant_id != member.tenant_id or task.owner_id != member.id or
+        if not client or mapping.client_id != client.id:
+            blocked = True
+            continue
+        deleted = task is None and mapping.task_id in deleted_ids
+        if deleted:
+            task = SimpleNamespace(id=mapping.task_id, status="deleted")
+        elif (not task or task.tenant_id != member.tenant_id or task.owner_id != member.id or
                 task.client_id != client.id):
             blocked = True
             continue
@@ -8046,13 +8077,14 @@ def _karbon_pilot_mapping_history(db, member, work_key, client):
             continue
         generation = int(suffix) if sep else 1
         histories.setdefault(logical_slot, []).append((generation, task))
-        mapped.append({"id": task.id, "name": task.name, "status": task.status})
-    # Fail closed on gaps or unexpectedly active historical generations. Do not
-    # silently repair mappings or change the existing tombstone/ownership rules.
+        if not deleted:
+            mapped.append({"id": task.id, "name": task.name, "status": task.status})
+    # Fail closed on gaps or unexpectedly active historical generations. Only
+    # submitted or audit-confirmed deleted generations are terminal.
     for history in histories.values():
         history.sort(key=lambda row: row[0])
         if ([generation for generation, _ in history] != list(range(1, len(history) + 1)) or
-                any(task.status != "submitted" for _, task in history[:-1])):
+                any(task.status not in ("submitted", "deleted") for _, task in history[:-1])):
             blocked = True
     return mapped, histories, blocked
 
@@ -8061,7 +8093,7 @@ def _karbon_pilot_mapping_revision(member, work_key, client, histories):
     # Detect stale/replayed form submissions across a completion boundary. This
     # is an optimistic concurrency value, not an authorisation token. Do not
     # invalidate a form merely because an active timer paused or resumed.
-    rows = [(slot, generation, task.id, task.status == "submitted")
+    rows = [(slot, generation, task.id, "deleted" if task.status == "deleted" else task.status == "submitted")
             for slot, history in sorted(histories.items()) for generation, task in history]
     context = [member.tenant_id, member.id, work_key, client.id, rows]
     return hashlib.sha256(json.dumps(context, separators=(",", ":")).encode()).hexdigest()
@@ -8125,7 +8157,7 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
     revision = _karbon_pilot_mapping_revision(current_member, payload.work_key, client, histories)
     if payload.mapping_revision is not None and not hmac.compare_digest(payload.mapping_revision, revision):
         raise HTTPException(409, "ClockBook work mapping changed. Reopen the work item before creating a task.")
-    occupied = {slot for slot, history in histories.items() if history[-1][1].status != "submitted"}
+    occupied = {slot for slot, history in histories.items() if history[-1][1].status not in ("submitted", "deleted")}
     prepared = []
     for task_payload in payload.tasks:
         if (task_payload.client_id != client.id or task_payload.owner_id not in (None, current_member.id) or
@@ -8156,8 +8188,8 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
         occupied.add(slot)
         history = histories.get(slot, [])
         if history and payload.mapping_revision is None:
-            raise HTTPException(409, "Reopen the work item in the updated ClockBook before creating another task after submission.")
-        # Only a submitted predecessor permits a new instance, regardless of date.
+            raise HTTPException(409, "Reopen the work item in the updated ClockBook before creating another task after submission or deletion.")
+        # Only a submitted or audit-confirmed deleted predecessor permits a new instance, regardless of date.
         # Simultaneous requests for that successor use the same physical slot,
         # so the existing DB uniqueness constraint still rejects duplicates.
         physical_slot = slot if not history else f"{slot}{_KARBON_PILOT_CYCLE_SEPARATOR}{history[-1][0] + 1}"
