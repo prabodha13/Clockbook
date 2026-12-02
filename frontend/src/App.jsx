@@ -2547,7 +2547,18 @@ function TaskTypePeriodSettings({ taskType, onSave }) {
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null }) {
+// Reuse the active application's timer state; never calculate or store a second timer.
+function KarbonMappedTaskControls({ mappedTask, liveTask, now, onAction, disabled }) {
+  if (!liveTask || !["todo", "paused", "running"].includes(liveTask.status) || liveTask.status !== mappedTask.status) return <div className="cb-hint">Task state changed. Reopen the work item to refresh.</div>;
+  return <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "4px 0 8px" }}>
+    <span className="cb-mono">{formatHMS(elapsedSeconds(liveTask, now))}</span>
+    {(liveTask.status === "todo" || liveTask.status === "paused") && <button type="button" className="cb-btn cb-btn-sm cb-btn-primary" disabled={disabled} onClick={e => onAction(e, liveTask.id, liveTask.status === "paused" ? "resume" : "start")}>{liveTask.status === "paused" ? "Resume" : "Start"}</button>}
+    {liveTask.status === "running" && <button type="button" className="cb-btn cb-btn-sm cb-btn-ghost" disabled={disabled} onClick={e => onAction(e, liveTask.id, "pause")}>Pause</button>}
+    {(liveTask.status === "running" || liveTask.status === "paused") && <button type="button" className="cb-btn cb-btn-sm cb-btn-primary" disabled={disabled} onClick={e => onAction(e, liveTask.id, "complete")}>Complete</button>}
+  </div>;
+}
+
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null }) {
   const karbonWritable = karbonPreview?.writable === true;
   const [clientMode, setClientMode] = useState(clients.length ? "existing" : "new");
   const [clientId, setClientId] = useState(karbonPreview?.clientId || "");
@@ -2739,7 +2750,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonWritable ? "Verified client. Use the existing task or select a different subtask. New clients and other assignees are disabled in this pilot." : "Preview only. No client, task or timer can be created."} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
               <div className="cb-hint">Complete or cancel this form, then use Return to Karbon. Keep the ClockBook browser tab open.</div>
               {karbonPreview.mappingBlocked && <div className="cb-error">A previous mapping has changed or is unavailable. Review it in ClockBook; no duplicate will be created.</div>}
-              {!!karbonPreview.mappedTasks?.some(t => t.status !== "submitted") && <div style={{ marginTop: 8 }}><strong>Existing ClockBook tasks</strong>{karbonPreview.mappedTasks.filter(t => t.status !== "submitted").map(t => <div key={t.id}>{t.name} ({t.status})</div>)}<button type="button" className="cb-btn cb-btn-ghost" onClick={onKarbonExisting}>Open dashboard</button></div>}
+              {!!karbonPreview.mappedTasks?.some(t => t.status !== "submitted") && <div style={{ marginTop: 8 }}><strong>Existing ClockBook tasks</strong>{karbonPreview.mappedTasks.filter(t => t.status !== "submitted").map(t => <div key={t.id} style={{ marginTop: 6 }}><div>{t.name} ({t.status})</div>{karbonWritable && onKarbonTaskAction && <KarbonMappedTaskControls mappedTask={t} liveTask={karbonLiveTasks.find(task => task.id === t.id)} now={karbonNow} onAction={onKarbonTaskAction} disabled={busy} />}</div>)}<button type="button" className="cb-btn cb-btn-ghost" onClick={onKarbonExisting}>Open dashboard</button></div>}
               {!!karbonPreview.mappedTasks?.some(t => t.status === "submitted") && <details style={{ marginTop: 8 }}><summary>Submitted task history ({karbonPreview.mappedTasks.filter(t => t.status === "submitted").length})</summary>{karbonPreview.mappedTasks.filter(t => t.status === "submitted").map(t => <div key={t.id}>{t.name} (submitted)</div>)}<div className="cb-hint">Submitted tasks remain unchanged. You may create a new task for the same work item if no matching unfinished task exists.</div></details>}
             </div>}
             <div className="cb-field" data-tour="new-task-client">
@@ -12498,6 +12509,7 @@ export default function App() {
   const karbonFormOpenRef = useRef(null);
   const karbonLocalStatusRef = useRef(null);
   const karbonFormActionRef = useRef(null);
+  const karbonControlsRef = useRef(null);
   const karbonFormSubmitBusyRef = useRef(false);
   const [birthdayPreview, setBirthdayPreview] = useState(false);
   const [seasonalPreview, setSeasonalPreview] = useState(null);
@@ -12895,7 +12907,10 @@ export default function App() {
       try {
         await api.sendInstanceHeartbeat();
         // Reconnect only on the existing successful heartbeat; never create another heartbeat.
-        if (!cancelled) karbonPilotBridgeRef.current?.connectIfNeeded();
+        if (!cancelled) {
+          karbonPilotBridgeRef.current?.connectIfNeeded();
+          karbonPilotBridgeRef.current?.publishControls();
+        }
       } catch (_) { /* normal auth handling deals with revoked sessions */ }
     };
     send();
@@ -13343,6 +13358,8 @@ export default function App() {
     const bridge = createKarbonPilotBridge({
       localStatus,
       openWorkForm: (metadata, workKey, taskContext) => karbonFormOpenRef.current?.(metadata, workKey, taskContext) === true,
+      readControls: (...args) => karbonControlsRef.current?.read(...args),
+      runControlAction: (...args) => karbonControlsRef.current?.act(...args),
       checkServer: async (workKey) => {
         // Only inspect existing permission; never request permission from the extension.
         const permission = await navigator.permissions?.query({ name: "idle-detection" });
@@ -14691,8 +14708,112 @@ export default function App() {
   karbonFormActionRef.current = {
     context: karbonFormPreview,
     ready: !karbonFormBlocked && !sleepAlertRef.current && !idleNoTrackAlertRef.current && !timerActionPendingRef.current && forgotToTrackGapMsRef.current == null,
-    memberId: currentUser?.id, workspaceId: activeWorkspaceId, requestStart,
+    memberId: currentUser?.id, workspaceId: activeWorkspaceId, requestStart, pauseTask, setCompletingTask,
   };
+  function karbonControlsClient(metadata) {
+    if (metadata?.match !== "matched" || !metadata.client_code) return null;
+    const matched = clients.filter(c => String(c.code || "").trim().toUpperCase() === metadata.client_code && c.name === metadata.clockbook_client_name);
+    return matched.length === 1 ? matched[0] : null;
+  }
+  function readKarbonControls(metadata, workKey, context) {
+    if (karbonFormBlocked || karbonFormPreview || sleepAlertRef.current || forgotToTrackGapMsRef.current != null || document.querySelector(".cb-overlay")) return null;
+    const client = karbonControlsClient(metadata);
+    const asOf = Date.now();
+    if (!client || context?.writable !== true || context.mapping_blocked) return { tasks: [], writable: false, asOf };
+    const mapped = Array.isArray(context.mapped_tasks) ? context.mapped_tasks.filter(t => t.status !== "submitted") : [];
+    if (mapped.length > 50) return null;
+    const rows = [];
+    for (const entry of mapped) {
+      const task = tasks.find(t => t.id === entry.id && t.owner_id === currentUser.id && t.client_id === client.id);
+      if (!task || !["todo", "paused", "running", "submitted"].includes(task.status)) return null;
+      rows.push({ id: task.id, name: task.name, status: task.status, elapsed: Math.floor(elapsedSeconds(task, asOf + clockOffsetRef.current)) });
+    }
+    return { tasks: rows, writable: !timerActionPendingRef.current && !karbonFormSubmitBusyRef.current, asOf };
+  }
+  async function runKarbonControlAction(metadata, workKey, context, request, isCurrent) {
+    const token = getToken(), memberId = currentUser?.id, workspaceId = activeWorkspaceId;
+    const client = karbonControlsClient(metadata);
+    const valid = () => {
+      const live = karbonControlsRef.current;
+      return !!token && !!client && isCurrent() && getToken() === token && live?.memberId === memberId && live?.workspaceId === workspaceId && live.ready &&
+        !timerActionPendingRef.current && !sleepAlertRef.current && !idleNoTrackAlertRef.current && forgotToTrackGapMsRef.current == null && !document.querySelector(".cb-overlay");
+    };
+    if (!valid() || karbonFormSubmitBusyRef.current || context?.writable !== true || context.mapping_blocked || !context.mapped_tasks?.some(t => t.id === request.taskId && t.status === request.expectedStatus)) return false;
+    const permitted = request.action === "start" ? request.expectedStatus === "todo" : request.action === "resume" ? request.expectedStatus === "paused" : request.action === "pause" ? request.expectedStatus === "running" : request.action === "complete" && ["running", "paused"].includes(request.expectedStatus);
+    if (!permitted) return false;
+    karbonFormSubmitBusyRef.current = true;
+    try {
+      const freshTasks = await api.getTasksForTimerReconcile();
+      const task = freshTasks.find(t => t.id === request.taskId && t.owner_id === memberId && t.client_id === client.id && t.status === request.expectedStatus);
+      const permission = await navigator.permissions?.query({ name: "idle-detection" });
+      if (!task || permission?.state !== "granted" || !valid()) return false;
+      const live = karbonFormActionRef.current;
+      setTasks(freshTasks);
+      if (request.action === "complete") {
+        setKarbonReturnAvailable(true); setView("dashboard"); live.setCompletingTask(task); return "form";
+      }
+      if (request.action === "pause") { await live.pauseTask(task.id); return "requested"; }
+      // Never trigger a browser permission prompt without a genuine app gesture.
+      if ("Notification" in window && Notification.permission === "default" && !(task.tracks_number_label && task.start_count == null)) {
+        return karbonFormOpenRef.current?.(metadata, workKey, context) === true ? "form" : false;
+      }
+      const needsCount = !!task.tracks_number_label && task.start_count == null;
+      if (needsCount) { setKarbonReturnAvailable(true); setView("dashboard"); }
+      live.requestStart(task);
+      return needsCount ? "form" : "requested";
+    } catch (_) { return false; }
+    finally { karbonFormSubmitBusyRef.current = false; }
+  }
+  karbonControlsRef.current = {
+    memberId: currentUser?.id, workspaceId: activeWorkspaceId,
+    ready: !karbonFormBlocked && !karbonFormPreview,
+    read: readKarbonControls, act: runKarbonControlAction,
+  };
+  useEffect(() => {
+    karbonPilotBridgeRef.current?.publishControls();
+  }, [tasks, karbonFormBlocked, karbonFormPreview, timerActionPending, currentUser?.id, activeWorkspaceId]);
+
+  // The employee explicitly clicks a control in the authenticated ClockBook form.
+  // Recheck the approved work context and fetch the authoritative task before using
+  // the unchanged dashboard operations. No external timer command is accepted.
+  async function actOnKarbonMappedTask(event, taskId, action) {
+    if (!event?.nativeEvent?.isTrusted || !["start", "resume", "pause", "complete"].includes(action)) return;
+    const ctx = karbonFormPreview, token = getToken();
+    const expected = { start: "todo", resume: "paused", pause: "running" }[action];
+    const statusAllowed = status => action === "complete" ? ["paused", "running"].includes(status) : status === expected;
+    const valid = () => {
+      const live = karbonFormActionRef.current;
+      return !!token && !!ctx?.writable && live?.context === ctx && live.ready && ctx.expires > Date.now() &&
+        live.memberId === ctx.memberId && live.workspaceId === ctx.workspaceId && getToken() === token &&
+        karbonLocalStatusRef.current?.("strict") === "ready";
+    };
+    if (!valid() || karbonFormSubmitBusyRef.current || !ctx.mappedTasks.some(t => t.id === taskId && statusAllowed(t.status))) return;
+    karbonFormSubmitBusyRef.current = true;
+    try {
+      const permission = await navigator.permissions?.query({ name: "idle-detection" });
+      if (permission?.state !== "granted" || !valid()) throw new Error("ClockBook is no longer ready. Reopen the work item.");
+      const result = await api.checkKarbonPilotTaskContext(ctx.workKey);
+      const freshContext = result?.task_context;
+      if (result?.protocol !== 1 || result.available !== true || result.reason !== "available" ||
+          freshContext?.writable !== true || freshContext.mapping_blocked ||
+          freshContext.mapping_revision !== ctx.mappingRevision ||
+          !freshContext.mapped_tasks?.some(t => t.id === taskId && statusAllowed(t.status)) || !valid())
+        throw new Error("Work item or task state changed. Reopen the work item.");
+      const freshTasks = await api.getTasksForTimerReconcile();
+      const task = freshTasks.find(t => t.id === taskId && t.owner_id === ctx.memberId && t.client_id === ctx.clientId && statusAllowed(t.status));
+      const currentPermission = await navigator.permissions?.query({ name: "idle-detection" });
+      if (!task || currentPermission?.state !== "granted" || !valid()) throw new Error("Task state changed or ClockBook is unavailable. Reopen the work item.");
+      const live = karbonFormActionRef.current;
+      setTasks(freshTasks);
+      setKarbonFormPreview(prev => prev === ctx ? null : prev);
+      setView("dashboard");
+      if (action === "pause") await live.pauseTask(task.id);
+      else if (action === "complete") live.setCompletingTask(task);
+      else live.requestStart(task);
+    } catch (err) {
+      if (getToken() === token && karbonFormActionRef.current?.workspaceId === ctx.workspaceId) showToast(err.message || "Task action unavailable.", true);
+    } finally { karbonFormSubmitBusyRef.current = false; }
+  }
   async function createKarbonTasks(payloads, startImmediately) {
     const ctx = karbonFormPreview;
     const submitToken = getToken();
@@ -15078,6 +15199,8 @@ export default function App() {
           karbonPreview={karbonFormPreview} onClose={() => setKarbonFormPreview(null)}
           onCreate={createKarbonTasks}
           onKarbonExisting={() => { setKarbonFormPreview(null); setView("dashboard"); }}
+          karbonLiveTasks={tasks.filter(t => t.owner_id === currentUser.id && t.client_id === karbonFormPreview.clientId)}
+          karbonNow={now} onKarbonTaskAction={actOnKarbonMappedTask}
           onAddClient={async () => { throw new Error("Karbon pilot cannot create clients"); }}
         />
       )}
