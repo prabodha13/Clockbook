@@ -207,3 +207,23 @@ def test_invariant_diagnostics_detects_bad_segments_without_repairing():
         assert t.segments[0]["end"] == "2026-01-01T10:00:00Z"
     finally:
         s.close()
+
+
+def test_delayed_inactivity_pause_cannot_close_a_new_timer_segment():
+    s, member, client = seed("tenant_inactivity_pause_guard", "inactivityguard")
+    try:
+        t = make_task(s, member, client, "Guarded pause")
+        main.start_task(t.id, schemas.TaskStart(), current_member=member, db=s)
+        old_start = t.segments[-1]["start"]
+        main.pause_task(t.id, schemas.TaskPause(), current_member=member, db=s)
+        main.start_task(t.id, schemas.TaskStart(), current_member=member, db=s)
+        new_start = t.segments[-1]["start"]
+        assert new_start != old_start
+        with pytest.raises(HTTPException) as exc:
+            main.pause_task(t.id, schemas.TaskPause(expected_segment_start=old_start), current_member=member, db=s)
+        assert exc.value.status_code == 409
+        assert t.status == "running" and not t.segments[-1].get("end")
+        main.pause_task(t.id, schemas.TaskPause(expected_segment_start=new_start), current_member=member, db=s)
+        assert t.status == "paused" and t.segments[-1]["end"]
+    finally:
+        s.close()

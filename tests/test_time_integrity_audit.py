@@ -563,3 +563,94 @@ def test_tracked_total_diagnostic_preserves_missing_browser_segment_evidence():
         assert diagnostic.task_differences[0].segment_differences[0].issue == "missing_in_browser"
     finally:
         s.close()
+
+
+def test_submitted_reduction_releases_automatic_time_without_rewriting_segments():
+    s = database.SessionLocal()
+    try:
+        tenant = _tenant(s, "tenant_time_integrity_reduction")
+        member = _member(s, tenant.id, "reduction@example.com")
+        s.info["actor_member_id"] = member.id
+        client = _client(s, "Reduction Client")
+        day = datetime(2026, 11, 17)
+        segments = [{"start": "2026-11-17T09:00:00Z", "end": "2026-11-17T17:00:00Z"}]
+        task = models.TaskInstance(client_id=client.id, client_name=client.name, name="Reduced task",
+            owner_id=member.id, status="submitted", segments=segments,
+            submitted_at=day.replace(hour=17), adjusted_seconds=440 * 60)
+        s.add(task)
+        s.commit()
+        assert main._time_integrity_segment_totals(s, member, day.date(), day.replace(hour=17, minute=1)) == pytest.approx((440 * 60, 0))
+        assert main._time_integrity_segment_totals(s, member, day.date(), day.replace(hour=16)) == pytest.approx((420 * 60, 0))
+        assert task.segments == segments
+        task.adjusted_seconds = 500 * 60
+        s.commit()
+        assert main._time_integrity_segment_totals(s, member, day.date(), day.replace(hour=17, minute=1)) == pytest.approx((480 * 60, 0))
+    finally:
+        s.close()
+
+
+def test_multiday_reduction_is_released_only_on_selected_work_date():
+    s = database.SessionLocal()
+    try:
+        tenant = _tenant(s, "tenant_reduction_by_date")
+        member = _member(s, tenant.id, "reduction-date@example.com")
+        s.info["actor_member_id"] = member.id
+        client = _client(s, "Date Reduction Client")
+        segments = [
+            {"start": "2026-11-16T09:00:00Z", "end": "2026-11-16T13:00:00Z"},
+            {"start": "2026-11-17T09:00:00Z", "end": "2026-11-17T11:00:00Z"},
+            {"start": "2026-11-18T09:00:00Z", "end": "2026-11-18T11:00:00Z"},
+            {"start": "2026-11-18T11:00:00Z", "end": "2026-11-18T11:30:00Z", "source": "forgotten_time_recovery"},
+        ]
+        task = models.TaskInstance(client_id=client.id, client_name=client.name, name="Multiday task",
+            owner_id=member.id, status="paused", segments=segments)
+        s.add(task)
+        s.commit()
+        task_id = task.id
+        selected = datetime(2026, 11, 18).date()
+        for payload in [schemas.TaskSubmit(adjusted_seconds=7.5 * 3600),
+                        schemas.TaskSubmit(adjusted_seconds=7.5 * 3600, reduction_work_date="2026-11-19"),
+                        schemas.TaskSubmit(adjusted_seconds=6 * 3600, reduction_work_date=selected)]:
+            with pytest.raises(HTTPException) as err:
+                main.submit_task(task_id, payload, current_member=member, db=s)
+            assert err.value.status_code == 400
+            s.rollback()
+        submitted = main.submit_task(task_id, schemas.TaskSubmit(adjusted_seconds=7.5 * 3600,
+            reduction_work_date=selected), current_member=member, db=s)
+        assert submitted.reduction_work_date == selected
+        assert submitted.segments == segments
+        as_of = submitted.submitted_at + timedelta(seconds=1)
+        assert main._time_integrity_segment_totals(s, member, datetime(2026, 11, 16).date(), as_of) == pytest.approx((14400, 0))
+        assert main._time_integrity_segment_totals(s, member, datetime(2026, 11, 17).date(), as_of) == pytest.approx((7200, 0))
+        assert main._time_integrity_segment_totals(s, member, selected, as_of) == pytest.approx((3600, 1800))
+        audit = s.query(models.TimeIntegrityAuditEntry).filter_by(task_id=task_id).one()
+        assert audit.work_date == selected
+        assert audit.manual_duration_seconds == 0
+        # Historical multi-day reductions without attribution are never guessed.
+        submitted.reduction_work_date = None
+        s.commit()
+        assert main._time_integrity_segment_totals(s, member, selected, as_of) == pytest.approx((7200, 1800))
+    finally:
+        s.close()
+
+
+def test_reduction_work_date_uses_member_timezone_across_midnight():
+    s = database.SessionLocal()
+    try:
+        tenant = _tenant(s, "tenant_reduction_local_midnight")
+        member = _member(s, tenant.id, "reduction-midnight@example.com", timezone_name="Asia/Colombo")
+        s.info["actor_member_id"] = member.id
+        client = _client(s, "Midnight Client")
+        task = models.TaskInstance(client_id=client.id, client_name=client.name, name="Cross midnight",
+            owner_id=member.id, status="paused", segments=[
+                {"start": "2026-11-17T18:00:00Z", "end": "2026-11-17T19:00:00Z"}])
+        s.add(task)
+        s.commit()
+        selected = datetime(2026, 11, 18).date()
+        submitted = main.submit_task(task.id, schemas.TaskSubmit(adjusted_seconds=2700,
+            reduction_work_date=selected), current_member=member, db=s)
+        as_of = submitted.submitted_at + timedelta(seconds=1)
+        assert main._time_integrity_segment_totals(s, member, datetime(2026, 11, 17).date(), as_of) == pytest.approx((1800, 0))
+        assert main._time_integrity_segment_totals(s, member, selected, as_of) == pytest.approx((900, 0))
+    finally:
+        s.close()
