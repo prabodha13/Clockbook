@@ -234,13 +234,29 @@ def test_concurrent_pilot_requests_cannot_create_duplicate(pilot):
     assert pilot.counts()==(1,1)
 
 
-def test_pilot_respects_rate_limit(pilot):
-    for _ in range(3):
-        assert pilot.context().status_code==200
-    # Each metadata request uses two existing availability checks. Exhausting
-    # the six-check budget fails closed without creating a task.
-    r=pilot.create([pilot.base]); assert r.status_code==429, r.text
-    assert pilot.counts()==(0,0)
+def test_pilot_respects_rate_limit(pilot, monkeypatch):
+    # Freeze the fixed-window clock so the test cannot cross a minute boundary.
+    fixed = datetime.utcnow()
+    class FixedDatetime(datetime):
+        @classmethod
+        def utcnow(cls):
+            return fixed
+    monkeypatch.setattr(main, 'datetime', FixedDatetime)
+    path = '/api/auth/karbon-pilot-availability'
+    for _ in range(6):
+        assert pilot.api.get(path, headers=pilot.headers).status_code == 200
+    assert pilot.api.get(path, headers=pilot.headers).status_code == 429
+    # Exhausting availability must not exhaust work context or creation.
+    for _ in range(11):
+        r = pilot.context(); assert r.status_code == 200 and r.json()['available'], r.text
+    r = pilot.create([pilot.base]); assert r.status_code == 201, r.text
+    assert pilot.counts() == (1, 1)
+    # Work requests remain bounded, including creation; no upstream calls after limit.
+    r = pilot.context(); assert r.status_code == 429, r.text
+    assert int(r.headers['Retry-After']) > 0
+    assert pilot.create([pilot.base]).status_code == 429
+    assert len(pilot.calls) == 12
+    assert pilot.counts() == (1, 1)
 
 
 def test_additive_mapping_migration_preserves_existing_tasks(tmp_path, monkeypatch):
