@@ -15,6 +15,19 @@ const REASONS = new Set(["pilot_disabled", "not_authorised", "session_binding", 
 
 export function createKarbonPilotBridge({ localStatus, checkServer }) {
   let port = null, disposed = false, busy = false, lastCheck = -Infinity;
+  let retryTimer = null, retryCount = 0;
+  const retryDelays = [1000, 3000, 10000];
+  function cancelRetry() {
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  function scheduleRetry() {
+    if (disposed || port || retryTimer !== null || retryCount >= retryDelays.length) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      connectIfNeeded();
+    }, retryDelays[retryCount++]);
+  }
   function connectIfNeeded() {
     if (disposed || port || window.top !== window || location.origin !== CLOCKBOOK_ORIGIN ||
         location.pathname !== "/" || location.search || location.hash ||
@@ -27,7 +40,10 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
       connection.onDisconnect.addListener(() => {
         // Chrome may disconnect when the extension is removed or its worker stops.
         void chrome.runtime.lastError;
-        if (port === connection) port = null;
+        if (port === connection) {
+          port = null;
+          scheduleRetry();
+        }
       });
       connection.onMessage.addListener(async message => {
         if (disposed || port !== connection || !isChallenge(message)) return;
@@ -37,6 +53,7 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
         };
         // Do not turn repeated messages into a new polling/monitoring mechanism.
         if (busy || performance.now() - lastCheck < 3000) { reply(false, "rate_limited"); return; }
+        retryCount = 0; cancelRetry();
         busy = true; lastCheck = performance.now();
         try {
           const status = localStatus();
@@ -49,13 +66,22 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
         } catch (err) { reply(false, err?.status === 401 ? "session_rejected" : err?.status === 429 ? "rate_limited" : "backend_error"); }
         finally { busy = false; }
       });
-    } catch (_) { port = null; }
+    } catch (_) { port = null; scheduleRetry(); }
   }
   function dispose() {
     disposed = true;
+    cancelRetry();
     const connection = port;
     port = null;
     try { connection?.disconnect(); } catch (_) {}
   }
-  return { connectIfNeeded, dispose };
+  // Existing heartbeat and genuine lifecycle events may recover a disconnected port.
+  // No keepalive messages or additional server requests are sent.
+  function recoverConnection() {
+    if (disposed || port) return;
+    cancelRetry();
+    retryCount = 0;
+    connectIfNeeded();
+  }
+  return { connectIfNeeded: recoverConnection, dispose };
 }

@@ -13336,7 +13336,15 @@ export default function App() {
     });
     karbonPilotBridgeRef.current = bridge;
     bridge.connectIfNeeded();
+    const recoverBridge = () => bridge.connectIfNeeded();
+    const onBridgeVisible = () => { if (!document.hidden) recoverBridge(); };
+    window.addEventListener("online", recoverBridge);
+    window.addEventListener("pageshow", recoverBridge);
+    document.addEventListener("visibilitychange", onBridgeVisible);
     return () => {
+      window.removeEventListener("online", recoverBridge);
+      window.removeEventListener("pageshow", recoverBridge);
+      document.removeEventListener("visibilitychange", onBridgeVisible);
       bridge.dispose();
       if (karbonPilotBridgeRef.current === bridge) karbonPilotBridgeRef.current = null;
     };
