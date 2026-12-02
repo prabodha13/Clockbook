@@ -8004,6 +8004,62 @@ def _karbon_pilot_mappings(db, member, work_key):
     ).all()
 
 
+# Existing physical-slot uniqueness stays in place. Generation 1 uses the
+# original slot (including all v0.5.1 records); later generations have a
+# reserved suffix. No submitted task or historical mapping is ever updated.
+_KARBON_PILOT_CYCLE_SEPARATOR = "|cycle|"
+
+
+def _karbon_pilot_mapping_history(db, member, work_key, client):
+    mapped, histories, blocked = [], {}, False
+    mappings = _karbon_pilot_mappings(db, member, work_key)
+    # Historical generations may accumulate on recurring work. Load only the
+    # necessary task metadata, in batches, not full timer segment histories.
+    tasks_by_id = {}
+    ids = [mapping.task_id for mapping in mappings]
+    for offset in range(0, len(ids), 500):
+        rows = db.query(models.TaskInstance.id, models.TaskInstance.name, models.TaskInstance.status,
+                        models.TaskInstance.tenant_id, models.TaskInstance.owner_id, models.TaskInstance.client_id).filter(
+            models.TaskInstance.tenant_id == member.tenant_id,
+            models.TaskInstance.id.in_(ids[offset:offset + 500]),
+        ).all()
+        tasks_by_id.update({task.id: task for task in rows})
+    for mapping in mappings:
+        task = tasks_by_id.get(mapping.task_id)
+        if (not client or mapping.client_id != client.id or not task or
+                task.tenant_id != member.tenant_id or task.owner_id != member.id or
+                task.client_id != client.id):
+            blocked = True
+            continue
+        logical_slot, sep, suffix = mapping.slot.partition(_KARBON_PILOT_CYCLE_SEPARATOR)
+        if (not logical_slot.startswith(("template:", "custom:")) or
+                (sep and (not suffix.isascii() or not suffix.isdecimal() or
+                          len(suffix) > 9 or int(suffix) < 2 or str(int(suffix)) != suffix))):
+            blocked = True
+            continue
+        generation = int(suffix) if sep else 1
+        histories.setdefault(logical_slot, []).append((generation, task))
+        mapped.append({"id": task.id, "name": task.name, "status": task.status})
+    # Fail closed on gaps or unexpectedly active historical generations. Do not
+    # silently repair mappings or change the existing tombstone/ownership rules.
+    for history in histories.values():
+        history.sort(key=lambda row: row[0])
+        if ([generation for generation, _ in history] != list(range(1, len(history) + 1)) or
+                any(task.status != "submitted" for _, task in history[:-1])):
+            blocked = True
+    return mapped, histories, blocked
+
+
+def _karbon_pilot_mapping_revision(member, work_key, client, histories):
+    # Detect stale/replayed form submissions across a completion boundary. This
+    # is an optimistic concurrency value, not an authorisation token. Do not
+    # invalidate a form merely because an active timer paused or resumed.
+    rows = [(slot, generation, task.id, task.status == "submitted")
+            for slot, history in sorted(histories.items()) for generation, task in history]
+    context = [member.tenant_id, member.id, work_key, client.id, rows]
+    return hashlib.sha256(json.dumps(context, separators=(",", ":")).encode()).hexdigest()
+
+
 @app.post("/api/auth/karbon-pilot-task-context", include_in_schema=False)
 def karbon_pilot_task_context(payload: schemas.KarbonPilotWorkLookup,
                               current_member: models.Member = Depends(get_current_member),
@@ -8015,19 +8071,10 @@ def karbon_pilot_task_context(payload: schemas.KarbonPilotWorkLookup,
     if not result.get("available"):
         return response
     client = _karbon_pilot_match_client(db, current_member, result["metadata"])
-    mappings = _karbon_pilot_mappings(db, current_member, payload.work_key)
-    mapped = []
-    blocked = False
-    for mapping in mappings:
-        task = db.get(models.TaskInstance, mapping.task_id)
-        if (not client or mapping.client_id != client.id or not task or
-                task.tenant_id != current_member.tenant_id or task.owner_id != current_member.id or
-                task.client_id != client.id):
-            blocked = True
-            continue
-        mapped.append({"id": task.id, "name": task.name, "status": task.status})
+    mapped, histories, blocked = _karbon_pilot_mapping_history(db, current_member, payload.work_key, client)
     result["task_context"] = {"writable": bool(_karbon_pilot_creation_enabled() and client and not blocked),
-                              "mapped_tasks": mapped, "mapping_blocked": blocked}
+                              "mapped_tasks": mapped, "mapping_blocked": blocked,
+                              "mapping_revision": _karbon_pilot_mapping_revision(current_member, payload.work_key, client, histories) if client and not blocked else None}
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -8065,13 +8112,13 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
     client = _karbon_pilot_match_client(db, current_member, metadata)
     if not client:
         raise HTTPException(409, "An exact verified existing client match is required for this pilot")
-    mappings = _karbon_pilot_mappings(db, current_member, payload.work_key)
-    for mapping in mappings:
-        task = db.get(models.TaskInstance, mapping.task_id)
-        if (mapping.client_id != client.id or not task or task.tenant_id != current_member.tenant_id or
-                task.owner_id != current_member.id or task.client_id != client.id):
-            raise HTTPException(409, "An existing mapping has changed or is unavailable. Do not recreate it; review in ClockBook.")
-    occupied = {m.slot for m in mappings}
+    _, histories, blocked = _karbon_pilot_mapping_history(db, current_member, payload.work_key, client)
+    if blocked:
+        raise HTTPException(409, "An existing mapping has changed or is unavailable. Do not recreate it; review in ClockBook.")
+    revision = _karbon_pilot_mapping_revision(current_member, payload.work_key, client, histories)
+    if payload.mapping_revision is not None and not hmac.compare_digest(payload.mapping_revision, revision):
+        raise HTTPException(409, "ClockBook work mapping changed. Reopen the work item before creating a task.")
+    occupied = {slot for slot, history in histories.items() if history[-1][1].status != "submitted"}
     prepared = []
     for task_payload in payload.tasks:
         if (task_payload.client_id != client.id or task_payload.owner_id not in (None, current_member.id) or
@@ -8095,10 +8142,19 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
                 raise HTTPException(400, "Select a valid task type")
             slot = f"custom:{task_type.id}"
             task_payload = task_payload.model_copy(update={"name": metadata["title"].strip()})
+        if _KARBON_PILOT_CYCLE_SEPARATOR in slot:
+            raise HTTPException(409, "Invalid task mapping slot; review in ClockBook.")
         if slot in occupied:
             raise HTTPException(409, "This work item already has that ClockBook task. Open the existing task on your dashboard.")
         occupied.add(slot)
-        prepared.append((slot, task_payload))
+        history = histories.get(slot, [])
+        if history and payload.mapping_revision is None:
+            raise HTTPException(409, "Reopen the work item in the updated ClockBook before creating another task after submission.")
+        # Only a submitted predecessor permits a new instance, regardless of date.
+        # Simultaneous requests for that successor use the same physical slot,
+        # so the existing DB uniqueness constraint still rejects duplicates.
+        physical_slot = slot if not history else f"{slot}{_KARBON_PILOT_CYCLE_SEPARATOR}{history[-1][0] + 1}"
+        prepared.append((physical_slot, task_payload))
     try:
         created = []
         for slot, task_payload in prepared:

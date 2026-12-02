@@ -514,6 +514,9 @@ class TaskCreate(BaseModel):
 
 class KarbonPilotTaskCreate(KarbonPilotWorkLookup):
     tasks: List[TaskCreate] = Field(min_length=1, max_length=20)
+    # A fresh task-context revision is mandatory for a successor of a submitted
+    # task. Optional for initial creations by older pilot clients.
+    mapping_revision: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class TaskPause(BaseModel):
