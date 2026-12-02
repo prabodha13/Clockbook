@@ -1441,9 +1441,8 @@ def instance_heartbeat(current_member: models.Member = Depends(get_current_membe
     return {"ok": True}
 
 
-@app.get("/api/auth/karbon-pilot-availability", include_in_schema=False)
-def karbon_pilot_availability(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    """Read-only pilot gate. Never renew a session or authorise a timer operation."""
+def _karbon_pilot_availability_gate(current_member: models.Member, db: Session, *, charge_availability: bool = False):
+    """Read-only pilot gate; internal rechecks do not consume a public request budget."""
     def result(available=False, reason="not_ready"):
         return JSONResponse({"protocol": 1, "available": bool(available), "reason": reason}, headers={"Cache-Control": "no-store"})
 
@@ -1458,7 +1457,8 @@ def karbon_pilot_availability(current_member: models.Member = Depends(get_curren
     if not token or not instance_id:
         return result(reason="session_binding")
     # Reuse the existing shared, database-backed limiter. No client-supplied identity.
-    _enforce_rate_limit(db, f"karbon-pilot-availability:{current_member.tenant_id}:{current_member.id}", 6, 60)
+    if charge_availability:
+        _enforce_rate_limit(db, f"karbon-pilot-availability:{current_member.tenant_id}:{current_member.id}", 6, 60)
     session = db.query(models.Session).filter(
         models.Session.token == token,
         models.Session.tenant_id == current_member.tenant_id,
@@ -1468,6 +1468,12 @@ def karbon_pilot_availability(current_member: models.Member = Depends(get_curren
         return result(reason="session_binding")
     age = (datetime.utcnow() - session.last_seen_at).total_seconds()
     return result(True, "available") if 0 <= age <= 75 else result(reason="stale_heartbeat")
+
+
+@app.get("/api/auth/karbon-pilot-availability", include_in_schema=False)
+def karbon_pilot_availability(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Public availability requests retain their original per-member limit."""
+    return _karbon_pilot_availability_gate(current_member, db, charge_availability=True)
 
 
 @app.get("/api/auth/workspaces")
@@ -7923,8 +7929,8 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
             response["metadata"] = metadata
         return JSONResponse(response, headers={"Cache-Control": "no-store"})
 
-    # Reuse the existing availability gate without changing its behaviour.
-    gate = karbon_pilot_availability(current_member, db)
+    # Work requests have their own budgets; retain both fresh session checks.
+    gate = _karbon_pilot_availability_gate(current_member, db)
     decision = json.loads(gate.body)
     if not decision.get("available"):
         return gate
@@ -7934,6 +7940,7 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
     pair = f"{current_member.tenant_id}:{current_member.id}:{payload.work_key}"
     if pair not in allowed:
         return result("work_not_authorised")
+    _enforce_rate_limit(db, f"karbon-pilot-work-member:{current_member.tenant_id}:{current_member.id}", 12, 60)
     _enforce_rate_limit(db, f"karbon-pilot-work-tenant:{current_member.tenant_id}", 12, 60)
     try:
         headers = _karbon_headers(db)
@@ -7971,9 +7978,9 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
     # A code match does not silently resolve conflicting client names.
     if match == "matched" and name and matches[0].name.strip().casefold() != name.strip().casefold():
         match = "name_conflict"
-    # Recheck the session/kill switch/allowlist after the network request. This also
-    # counts against the existing availability request budget; no session renewal.
-    gate = karbon_pilot_availability(current_member, db)
+    # Recheck the session/kill switch/allowlist after the network request.
+    # This is part of the same already-limited request, not a second API operation.
+    gate = _karbon_pilot_availability_gate(current_member, db)
     if not json.loads(gate.body).get("available"):
         return gate
     return result("available", {"title": title, "client_code": code,
