@@ -2547,7 +2547,8 @@ function TaskTypePeriodSettings({ taskType, onSave }) {
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null }) {
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null }) {
+  const karbonWritable = karbonPreview?.writable === true;
   const [clientMode, setClientMode] = useState(clients.length ? "existing" : "new");
   const [clientId, setClientId] = useState(karbonPreview?.clientId || "");
   const [newClientName, setNewClientName] = useState("");
@@ -2620,7 +2621,10 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
 
   async function handleSubmit(e, startImmediately = false) {
     e.preventDefault();
-    if (karbonPreview) return; // Pilot preview can never create clients, tasks or timers.
+    if (karbonPreview && !karbonWritable) return;
+    if (karbonWritable && (clientMode !== "existing" || clientId !== karbonPreview.clientId || ownerId !== currentUser.id)) {
+      setError("Use the verified existing client and your own account for this pilot."); return;
+    }
     setError("");
     let cId = clientId, cName = "";
     try {
@@ -2727,23 +2731,26 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
     <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cb-modal" data-tour="new-task-modal">
         <div className="cb-modal-head">
-          <div className="cb-modal-title">{karbonPreview ? "New task — Karbon preview" : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
+          <div className="cb-modal-title">{karbonPreview ? (karbonWritable ? "New task — Karbon" : "New task — Karbon preview") : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
           <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="cb-modal-body">
-            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>Preview only. No client, task or timer can be created. {karbonPreview.clientId ? "Client code matched." : "Select the client manually for this preview."}</div></div>}
+            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonWritable ? "Verified client. Use the existing task or select a different subtask. New clients and other assignees are disabled in this pilot." : "Preview only. No client, task or timer can be created."} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
+              {karbonPreview.mappingBlocked && <div className="cb-error">A previous mapping has changed or is unavailable. Review it in ClockBook; no duplicate will be created.</div>}
+              {!!karbonPreview.mappedTasks?.length && <div style={{ marginTop: 8 }}><strong>Existing ClockBook tasks</strong>{karbonPreview.mappedTasks.map(t => <div key={t.id}>{t.name} ({t.status})</div>)}<button type="button" className="cb-btn cb-btn-ghost" onClick={onKarbonExisting}>Open dashboard</button></div>}
+            </div>}
             <div className="cb-field" data-tour="new-task-client">
               <label className="cb-label">Client</label>
               {clients.length > 0 && (
                 <div className="cb-tabs" style={{ marginBottom: 8, width: "fit-content" }}>
                   <button type="button" className={`cb-tab ${clientMode === "existing" ? "active" : ""}`} onClick={() => setClientMode("existing")}>Existing</button>
-                  <button type="button" className={`cb-tab ${clientMode === "new" ? "active" : ""}`} onClick={() => setClientMode("new")}>New</button>
+                  <button type="button" className={`cb-tab ${clientMode === "new" ? "active" : ""}`} disabled={karbonWritable} onClick={() => setClientMode("new")}>New</button>
                 </div>
               )}
               {clientMode === "existing" ? (
                 <SearchableSelect
-                  options={clients} value={clientId} onChange={setClientId}
+                  options={karbonWritable ? clients.filter(c => c.id === karbonPreview.clientId) : clients} value={clientId} onChange={setClientId}
                   placeholder="Search clients..." getLabel={(c) => c.name} getSecondary={(c) => c.code || ""}
                 />
               ) : (
@@ -2914,7 +2921,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                   )}
                 </>
               ) : (
-                <input spellCheck={false} lang="en" className="cb-input" placeholder={taskNamePlaceholder(null, taskType)} value={customName} onChange={(e) => setCustomName(e.target.value)} />
+                <input spellCheck={false} lang="en" className="cb-input" placeholder={taskNamePlaceholder(null, taskType)} value={customName} readOnly={karbonWritable} onChange={(e) => setCustomName(e.target.value)} />
               )}
             </div>
 
@@ -2979,7 +2986,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
 
             <div className="cb-field">
               <label className="cb-label">Assign to</label>
-              {isAdminRole(currentUser.role) ? (
+              {isAdminRole(currentUser.role) && !karbonWritable ? (
                 <select className="cb-select" value={ownerId} onChange={(e) => { const value = e.target.value; setOwnerId(value); if (helpedMemberId === value) setHelpedMemberId(""); setHelpedMemberByTaskId((prev) => Object.fromEntries(Object.entries(prev).map(([k, v]) => [k, v === value ? "" : v]))); }}>
                   {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
@@ -2991,7 +2998,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
           </div>
           <div className="cb-modal-foot">
             <button type="button" className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
-            {karbonPreview ? null : recoveringForgottenTime ? (
+            {karbonPreview && !karbonWritable ? null : recoveringForgottenTime ? (
               <button
                 type="button"
                 className="cb-btn cb-btn-primary"
@@ -12485,6 +12492,9 @@ export default function App() {
   const [showNewTask, setShowNewTask] = useState(false);
   const [karbonFormPreview, setKarbonFormPreview] = useState(null);
   const karbonFormOpenRef = useRef(null);
+  const karbonLocalStatusRef = useRef(null);
+  const karbonFormActionRef = useRef(null);
+  const karbonFormSubmitBusyRef = useRef(false);
   const [birthdayPreview, setBirthdayPreview] = useState(false);
   const [seasonalPreview, setSeasonalPreview] = useState(null);
   const [showForgottenRecovery, setShowForgottenRecovery] = useState(() => Number(pendingRecoveryOnLoad?.gapMs) > 0);
@@ -13325,16 +13335,17 @@ export default function App() {
         return "ready";
       } catch (_) { return "local_check_failed"; }
     };
+    karbonLocalStatusRef.current = localStatus;
     const bridge = createKarbonPilotBridge({
       localStatus,
-      openWorkForm: metadata => karbonFormOpenRef.current?.(metadata) === true,
+      openWorkForm: (metadata, workKey, taskContext) => karbonFormOpenRef.current?.(metadata, workKey, taskContext) === true,
       checkServer: async (workKey) => {
         // Only inspect existing permission; never request permission from the extension.
         const permission = await navigator.permissions?.query({ name: "idle-detection" });
         if (permission?.state !== "granted") return { protocol: 1, available: false, reason: "monitoring_permission" };
         const status = localStatus("preflight");
         if (status !== "ready") return { protocol: 1, available: false, reason: status };
-        return workKey ? api.checkKarbonPilotWork(workKey) : api.checkKarbonPilotAvailability();
+        return workKey ? api.checkKarbonPilotTaskContext(workKey) : api.checkKarbonPilotAvailability();
       },
     });
     karbonPilotBridgeRef.current = bridge;
@@ -13349,6 +13360,7 @@ export default function App() {
       window.removeEventListener("pageshow", recoverBridge);
       document.removeEventListener("visibilitychange", onBridgeVisible);
       bridge.dispose();
+      if (karbonLocalStatusRef.current === localStatus) karbonLocalStatusRef.current = null;
       setKarbonFormPreview(null);
       if (karbonPilotBridgeRef.current === bridge) karbonPilotBridgeRef.current = null;
     };
@@ -14647,23 +14659,76 @@ export default function App() {
     await refreshTemplates();
   }
 
-  // Separate, non-submitting instance of the existing NewTaskModal. Never interrupt
-  // an existing workflow or recovery, and never trust a name-only client match.
+  // Pilot-only instance of the existing NewTaskModal. Never interrupt existing
+  // workflows or recovery, and require a fresh verified client for writes.
   const karbonFormBlocked = authState !== "ready" || !currentUser || dataLoading || !!loadError || duplicateTabBlocked ||
     !currentUser?.timezone_name?.trim() || showNewTask || showGuidedTour || showForgottenRecovery ||
     showForgottenRecoveryPreview || forgotToTrackGapMsRef.current != null || !!sleepAlert || !!idleNoTrackAlert ||
     !!meetingAlert || !!meetingTrackPrompt || !!startCountPrompt || !!completingTask || !!timerActionPending ||
     showQuickMeeting || showAdHocMeeting || showManualHelp || showLearningDevelopmentTask || showAddMember || showManualAddMember;
-  karbonFormOpenRef.current = metadata => {
+  karbonFormOpenRef.current = (metadata, workKey, taskContext) => {
     if (karbonFormBlocked || karbonFormPreview || sleepAlertRef.current || forgotToTrackGapMsRef.current != null ||
         document.querySelector(".cb-overlay")) return false;
     const candidates = metadata.match === "matched" && metadata.client_code ? clients.filter(c =>
       String(c.code || "").trim().toUpperCase() === metadata.client_code &&
       c.name === metadata.clockbook_client_name) : [];
+    const mappedTasks = Array.isArray(taskContext?.mapped_tasks) ? taskContext.mapped_tasks.filter(t =>
+      typeof t?.id === "string" && typeof t.name === "string" && typeof t.status === "string") : [];
     setKarbonFormPreview({title: metadata.title, clientId: candidates.length === 1 ? candidates[0].id : "",
-      memberId: currentUser.id, workspaceId: activeWorkspaceId, expires: Date.now() + 120000});
+      memberId: currentUser.id, workspaceId: activeWorkspaceId, expires: Date.now() + 120000,
+      workKey, mappedTasks, mappingBlocked: taskContext?.mapping_blocked === true,
+      writable: taskContext?.writable === true && candidates.length === 1 && /^[A-Za-z0-9_-]{1,128}$/.test(workKey || "")});
     return true;
   };
+  karbonFormActionRef.current = {
+    context: karbonFormPreview,
+    ready: !karbonFormBlocked && !sleepAlertRef.current && !idleNoTrackAlertRef.current && !timerActionPendingRef.current && forgotToTrackGapMsRef.current == null,
+    memberId: currentUser?.id, workspaceId: activeWorkspaceId, requestStart,
+  };
+  async function createKarbonTasks(payloads, startImmediately) {
+    const ctx = karbonFormPreview;
+    const submitToken = getToken();
+    const validContext = () => {
+      const live = karbonFormActionRef.current;
+      return !!ctx?.writable && live?.context === ctx && live.ready && ctx.expires > Date.now() &&
+        live.memberId === ctx.memberId && live.workspaceId === ctx.workspaceId && getToken() === submitToken &&
+        karbonLocalStatusRef.current?.("strict") === "ready";
+    };
+    if (!validContext() || karbonFormSubmitBusyRef.current) throw new Error("ClockBook is no longer ready. Reopen the work item.");
+    if (startImmediately && payloads.length !== 1) throw new Error("Select one task to add and start.");
+    karbonFormSubmitBusyRef.current = true;
+    let requestSent = false;
+    try {
+      const permission = await navigator.permissions?.query({ name: "idle-detection" });
+      if (permission?.state !== "granted" || !validContext()) throw new Error("ClockBook monitoring is unavailable. Reopen the work item.");
+      requestSent = true;
+      const created = await api.createKarbonPilotTasks(ctx.workKey, payloads);
+      // A delayed response after logout/workspace change must not mutate the new UI.
+      const live = karbonFormActionRef.current;
+      if (getToken() !== submitToken || live?.memberId !== ctx.memberId || live?.workspaceId !== ctx.workspaceId) return;
+      const currentPermission = await navigator.permissions?.query({ name: "idle-detection" }).catch(() => null);
+      const latest = karbonFormActionRef.current;
+      if (getToken() !== submitToken || latest?.memberId !== ctx.memberId || latest?.workspaceId !== ctx.workspaceId) return;
+      const mayStart = currentPermission?.state === "granted" && validContext();
+      setTasks(prev => [...created, ...prev.filter(t => !created.some(c => c.id === t.id))]);
+      setKarbonFormPreview(prev => prev === ctx ? null : prev);
+      setView("dashboard");
+      if (startImmediately && mayStart && created.length === 1) latest.requestStart(created[0]);
+      else if (startImmediately) showToast("Task added. Start it from your dashboard after resolving the current ClockBook workflow.", true);
+      else showToast("Karbon task added to your dashboard.");
+    } catch (err) {
+      // No automatic retry: the server may have committed before a lost response.
+      // The mapping uniqueness constraint prevents a duplicate on a later request.
+      if (requestSent && getToken() === submitToken && karbonFormActionRef.current?.workspaceId === ctx.workspaceId) {
+        try {
+          const fresh = await api.getTasks();
+          const latest = karbonFormActionRef.current;
+          if (getToken() === submitToken && latest?.memberId === ctx.memberId && latest?.workspaceId === ctx.workspaceId) setTasks(fresh);
+        } catch (_) {}
+      }
+      throw err;
+    } finally { karbonFormSubmitBusyRef.current = false; }
+  }
   useEffect(() => {
     if (!karbonFormPreview) return;
     if (karbonFormBlocked || karbonFormPreview.memberId !== currentUser?.id || karbonFormPreview.workspaceId !== activeWorkspaceId) {
@@ -14980,8 +15045,9 @@ export default function App() {
           clients={clients} templates={templates} members={members} bankAccounts={bankAccounts}
           roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
           karbonPreview={karbonFormPreview} onClose={() => setKarbonFormPreview(null)}
-          onCreate={async () => { throw new Error("Karbon preview cannot create tasks"); }}
-          onAddClient={async () => { throw new Error("Karbon preview cannot create clients"); }}
+          onCreate={createKarbonTasks}
+          onKarbonExisting={() => { setKarbonFormPreview(null); setView("dashboard"); }}
+          onAddClient={async () => { throw new Error("Karbon pilot cannot create clients"); }}
         />
       )}
       {showNewTask && !sleepAlert && (

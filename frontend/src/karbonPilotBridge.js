@@ -96,7 +96,7 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
           const after = localStatus(approved ? "renew" : "preflight");
           if (after !== "ready") { reply(false, REASONS.has(after) ? after : "local_check_failed"); return; }
           if (approved) {
-            if (form && (typeof openWorkForm !== "function" || openWorkForm(result.metadata) !== true)) { reply(false, "form_blocked"); return; }
+            if (form && (typeof openWorkForm !== "function" || openWorkForm(result.metadata, message.workKey, result.task_context) !== true)) { reply(false, "form_blocked"); return; }
             reply(true, "available", result.metadata);
           }
           else reply(false, result?.protocol === 1 && REASONS.has(result.reason) ? result.reason : "backend_response");
