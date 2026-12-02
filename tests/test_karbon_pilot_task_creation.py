@@ -96,6 +96,8 @@ def pilot(monkeypatch, request):
 def test_pilot_write_switch_is_independent_and_default_off(pilot, monkeypatch):
     monkeypatch.delenv('CLOCKBOOK_KARBON_PILOT_TASK_CREATION_ENABLED')
     context=pilot.context().json()['task_context']; assert context.pop('mapping_revision')
+    assert context.pop('template_policy')['mode'] == 'unmapped'
+    assert context.pop('setup_allowed') is False
     assert context == {'writable':False,'mapped_tasks':[],'mapping_blocked':False}
     assert pilot.create([pilot.base]).status_code == 403
     assert pilot.counts() == (0,0)
