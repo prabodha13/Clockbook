@@ -8,7 +8,7 @@ import {
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
 } from "lucide-react";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
-import { createKarbonPilotBridge } from "./karbonPilotBridge.js";
+import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
 import { userLocalClock, greetingForHour, PerspectiveCard, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
 import { SEASONS, SnowfallPreview, SeasonalExperience, SeasonalCelebration, SeasonalSettings } from "./SeasonalCelebrations.jsx";
@@ -13311,15 +13311,13 @@ export default function App() {
     if (authState !== "ready" || !currentUser || duplicateTabBlocked || dataLoading || loadError) return;
     const sessionToken = getToken();
     if (!sessionToken) return;
-    const localStatus = () => {
+    const localStatus = (leaseMode = "strict") => {
       try {
         if (getToken() !== sessionToken) return "session_changed";
-        const key = localLeaseKeyRef.current;
-        const lease = key && JSON.parse(localStorage.getItem(key) || "null");
-        if (lease?.tabId !== localTabIdRef.current || !(Number(lease.expiresAt) > Date.now())) return "local_lease";
         if (!idleDetectorActiveRef.current) return "monitoring_inactive";
         if (isScreenLockedRef.current) return "screen_locked";
         if (navigator.onLine === false) return "offline";
+        if (!checkPilotLocalLease(localStorage, localLeaseKeyRef.current, localTabIdRef.current, leaseMode)) return "local_lease";
         return "ready";
       } catch (_) { return "local_check_failed"; }
     };
@@ -13329,7 +13327,7 @@ export default function App() {
         // Only inspect existing permission; never request permission from the extension.
         const permission = await navigator.permissions?.query({ name: "idle-detection" });
         if (permission?.state !== "granted") return { protocol: 1, available: false, reason: "monitoring_permission" };
-        const status = localStatus();
+        const status = localStatus("preflight");
         if (status !== "ready") return { protocol: 1, available: false, reason: status };
         return api.checkKarbonPilotAvailability();
       },

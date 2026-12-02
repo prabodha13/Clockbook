@@ -13,6 +13,22 @@ function isChallenge(message) {
 
 const REASONS = new Set(["pilot_disabled", "not_authorised", "session_binding", "stale_heartbeat", "session_changed", "local_lease", "monitoring_inactive", "screen_locked", "offline", "local_check_failed", "monitoring_permission"]);
 
+// Pilot-only lease check. Never acquire a missing lease or replace another owner.
+// Preflight permits an expired own lease only to ask the server for authorisation.
+// Renewal is performed only after a positive server response, with a fresh read.
+export function checkPilotLocalLease(storage, key, tabId, mode = "strict", now = Date.now()) {
+  if (!key || !tabId) return false;
+  const lease = JSON.parse(storage.getItem(key) || "null");
+  if (lease?.tabId !== tabId || typeof lease.expiresAt !== "number" ||
+      !Number.isFinite(lease.expiresAt) || lease.expiresAt <= 0) return false;
+  if (lease.expiresAt > now) return true;
+  if (mode === "preflight") return true;
+  if (mode !== "renew") return false;
+  storage.setItem(key, JSON.stringify({ tabId, expiresAt: now + 12000 }));
+  const confirmed = JSON.parse(storage.getItem(key) || "null");
+  return confirmed?.tabId === tabId && confirmed.expiresAt === now + 12000;
+}
+
 export function createKarbonPilotBridge({ localStatus, checkServer }) {
   let port = null, disposed = false, busy = false, lastCheck = -Infinity;
   let retryTimer = null, retryCount = 0;
@@ -56,12 +72,14 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
         retryCount = 0; cancelRetry();
         busy = true; lastCheck = performance.now();
         try {
-          const status = localStatus();
+          const status = localStatus("preflight");
           if (status !== "ready") { reply(false, REASONS.has(status) ? status : "local_check_failed"); return; }
           const result = await checkServer();
-          const after = localStatus();
+          if (disposed || port !== connection) return;
+          const approved = result?.protocol === 1 && result.available === true && result.reason === "available";
+          const after = localStatus(approved ? "renew" : "preflight");
           if (after !== "ready") { reply(false, REASONS.has(after) ? after : "local_check_failed"); return; }
-          if (result?.protocol === 1 && result.available === true && result.reason === "available") reply(true, "available");
+          if (approved) reply(true, "available");
           else reply(false, result?.protocol === 1 && REASONS.has(result.reason) ? result.reason : "backend_response");
         } catch (err) { reply(false, err?.status === 401 ? "session_rejected" : err?.status === 429 ? "rate_limited" : "backend_error"); }
         finally { busy = false; }
