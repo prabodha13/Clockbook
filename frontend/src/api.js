@@ -121,6 +121,7 @@ export const api = {
   getMe: () => request("/auth/me"),
   sendInstanceHeartbeat: () => request("/auth/instance-heartbeat", { method: "POST" }),
   checkKarbonPilotAvailability: () => request("/auth/karbon-pilot-availability", { cache: "no-store" }, 4000),
+  checkKarbonPilotWork: (workKey) => request("/auth/karbon-pilot-work", { method: "POST", body: JSON.stringify({ work_key: workKey }), cache: "no-store" }, 9000),
   getWorkspaces: () => request("/auth/workspaces"),
   switchWorkspace: (tenantId) => request(`/auth/switch-workspace/${tenantId}`, { method: "POST" }),
   getWorkspaceBranding: () => request("/workspace/branding"),

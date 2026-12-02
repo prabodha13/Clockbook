@@ -1,4 +1,4 @@
-// Availability-only pilot. No task commands, work metadata, credentials or timer state.
+// Read-only pilot: availability and approved work metadata. No task commands or credentials.
 const EXTENSION_ID = "akeehdafgfimmgabjdbeelcecibbhaeh";
 const CLOCKBOOK_ORIGIN = "https://clockbook.up.railway.app";
 const PORT_NAME = "clockbook-karbon-availability-v1";
@@ -11,7 +11,21 @@ function isChallenge(message) {
     typeof message.nonce === "string" && NONCE.test(message.nonce);
 }
 
-const REASONS = new Set(["pilot_disabled", "not_authorised", "session_binding", "stale_heartbeat", "session_changed", "local_lease", "monitoring_inactive", "screen_locked", "offline", "local_check_failed", "monitoring_permission"]);
+const WORK_KEY = /^[A-Za-z0-9_-]{1,128}$/;
+function isWorkChallenge(message) {
+  return message !== null && typeof message === "object" &&
+    Object.keys(message).sort().join(",") === "nonce,protocol,type,workKey" &&
+    message.type === "work-challenge" && message.protocol === 1 &&
+    typeof message.nonce === "string" && NONCE.test(message.nonce) &&
+    typeof message.workKey === "string" && WORK_KEY.test(message.workKey);
+}
+function validMetadata(m) {
+  return m && typeof m === "object" && Object.keys(m).sort().join(",") === "client_code,clockbook_client_name,karbon_client_name,match,title" &&
+    ["matched", "missing_code", "not_found", "ambiguous", "name_conflict"].includes(m.match) &&
+    [m.title, m.karbon_client_name, m.clockbook_client_name].every(x => typeof x === "string" && x.length <= 512) &&
+    typeof m.client_code === "string" && m.client_code.length <= 256 && m.title.trim().length > 0;
+}
+const REASONS = new Set(["work_not_authorised", "karbon_rate_limited", "karbon_lookup_failed", "karbon_invalid_response", "pilot_disabled", "not_authorised", "session_binding", "stale_heartbeat", "session_changed", "local_lease", "monitoring_inactive", "screen_locked", "offline", "local_check_failed", "monitoring_permission"]);
 
 // Pilot-only lease check. Never acquire a missing lease or replace another owner.
 // Preflight permits an expired own lease only to ask the server for authorisation.
@@ -62,10 +76,11 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
         }
       });
       connection.onMessage.addListener(async message => {
-        if (disposed || port !== connection || !isChallenge(message)) return;
-        const reply = (available, reason) => {
+        const work = isWorkChallenge(message);
+        if (disposed || port !== connection || (!isChallenge(message) && !work)) return;
+        const reply = (available, reason, metadata) => {
           if (disposed || port !== connection) return;
-          try { connection.postMessage({ type: "availability-response", protocol: 1, nonce: message.nonce, available: available === true, reason }); } catch (_) {}
+          try { connection.postMessage({ type: work ? "work-response" : "availability-response", protocol: 1, nonce: message.nonce, available: available === true, reason, ...(work && available && validMetadata(metadata) ? { metadata } : {}) }); } catch (_) {}
         };
         // Do not turn repeated messages into a new polling/monitoring mechanism.
         if (busy || performance.now() - lastCheck < 3000) { reply(false, "rate_limited"); return; }
@@ -74,12 +89,12 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
         try {
           const status = localStatus("preflight");
           if (status !== "ready") { reply(false, REASONS.has(status) ? status : "local_check_failed"); return; }
-          const result = await checkServer();
+          const result = await checkServer(work ? message.workKey : undefined);
           if (disposed || port !== connection) return;
-          const approved = result?.protocol === 1 && result.available === true && result.reason === "available";
+          const approved = result?.protocol === 1 && result.available === true && result.reason === "available" && (!work || validMetadata(result.metadata));
           const after = localStatus(approved ? "renew" : "preflight");
           if (after !== "ready") { reply(false, REASONS.has(after) ? after : "local_check_failed"); return; }
-          if (approved) reply(true, "available");
+          if (approved) reply(true, "available", result.metadata);
           else reply(false, result?.protocol === 1 && REASONS.has(result.reason) ? result.reason : "backend_response");
         } catch (err) { reply(false, err?.status === 401 ? "session_rejected" : err?.status === 429 ? "rate_limited" : "backend_error"); }
         finally { busy = false; }

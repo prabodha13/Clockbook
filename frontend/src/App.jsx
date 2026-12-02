@@ -13323,13 +13323,13 @@ export default function App() {
     };
     const bridge = createKarbonPilotBridge({
       localStatus,
-      checkServer: async () => {
+      checkServer: async (workKey) => {
         // Only inspect existing permission; never request permission from the extension.
         const permission = await navigator.permissions?.query({ name: "idle-detection" });
         if (permission?.state !== "granted") return { protocol: 1, available: false, reason: "monitoring_permission" };
         const status = localStatus("preflight");
         if (status !== "ready") return { protocol: 1, available: false, reason: status };
-        return api.checkKarbonPilotAvailability();
+        return workKey ? api.checkKarbonPilotWork(workKey) : api.checkKarbonPilotAvailability();
       },
     });
     karbonPilotBridgeRef.current = bridge;
