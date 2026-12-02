@@ -2558,15 +2558,18 @@ function KarbonMappedTaskControls({ mappedTask, liveTask, now, onAction, disable
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null }) {
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null }) {
   const karbonWritable = karbonPreview?.writable === true;
+  const karbonPolicy = karbonPreview?.templatePolicy;
+  const mandatoryTemplate = karbonPolicy?.mode === "mandatory";
+  const karbonCanCreate = karbonWritable && karbonPolicy?.mode !== "blocked" && (!mandatoryTemplate || templates.some(t => t.id === karbonPolicy.template_id));
   const [clientMode, setClientMode] = useState(clients.length ? "existing" : "new");
   const [clientId, setClientId] = useState(karbonPreview?.clientId || "");
   const [newClientName, setNewClientName] = useState("");
   const [newClientCode, setNewClientCode] = useState("");
 
-  const [taskMode, setTaskMode] = useState(karbonPreview ? "custom" : templates.length ? "template" : "custom");
-  const [templateId, setTemplateId] = useState("");
+  const [taskMode, setTaskMode] = useState(karbonPreview ? (karbonPolicy && templates.length ? "template" : "custom") : templates.length ? "template" : "custom");
+  const [templateId, setTemplateId] = useState(karbonPolicy?.template_id || "");
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [bankAccountByTaskId, setBankAccountByTaskId] = useState({});
   const [roleByTaskId, setRoleByTaskId] = useState({});
@@ -2632,7 +2635,10 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
 
   async function handleSubmit(e, startImmediately = false) {
     e.preventDefault();
-    if (karbonPreview && !karbonWritable) return;
+    if (karbonPreview && !karbonCanCreate) return;
+    if (mandatoryTemplate && (taskMode !== "template" || templateId !== karbonPolicy.template_id)) {
+      setError("Use the mandatory template for this Karbon work type."); return;
+    }
     if (karbonWritable && (clientMode !== "existing" || clientId !== karbonPreview.clientId || ownerId !== currentUser.id)) {
       setError("Use the verified existing client and your own account for this pilot."); return;
     }
@@ -2747,7 +2753,18 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
         </div>
         <form onSubmit={handleSubmit}>
           <div className="cb-modal-body">
-            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonWritable ? "Verified client. Use the existing task or select a different subtask. New clients and other assignees are disabled in this pilot." : "Preview only. No client, task or timer can be created."} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
+            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonWritable ? "Verified client. Use an existing task or select another subtask. Tasks can only be assigned to you." : (karbonPreview.setupAllowed && karbonPreview.clientMatch === "not_found" ? "Client setup is required before task creation." : "Preview only. No task or timer can be created.")} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
+              {karbonPolicy?.work_type && <div className="cb-hint">Karbon work type: {karbonPolicy.work_type}</div>}
+              {mandatoryTemplate && <div className="cb-hint">This work type requires its mapped template. Custom tasks are not permitted.</div>}
+              {karbonPolicy?.mode === "suggested" && <div className="cb-hint">Suggested template selected. You may choose a different template or Custom.</div>}
+              {karbonPolicy?.mode === "unmapped" && <div className="cb-hint">No template mapping is configured for this work type. Select a template or Custom.</div>}
+              {karbonPolicy?.mode === "blocked" && <div className="cb-error">{karbonPolicy.reason}</div>}
+              {mandatoryTemplate && !templates.some(t => t.id === karbonPolicy.template_id) && <div className="cb-error">Mapped template is unavailable. Refresh ClockBook or ask an administrator.</div>}
+              {karbonPreview.setupAllowed && !karbonPreview.clientId && karbonPreview.clientMatch === "not_found" && <div className="cb-field" style={{marginTop: 8}}>
+                <div className="cb-hint">No matching ClockBook client. Review and add the client before creating tasks.</div>
+                <div>{karbonPreview.clientName} ({karbonPreview.clientCode})</div>
+                <button type="button" className="cb-btn cb-btn-primary" onClick={() => onKarbonSetup?.("client")}>Set up client</button>
+              </div>}
               {karbonPreview.mappingBlocked && <div className="cb-error">A previous mapping has changed or is unavailable. Review it in ClockBook; no duplicate will be created.</div>}
               {!!karbonPreview.mappedTasks?.some(t => t.status !== "submitted") && <div style={{ marginTop: 8 }}><strong>Existing ClockBook tasks</strong>{karbonPreview.mappedTasks.filter(t => t.status !== "submitted").map(t => <div key={t.id} style={{ marginTop: 6 }}><div>{t.name} ({t.status})</div>{karbonWritable && onKarbonTaskAction && <KarbonMappedTaskControls mappedTask={t} liveTask={karbonLiveTasks.find(task => task.id === t.id)} now={karbonNow} onAction={onKarbonTaskAction} disabled={busy} />}</div>)}<button type="button" className="cb-btn cb-btn-ghost" onClick={onKarbonExisting}>Open dashboard</button></div>}
               {!!karbonPreview.mappedTasks?.some(t => t.status === "submitted") && <details style={{ marginTop: 8 }}><summary>Submitted task history ({karbonPreview.mappedTasks.filter(t => t.status === "submitted").length})</summary>{karbonPreview.mappedTasks.filter(t => t.status === "submitted").map(t => <div key={t.id}>{t.name} (submitted)</div>)}<div className="cb-hint">Submitted tasks remain unchanged. You may create a new task for the same work item if no matching unfinished task exists.</div></details>}
@@ -2778,7 +2795,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
               {templates.length > 0 && (
                 <div className="cb-tabs" style={{ marginBottom: 8, width: "fit-content" }}>
                   <button type="button" className={`cb-tab ${taskMode === "template" ? "active" : ""}`} onClick={() => setTaskMode("template")}>From template</button>
-                  <button type="button" className={`cb-tab ${taskMode === "custom" ? "active" : ""}`} onClick={() => setTaskMode("custom")}>Custom</button>
+                  <button type="button" className={`cb-tab ${taskMode === "custom" ? "active" : ""}`} disabled={mandatoryTemplate} onClick={() => { if (!mandatoryTemplate) setTaskMode("custom"); }}>Custom</button>
                 </div>
               )}
 
@@ -2786,7 +2803,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                 <>
                   <div style={{ marginBottom: 10 }}>
                     <SearchableSelect
-                      options={templates} value={templateId} onChange={pickTemplate}
+                      options={mandatoryTemplate ? templates.filter(t => t.id === karbonPolicy.template_id) : templates} value={templateId} onChange={id => { if (!mandatoryTemplate || id === karbonPolicy.template_id) pickTemplate(id); }}
                       placeholder="Search templates..." getLabel={(t) => t.name} getSecondary={(t) => t.field}
                     />
                   </div>
@@ -2865,6 +2882,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                                 </div>
                               )}
                               {checked && t.requires_bank_account && !disabledForNewClient && (
+                                <>
                                 <select
                                   className="cb-select"
                                   style={{ marginTop: 6 }}
@@ -2874,6 +2892,11 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                                   <option value="">Select a bank account</option>
                                   {clientAccounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                                 </select>
+                                {karbonPreview?.setupAllowed && karbonWritable && <div style={{marginTop: 6}}>
+                                  {clientAccounts.length === 0 && <div className="cb-hint">A bank account must be set up before you can create this task.</div>}
+                                  <button type="button" className="cb-btn cb-btn-sm" onClick={() => onKarbonSetup?.("bank")}>{clientAccounts.length === 0 ? "Set up bank accounts" : "Add another bank account"}</button>
+                                </div>}
+                                </>
                               )}
                               {checked && !disabledForNewClient && (t.needs_pay_period || (t.period_types || []).length > 0) && (() => {
                                 const configured = (t.period_types || []).length > 0 ? (t.period_types || []) : (t.needs_pay_period ? ["weekly", "fortnightly", "monthly"] : []);
@@ -3010,7 +3033,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
           </div>
           <div className="cb-modal-foot">
             <button type="button" className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
-            {karbonPreview && !karbonWritable ? null : recoveringForgottenTime ? (
+            {karbonPreview && !karbonCanCreate ? null : recoveringForgottenTime ? (
               <button
                 type="button"
                 className="cb-btn cb-btn-primary"
@@ -4455,8 +4478,55 @@ function LearningDevelopmentView({ currentUser, members, categories }) {
 }
 
 
+function KarbonWorkTypeRules({ templates }) {
+  const [rules, setRules] = useState([]);
+  const [revision, setRevision] = useState(null);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.getKarbonWorkTypeRules().then(r => { if (alive) { setRules(r.rules); setRevision(r.revision); } })
+      .catch(err => { if (alive) setMessage(err.message || "Could not load work type mappings."); });
+    return () => { alive = false; };
+  }, []);
+  const edit = (i, changes) => setRules(prev => prev.map((r, j) => i === j ? {...r, ...changes} : r));
+  async function save(e) {
+    e.preventDefault();
+    if (!revision || busy) return;
+    setBusy(true); setMessage("");
+    try {
+      const result = await api.saveKarbonWorkTypeRules(rules, revision);
+      setRules(result.rules); setRevision(result.revision); setMessage("Work type mappings saved.");
+    } catch (err) { setMessage(err.message || "Could not save mappings."); }
+    finally { setBusy(false); }
+  }
+  return <div style={{marginTop: 18, maxWidth: 900}}>
+    <div className="cb-tmpl-name">Karbon work type mapping</div>
+    <div className="cb-hint" style={{margin: "6px 0 10px"}}>Enter the exact Karbon work type shown in the task form. Mandatory mappings require the selected ClockBook template. Suggested mappings preselect it. Unmapped work types remain selectable. Applies only to Karbon-initiated tasks.</div>
+    <form onSubmit={save}>
+      {rules.map((rule, i) => <div key={i} style={{display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8}}>
+        <input className="cb-input" style={{flex: "1 1 180px"}} aria-label="Karbon work type" placeholder="Karbon work type" value={rule.work_type} required maxLength={160} disabled={busy} onChange={e => edit(i, {work_type: e.target.value})}/>
+        <select className="cb-select" style={{flex: "1 1 180px"}} aria-label="ClockBook template" value={rule.template_id} required disabled={busy} onChange={e => edit(i, {template_id: e.target.value})}>
+          <option value="">Select template</option>
+          {!templates.some(t => t.id === rule.template_id) && rule.template_id && <option value={rule.template_id}>Unavailable template — replace</option>}
+          {templates.map(t => <option key={t.id} value={t.id}>{t.name} ({t.field})</option>)}
+        </select>
+        <select className="cb-select" aria-label="Template rule" value={rule.mode} disabled={busy} onChange={e => edit(i, {mode: e.target.value})}>
+          <option value="mandatory">Mandatory</option><option value="suggested">Suggested</option>
+        </select>
+        <button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
+      </div>)}
+      <div style={{display: "flex", gap: 8}}>
+        <button type="button" className="cb-btn" disabled={!revision || busy || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_id: "", mode: "mandatory"}])}>Add mapping</button>
+        <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy}>{busy ? "Saving..." : "Save mappings"}</button>
+      </div>
+    </form>
+    {message && <div role="status" className="cb-hint" style={{marginTop: 6}}>{message}</div>}
+  </div>;
+}
+
 function SettingsView({
-  roles, taskTypes, trackedMetrics, learningCategories = [], onAddRole, onDeleteRole, onAddTaskType, onUpdateTaskTypeBilling, onUpdateTaskTypePeriod, onDeleteTaskType,
+  templates = [], roles, taskTypes, trackedMetrics, learningCategories = [], onAddRole, onDeleteRole, onAddTaskType, onUpdateTaskTypeBilling, onUpdateTaskTypePeriod, onDeleteTaskType,
   onAddTrackedMetric, onDeleteTrackedMetric, onAddLearningCategory, onUpdateLearningCategory, pods, isSuperAdmin, onAddPod, onDeletePod,
   members = [], currentUser = null, onChangeInsightsPermission, onChangeAdditionalPermissions,
   realIsSuperAdmin = false, viewMode = "super_admin", onViewModeChange, effectiveIsAdmin = false, showDemoModeControls = true,
@@ -5281,6 +5351,7 @@ function SettingsView({
               </form>
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
+              <KarbonWorkTypeRules key={activeWorkspaceId} templates={templates} />
             </div>
 
             <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0 16px" }} />
@@ -5526,8 +5597,8 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
   );
 }
 
-function ClientRow({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pods = [], onAssignPod, allClients, onUpdateClient, onDeleteClient, onAddAccount, onDeleteAccount, onMergeClients }) {
-  const [expanded, setExpanded] = useState(false);
+function ClientRow({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pods = [], onAssignPod, allClients, onUpdateClient, onDeleteClient, onAddAccount, onDeleteAccount, onMergeClients, initialExpanded = false }) {
+  const [expanded, setExpanded] = useState(initialExpanded);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -5898,10 +5969,10 @@ function ClientImportModal({ onClose, onImport }) {
   );
 }
 
-function Clients({ clients, tasks, bankAccounts, pods = [], isAdmin, canAssignPod = false, onAssignPod, onAdd, onImport, onUpdate, onDelete, onAddAccount, onDeleteAccount, onMergeClients }) {
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+function Clients({ clients, tasks, bankAccounts, pods = [], isAdmin, canAssignPod = false, onAssignPod, onAdd, onImport, onUpdate, onDelete, onAddAccount, onDeleteAccount, onMergeClients, karbonSetup = null }) {
+  const [name, setName] = useState(karbonSetup?.kind === "client" ? karbonSetup.name : "");
+  const [code, setCode] = useState(karbonSetup?.kind === "client" ? karbonSetup.code : "");
+  const [searchQuery, setSearchQuery] = useState(karbonSetup?.code || "");
   const [showImport, setShowImport] = useState(false);
   const [error, setError] = useState("");
 
@@ -5936,6 +6007,7 @@ function Clients({ clients, tasks, bankAccounts, pods = [], isAdmin, canAssignPo
         </div>
         {isAdmin && <button type="button" className="cb-btn" onClick={() => setShowImport(true)}><FileSpreadsheet size={14} />Import CSV</button>}
       </div>
+      {karbonSetup && <div className="cb-hint" style={{marginBottom: 10}}>{karbonSetup.kind === "client" ? "Review the prefilled client details and add the client. Add bank accounts if needed." : "Add the required bank accounts to the selected client."} Reopen the Karbon work item when setup is complete.</div>}
       <form onSubmit={submit} style={{ display: "flex", gap: 8, marginBottom: 10, maxWidth: 560 }}>
         <input spellCheck={false} lang="en" className="cb-input" placeholder="New client name" value={name} onChange={(e) => setName(e.target.value)} required />
         <input spellCheck={false} lang="en" className="cb-input" style={{ maxWidth: 160 }} placeholder="Client code" value={code} onChange={(e) => setCode(e.target.value)} required />
@@ -5960,7 +6032,7 @@ function Clients({ clients, tasks, bankAccounts, pods = [], isAdmin, canAssignPo
           const accounts = bankAccounts.filter((a) => a.client_id === c.id);
           return (
             <ClientRow
-              key={c.id} client={c} taskCount={count} bankAccounts={accounts} isAdmin={isAdmin} canAssignPod={canAssignPod} pods={pods} onAssignPod={onAssignPod} allClients={clients}
+              key={c.id} client={c} taskCount={count} bankAccounts={accounts} initialExpanded={!!karbonSetup && String(c.code || "").trim().toUpperCase() === karbonSetup.code} isAdmin={isAdmin} canAssignPod={canAssignPod} pods={pods} onAssignPod={onAssignPod} allClients={clients}
               onUpdateClient={onUpdate} onDeleteClient={onDelete} onAddAccount={onAddAccount} onDeleteAccount={onDeleteAccount}
               onMergeClients={onMergeClients}
             />
@@ -12503,6 +12575,7 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [showNewTask, setShowNewTask] = useState(false);
   const [karbonFormPreview, setKarbonFormPreview] = useState(null);
+  const [karbonClientSetup, setKarbonClientSetup] = useState(null);
   const karbonFormOpenRef = useRef(null);
   const karbonLocalStatusRef = useRef(null);
   const karbonFormActionRef = useRef(null);
@@ -14695,6 +14768,9 @@ export default function App() {
     setKarbonFormPreview({title: metadata.title, clientId: candidates.length === 1 ? candidates[0].id : "",
       memberId: currentUser.id, workspaceId: activeWorkspaceId, expires: Date.now() + 120000,
       workKey, mappedTasks, mappingBlocked: taskContext?.mapping_blocked === true,
+      templatePolicy: taskContext?.template_policy || null,
+      setupAllowed: taskContext?.setup_allowed === true,
+      clientMatch: metadata.match, clientCode: metadata.client_code, clientName: metadata.karbon_client_name,
       mappingRevision: typeof taskContext?.mapping_revision === "string" && /^[a-f0-9]{64}$/.test(taskContext.mapping_revision) ? taskContext.mapping_revision : null,
       writable: taskContext?.writable === true && candidates.length === 1 && /^[A-Za-z0-9_-]{1,128}$/.test(workKey || "")});
     return true;
@@ -14808,6 +14884,18 @@ export default function App() {
       if (getToken() === token && karbonFormActionRef.current?.workspaceId === ctx.workspaceId) showToast(err.message || "Task action unavailable.", true);
     } finally { karbonFormSubmitBusyRef.current = false; }
   }
+  function openKarbonClientSetup(kind) {
+    const ctx = karbonFormPreview;
+    if (!ctx?.setupAllowed || ctx.mappingBlocked || karbonFormBlocked || ctx.expires <= Date.now() ||
+        ctx.memberId !== currentUser?.id || ctx.workspaceId !== activeWorkspaceId || karbonLocalStatusRef.current?.("strict") !== "ready") return;
+    if (kind === "client" ? ctx.clientMatch !== "not_found" || ctx.clientId : kind !== "bank" || !ctx.clientId || !ctx.writable) return;
+    setKarbonClientSetup({kind, code: ctx.clientCode, name: ctx.clientName, memberId: ctx.memberId, workspaceId: ctx.workspaceId, key: Date.now()});
+    setKarbonFormPreview(null);
+    setView("clients");
+  }
+  useEffect(() => {
+    if (karbonClientSetup && (view !== "clients" || authState !== "ready" || karbonClientSetup.memberId !== currentUser?.id || karbonClientSetup.workspaceId !== activeWorkspaceId)) setKarbonClientSetup(null);
+  }, [karbonClientSetup, view, authState, currentUser?.id, activeWorkspaceId]);
   async function createKarbonTasks(payloads, startImmediately) {
     const ctx = karbonFormPreview;
     const submitToken = getToken();
@@ -14975,6 +15063,8 @@ export default function App() {
             )}
             {view === "clients" && (
               <Clients
+                key={karbonClientSetup && karbonClientSetup.memberId === currentUser?.id && karbonClientSetup.workspaceId === activeWorkspaceId ? `karbon-${karbonClientSetup.key}` : "clients"}
+                karbonSetup={karbonClientSetup && karbonClientSetup.memberId === currentUser?.id && karbonClientSetup.workspaceId === activeWorkspaceId ? karbonClientSetup : null}
                 clients={clients} tasks={tasks} bankAccounts={bankAccounts} pods={pods} isAdmin={isAdmin} canAssignPod={realIsSuperAdmin && superAdminViewMode === "super_admin"} onAssignPod={assignClientPod}
                 onAdd={addClient} onImport={importClients} onUpdate={updateClient} onDelete={deleteClient} onAddAccount={addBankAccount} onDeleteAccount={deleteBankAccount}
                 onMergeClients={mergeClients}
@@ -15039,7 +15129,7 @@ export default function App() {
             {view === "reports" && canViewReports && <SuperAdminReportsView members={reportMembers} pods={pods} clients={clients} realIsSuperAdmin={realIsSuperAdmin && superAdminViewMode === "super_admin"} allowedModes={allowedReportModes} />}
             {view === "settings" && (isAdmin || realIsSuperAdmin) && (
               <SettingsView
-                roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics} learningCategories={learningCategories}
+                templates={templates} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics} learningCategories={learningCategories}
                 onAddRole={addRole} onDeleteRole={deleteRole} onAddTaskType={addTaskType} onUpdateTaskTypeBilling={updateTaskTypeBilling} onUpdateTaskTypePeriod={updateTaskTypePeriod} onDeleteTaskType={deleteTaskType}
                 onAddTrackedMetric={addTrackedMetric} onDeleteTrackedMetric={deleteTrackedMetric}
                 onAddLearningCategory={addLearningCategory} onUpdateLearningCategory={updateLearningCategory}
@@ -15171,7 +15261,7 @@ export default function App() {
           onCreate={createKarbonTasks}
           onKarbonExisting={() => { setKarbonFormPreview(null); setView("dashboard"); }}
           karbonLiveTasks={tasks.filter(t => t.owner_id === currentUser.id && t.client_id === karbonFormPreview.clientId)}
-          karbonNow={now} onKarbonTaskAction={actOnKarbonMappedTask}
+          karbonNow={now} onKarbonTaskAction={actOnKarbonMappedTask} onKarbonSetup={openKarbonClientSetup}
           onAddClient={async () => { throw new Error("Karbon pilot cannot create clients"); }}
         />
       )}
