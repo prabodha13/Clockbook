@@ -61,20 +61,9 @@ async function testAction(){
  after=()=>{token='other-token'};dashboard=[];await submit();assert.equal(dashboard.length,0);assert.equal(starts.length,1);token='synthetic-token';
  after=()=>{};deny=true;const count=writes;await assert.rejects(submit(),/Conflict/);assert.equal(writes,count+1);assert.equal(refreshed,1);assert.equal(scope.karbonFormSubmitBusyRef.current,false);
 }
-async function testReturn(){
- let calls=0,blocked=false,available=true,busy=false,overlay=false,form=null,ok=true,toasts=[];
- const bridge={returnToKarbon:async()=>{calls++;return ok;}};
- const scope=vm.createContext({karbonReturnAvailable:available,karbonReturnBusy:busy,karbonFormPreview:form,karbonFormBlocked:blocked,
-  karbonFormSubmitBusyRef:{current:false},timerActionPendingRef:{current:null},sleepAlertRef:{current:null},idleNoTrackAlertRef:{current:null},forgotToTrackGapMsRef:{current:null},
-  document:{querySelector:()=>overlay?{}:null},karbonPilotBridgeRef:{current:bridge},setKarbonReturnBusy:x=>{busy=x;},setKarbonReturnAvailable:x=>{available=x;},showToast:t=>toasts.push(t)});
- vm.runInContext(find('returnFromKarbonPilot')+'\nthis.go=returnFromKarbonPilot;',scope);
- const gesture={nativeEvent:{isTrusted:true}};
- await scope.go({nativeEvent:{isTrusted:false}});assert.equal(calls,0);
- scope.karbonFormBlocked=true;await scope.go(gesture);assert.equal(calls,0);scope.karbonFormBlocked=false;
- overlay=true;await scope.go(gesture);assert.equal(calls,0);overlay=false;
- scope.timerActionPendingRef.current={};await scope.go(gesture);assert.equal(calls,0);scope.timerActionPendingRef.current=null;
- scope.karbonFormPreview={};await scope.go(gesture);assert.equal(calls,0);scope.karbonFormPreview=null;
- ok=false;await scope.go(gesture);assert.equal(calls,1);assert.equal(available,true);assert.ok(toasts.at(-1).includes('Keep this ClockBook tab open'));
- ok=true;await scope.go(gesture);assert.equal(calls,2);assert.equal(available,false);assert.equal(busy,false);
+function testReturn(){
+ // v0.5.8 deliberately removed the navigation banner and its callback.
+ assert.ok(!source.includes('function returnFromKarbonPilot('));
+ assert.ok(!source.includes('Switch back to Karbon using Chrome. Keep this ClockBook tab open.'));
 }
-(async()=>{await testForm();await testAction();await testReturn();console.log('PASS: writable modal, history, revision-bound submission, normal form isolation, readiness gates, existing start path, delayed account change, error reconciliation and guarded return navigation')})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{await testForm();await testAction();await testReturn();console.log('PASS: writable modal, history, revision-bound submission, normal form isolation, readiness gates, existing start path, delayed account change, error reconciliation and removed navigation banner')})().catch(e=>{console.error(e);process.exitCode=1});
