@@ -3083,7 +3083,7 @@ function LearningReferenceEditor({ label, items, onChange }) {
   );
 }
 
-function CompleteModal({ task, now, roles, taskTypes, clients, learningCategories = [], onClose, onSubmit }) {
+function CompleteModal({ task, now, roles, taskTypes, clients, learningCategories = [], currentUser, onClose, onSubmit }) {
   const [note, setNote] = useState(task.note || "");
   const [endCount, setEndCount] = useState(task.end_count != null ? String(task.end_count) : "");
   const [busy, setBusy] = useState(false);
@@ -3129,6 +3129,30 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
 
   const editedSeconds = (parseInt(hours || "0", 10) * 3600) + (parseInt(minutes || "0", 10) * 60);
   const isAdjusted = editedSeconds !== roundedTrackedSeconds;
+  const [reductionWorkDate, setReductionWorkDate] = useState("");
+  const automaticWorkDates = useMemo(() => {
+    const dates = new Set();
+    const zone = currentUser?.timezone_name || "Asia/Colombo";
+    for (const seg of task.segments || []) {
+      if (seg.source === "forgotten_time_recovery") continue;
+      const start = new Date(seg.start).getTime();
+      const end = seg.end ? new Date(seg.end).getTime() : now;
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+      const first = workDateKeyInTimeZone(new Date(start), zone);
+      const last = workDateKeyInTimeZone(new Date(end - 1), zone);
+      for (let d = first; d && d <= last;) {
+        dates.add(d);
+        if (d === last) break;
+        const next = new Date(`${d}T00:00:00Z`);
+        next.setUTCDate(next.getUTCDate() + 1);
+        d = next.toISOString().slice(0, 10);
+      }
+    }
+    return [...dates].sort();
+  }, [task.segments, now, currentUser?.timezone_name]);
+  const isReduction = isAdjusted && editedSeconds < initialTotal;
+  const needsReductionDate = isReduction && automaticWorkDates.length > 1;
+
 
   return (
     <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -3251,6 +3275,16 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
             {isAdjusted && (
               <div className="cb-hint">The tracked time is kept on record either way, it helps to explain the change in the note below.</div>
             )}
+            {needsReductionDate && (
+              <div style={{ marginTop: 8 }}>
+                <label className="cb-label">Work date to reduce *</label>
+                <select className="cb-select" value={reductionWorkDate} onChange={(e) => setReductionWorkDate(e.target.value)}>
+                  <option value="">Select the date the excess time occurred</option>
+                  {automaticWorkDates.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <div className="cb-hint">The entire reduction applies to this date only. Recovered time and other dates are not changed.</div>
+              </div>
+            )}
           </div>
           {needsCount && (
             <div className="cb-field">
@@ -3308,7 +3342,7 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
         <div className="cb-modal-foot">
           <button className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
           <button
-            className="cb-btn cb-btn-primary" disabled={busy || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
+            className="cb-btn cb-btn-primary" disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
               || (isLearningTask && (!learningCategory || !learningTopic.trim() || learningNoteTooShort || learningNoteTooLong))
               || (periodRequired && (!periodType
                 || (periodType === "daily" && !periodStart)
@@ -3329,8 +3363,10 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
                   category: learningCategory, topic: learningTopic.trim(), whatILearned: whatILearned.trim(),
                   tdmReferences: tdmReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
                   articleReferences: articleReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
-                } : null
+                } : null,
+                needsReductionDate ? reductionWorkDate : null
               );
+              setBusy(false);
             }}
           >
             <CheckCircle2 size={14} />Submit
@@ -13065,17 +13101,23 @@ export default function App() {
   const lastAlertRef = useRef(0);
   const SLEEP_THRESHOLD_MS = 60000;
 
-  // Pauses the given task right now, backdated to the moment it actually stopped running.
-  // The backend already accepts an arbitrary historical end_at and uses it to close the
-  // segment regardless of when this call itself arrives, so this is safe to call the instant
-  // a lock is detected rather than waiting for the person to come back and unlock first.
+  // Only pause the segment observed at detection; a delayed request must not pause
+  // a newly resumed timer. Keep the server's timestamp validation intact.
   async function pauseTaskAt(task, atMs) {
+    const segment = task.segments?.[task.segments.length - 1];
+    if (!segment?.start || segment.end) return false;
     try {
-      const updated = await api.pauseTask(task.id, new Date(atMs + clockOffsetRef.current).toISOString());
+      const updated = await api.pauseTaskForInactivity(task.id, new Date(atMs + clockOffsetRef.current).toISOString(), segment.start);
       mergeTask(updated);
+      return updated.status === "paused";
     } catch (err) {
-      // if this fails, the away alert below still tells the person to check the task themselves
+      console.warn("[timer-diagnostic] Inactivity pause not confirmed", err);
+      return false;
     }
+  }
+
+  function warnUnconfirmedInactivityPause() {
+    showToast("ClockBook could not confirm the automatic timer pause. Check your timer and recorded time.", true);
   }
 
   async function recordInactivity(kind, startedMs, endedMs, task) {
@@ -13197,11 +13239,12 @@ export default function App() {
     const inactivityEventId = await recordInactivity("sleep_gap", sleepStartMs, sleepStartMs + gapMs, task);
     // If a task was running, cut it off exactly when the machine went away. If no task was
     // running, still preserve the same away period so it can be classified as help or ignored.
-    if (task) await pauseTaskAt(task, sleepStartMs);
+    const pauseConfirmed = !task || await pauseTaskAt(task, sleepStartMs);
+    if (!pauseConfirmed) warnUnconfirmedInactivityPause();
     // The heartbeat fallback has now reached the end of the away interval. If a recovery
     // reminder was active before the gap, resume it here without adding the away duration.
     resumeNoTrackWindow(sleepStartMs + gapMs);
-    showAwayAlert(task, gapMs, sleepStartMs, inactivityEventId);
+    showAwayAlert(pauseConfirmed ? task : null, gapMs, sleepStartMs, inactivityEventId);
   }
 
   const wasHiddenSinceLastCheckRef = useRef(false);
@@ -13297,6 +13340,7 @@ export default function App() {
       const detector = new window.IdleDetector();
       let lockedSince = null;
       let lockedTask = null;
+      let lockPausePromise = null;
       detector.addEventListener("change", async () => {
         // Mirrors the OS-reported lock state into a shared ref, purely additive, read
         // elsewhere (the no-track countdown) as a more reliable signal than inferring sleep
@@ -13322,18 +13366,22 @@ export default function App() {
           // active time from before the machine was locked.
           if (!hadRecoveryReminder && !runningTaskRef.current) clearNoTrackCountdownStart();
           lockedTask = runningTaskRef.current;
-          if (lockedTask && Date.now() - lastAlertRef.current >= 5000) {
+          if (lockedTask) {
             lastAlertRef.current = Date.now();
-            pauseTaskAt(lockedTask, lockedSince);
+            lockPausePromise = pauseTaskAt(lockedTask, lockedSince);
           }
         } else if (detector.screenState === "unlocked" && lockedSince) {
           const gap = Date.now() - lockedSince;
           const sleepStart = lockedSince;
           const task = lockedTask;
+          const pendingPause = lockPausePromise;
+          lockPausePromise = null;
           lockedSince = null;
           lockedTask = null;
           lastAlertRef.current = Date.now();
           const inactivityEventId = await recordInactivity("screen_locked", sleepStart, sleepStart + gap, task);
+          const pauseConfirmed = !task || (await pendingPause) || await pauseTaskAt(task, sleepStart);
+          if (!pauseConfirmed) warnUnconfirmedInactivityPause();
           // The previously-earned recovery amount survives the lock. Resume the same recovery
           // pot from the moment the screen becomes active again; the lock interval itself stays
           // exclusively in away/inactivity handling.
@@ -13346,7 +13394,7 @@ export default function App() {
             setNoTrackCountdownStart(returnedAt);
             noTrackHandledRef.current = false;
           }
-          showAwayAlert(task, gap, sleepStart, inactivityEventId, null, "screen_locked");
+          showAwayAlert(pauseConfirmed ? task : null, gap, sleepStart, inactivityEventId, null, "screen_locked");
         }
       });
       // Chrome enforces a minimum threshold of 60000ms for this API
@@ -13744,6 +13792,7 @@ export default function App() {
   useEffect(() => {
     if (!myRunningTask) return;
     const iv = setInterval(() => {
+      if (isScreenLockedRef.current) return;
       api.sendHeartbeat(myRunningTask.id).catch(() => {
         // A missed ping is fine, this is just a periodic best-effort signal, the next
         // successful one (or the stale check on a future load) is what actually matters
@@ -14178,10 +14227,10 @@ export default function App() {
     }
   }
 
-  async function submitCompletion(taskId, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning) {
+  async function submitCompletion(taskId, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning, reductionWorkDate) {
     const wasRunning = tasks.find((task) => task.id === taskId)?.status === "running";
     try {
-      const updated = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning);
+      const updated = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning, reductionWorkDate);
       mergeTask(updated);
       if (wasRunning) startNoTrackCountdownFromClosedTask(updated);
       setCompletingTask(null);
@@ -14874,7 +14923,7 @@ export default function App() {
           onClose={() => setCompletingTask(null)} onConfirm={finishAdHocMeeting}
         />
       ) : completingTask ? (
-        <CompleteModal task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} />
+        <CompleteModal task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} />
       ) : null}
       {showAddMember && (
         <InviteMemberModal onClose={() => setShowAddMember(false)} onInvite={addTeammate} currentUser={effectiveCurrentUser} />

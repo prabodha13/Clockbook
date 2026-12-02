@@ -311,17 +311,19 @@ export const api = {
   },
   sendHeartbeat: (id) => request(`/tasks/${id}/heartbeat`, { method: "POST" }),
   pauseTask: (id, endAt) => request(`/tasks/${id}/pause`, { method: "POST", body: JSON.stringify(endAt ? { end_at: endAt } : {}) }),
+  pauseTaskForInactivity: (id, endAt, expectedSegmentStart) => request(`/tasks/${id}/pause`, { method: "POST", body: JSON.stringify({ end_at: endAt, expected_segment_start: expectedSegmentStart }) }, 8000),
   pauseTaskInteractive: (id, endAt) => request(`/tasks/${id}/pause`, { method: "POST", body: JSON.stringify(endAt ? { end_at: endAt } : {}) }, 8000),
   resetTask: (id) => request(`/tasks/${id}/reset`, { method: "POST" }),
   getExportOptions: () => request("/export/options"),
   getExportRows: (clientId, pushed, dateFrom, dateTo, submittedBy, podId) =>
     request(`/export?${exportQueryParams(clientId, pushed, dateFrom, dateTo, submittedBy, podId)}`),
-  submitTask: (id, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning = null) =>
+  submitTask: (id, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning = null, reductionWorkDate = null) =>
     request(`/tasks/${id}/submit`, {
       method: "POST",
       body: JSON.stringify({
         note, client_id: clientId || null, end_count: endCount != null ? endCount : null,
         adjusted_seconds: adjustedSeconds != null ? adjustedSeconds : null,
+        reduction_work_date: reductionWorkDate || null,
         role: role != null ? role : null, task_type: taskType != null ? taskType : null,
         period_type: period?.type || null, period_year: period?.year || null, period_number: period?.number || null,
         period_start: period?.start || null, period_end: period?.end || null,
