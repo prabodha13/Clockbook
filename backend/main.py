@@ -1441,19 +1441,19 @@ def instance_heartbeat(current_member: models.Member = Depends(get_current_membe
 @app.get("/api/auth/karbon-pilot-availability", include_in_schema=False)
 def karbon_pilot_availability(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Read-only pilot gate. Never renew a session or authorise a timer operation."""
-    def result(available=False):
-        return JSONResponse({"protocol": 1, "available": bool(available)}, headers={"Cache-Control": "no-store"})
+    def result(available=False, reason="not_ready"):
+        return JSONResponse({"protocol": 1, "available": bool(available), "reason": reason}, headers={"Cache-Control": "no-store"})
 
     # Deployment-level kill switch plus explicit tenant/member pairs; empty means disabled.
     if os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") != "1":
-        return result()
+        return result(reason="pilot_disabled")
     allowed = {entry.strip() for entry in os.environ.get("CLOCKBOOK_KARBON_PILOT_ALLOWLIST", "").split(",") if entry.strip()}
     if f"{current_member.tenant_id}:{current_member.id}" not in allowed:
-        return result()
+        return result(reason="not_authorised")
     token = db.info.get("session_token")
     instance_id = db.info.get("clockbook_instance_id")
     if not token or not instance_id:
-        return result()
+        return result(reason="session_binding")
     # Reuse the existing shared, database-backed limiter. No client-supplied identity.
     _enforce_rate_limit(db, f"karbon-pilot-availability:{current_member.tenant_id}:{current_member.id}", 6, 60)
     session = db.query(models.Session).filter(
@@ -1462,9 +1462,9 @@ def karbon_pilot_availability(current_member: models.Member = Depends(get_curren
         models.Session.member_id == current_member.id,
     ).populate_existing().first()
     if not session or not session.instance_id or session.instance_id != instance_id or not session.last_seen_at:
-        return result()
+        return result(reason="session_binding")
     age = (datetime.utcnow() - session.last_seen_at).total_seconds()
-    return result(0 <= age <= 75)
+    return result(True, "available") if 0 <= age <= 75 else result(reason="stale_heartbeat")
 
 
 @app.get("/api/auth/workspaces")
