@@ -13311,21 +13311,26 @@ export default function App() {
     if (authState !== "ready" || !currentUser || duplicateTabBlocked || dataLoading || loadError) return;
     const sessionToken = getToken();
     if (!sessionToken) return;
-    const locallyReady = () => {
+    const localStatus = () => {
       try {
+        if (getToken() !== sessionToken) return "session_changed";
         const key = localLeaseKeyRef.current;
         const lease = key && JSON.parse(localStorage.getItem(key) || "null");
-        return getToken() === sessionToken && lease?.tabId === localTabIdRef.current &&
-          Number(lease.expiresAt) > Date.now() && idleDetectorActiveRef.current &&
-          !isScreenLockedRef.current && navigator.onLine !== false;
-      } catch (_) { return false; }
+        if (lease?.tabId !== localTabIdRef.current || !(Number(lease.expiresAt) > Date.now())) return "local_lease";
+        if (!idleDetectorActiveRef.current) return "monitoring_inactive";
+        if (isScreenLockedRef.current) return "screen_locked";
+        if (navigator.onLine === false) return "offline";
+        return "ready";
+      } catch (_) { return "local_check_failed"; }
     };
     const bridge = createKarbonPilotBridge({
-      locallyReady,
+      localStatus,
       checkServer: async () => {
         // Only inspect existing permission; never request permission from the extension.
         const permission = await navigator.permissions?.query({ name: "idle-detection" });
-        if (permission?.state !== "granted" || !locallyReady()) return null;
+        if (permission?.state !== "granted") return { protocol: 1, available: false, reason: "monitoring_permission" };
+        const status = localStatus();
+        if (status !== "ready") return { protocol: 1, available: false, reason: status };
         return api.checkKarbonPilotAvailability();
       },
     });

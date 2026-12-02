@@ -11,14 +11,16 @@ function isChallenge(message) {
     typeof message.nonce === "string" && NONCE.test(message.nonce);
 }
 
-export function createKarbonPilotBridge({ locallyReady, checkServer }) {
+const REASONS = new Set(["pilot_disabled", "not_authorised", "session_binding", "stale_heartbeat", "session_changed", "local_lease", "monitoring_inactive", "screen_locked", "offline", "local_check_failed", "monitoring_permission"]);
+
+export function createKarbonPilotBridge({ localStatus, checkServer }) {
   let port = null, disposed = false, busy = false, lastCheck = -Infinity;
   function connectIfNeeded() {
     if (disposed || port || window.top !== window || location.origin !== CLOCKBOOK_ORIGIN ||
         location.pathname !== "/" || location.search || location.hash ||
         typeof globalThis.chrome?.runtime?.connect !== "function") return;
-    // Only establish a bridge in a live authenticated, lease-owning application.
-    if (!locallyReady()) return;
+    // Authenticated application effect owns this diagnostic-only connection.
+    // Readiness is still mandatory before any server check or positive response.
     try {
       const connection = chrome.runtime.connect(EXTENSION_ID, { name: PORT_NAME });
       port = connection;
@@ -29,18 +31,22 @@ export function createKarbonPilotBridge({ locallyReady, checkServer }) {
       });
       connection.onMessage.addListener(async message => {
         if (disposed || port !== connection || !isChallenge(message)) return;
-        const reply = available => {
+        const reply = (available, reason) => {
           if (disposed || port !== connection) return;
-          try { connection.postMessage({ type: "availability-response", protocol: 1, nonce: message.nonce, available: available === true }); } catch (_) {}
+          try { connection.postMessage({ type: "availability-response", protocol: 1, nonce: message.nonce, available: available === true, reason }); } catch (_) {}
         };
         // Do not turn repeated messages into a new polling/monitoring mechanism.
-        if (busy || performance.now() - lastCheck < 3000) { reply(false); return; }
+        if (busy || performance.now() - lastCheck < 3000) { reply(false, "rate_limited"); return; }
         busy = true; lastCheck = performance.now();
         try {
-          if (!locallyReady()) { reply(false); return; }
+          const status = localStatus();
+          if (status !== "ready") { reply(false, REASONS.has(status) ? status : "local_check_failed"); return; }
           const result = await checkServer();
-          reply(result?.protocol === 1 && result.available === true && locallyReady());
-        } catch (_) { reply(false); }
+          const after = localStatus();
+          if (after !== "ready") { reply(false, REASONS.has(after) ? after : "local_check_failed"); return; }
+          if (result?.protocol === 1 && result.available === true && result.reason === "available") reply(true, "available");
+          else reply(false, result?.protocol === 1 && REASONS.has(result.reason) ? result.reason : "backend_response");
+        } catch (err) { reply(false, err?.status === 401 ? "session_rejected" : err?.status === 429 ? "rate_limited" : "backend_error"); }
         finally { busy = false; }
       });
     } catch (_) { port = null; }
