@@ -143,14 +143,14 @@ export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm
             if (disposed || port !== connection) return;
             try { connection.postMessage({ type: "work-controls-response", protocol: 1, nonce: message.nonce, available, reason, ...(available ? { details } : {}) }); } catch (_) {}
           };
-          if (busy || performance.now() - lastCheck < 3000) { reply(false, "local_cooldown"); return; }
+          if (busy || (!action && performance.now() - lastCheck < 3000)) { reply(false, "local_cooldown"); return; }
           if (controlNonces.has(message.nonce)) { reply(false, "control_expired"); return; }
           const prior = controlSession;
           if (action && (!prior || prior.nonce !== message.panelNonce || prior.workKey !== message.workKey || prior.expires <= Date.now())) { reply(false, "control_expired"); return; }
           if (action && message.action !== "open" && !prior.context?.mapped_tasks?.some(t => t.id === message.taskId && t.status !== "submitted")) { reply(false, "control_changed"); return; }
           if (controlNonces.size >= 512) { clearControls(); reply(false, "control_expired"); return; }
           controlNonces.add(message.nonce);
-          busy = true; lastCheck = performance.now();
+          busy = true; if (!action) lastCheck = performance.now();
           const deadline = Date.now() + 17000;
           try {
             const status = localStatus("preflight");
