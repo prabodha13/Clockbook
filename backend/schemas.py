@@ -88,6 +88,17 @@ class PodCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class KarbonWorkTypeRule(BaseModel):
+    work_type: str = Field(min_length=1, max_length=160)
+    template_id: str = Field(min_length=1, max_length=128)
+    mode: Literal["mandatory", "suggested"]
+
+
+class KarbonWorkTypeRulesSave(BaseModel):
+    rules: List[KarbonWorkTypeRule] = Field(max_length=100)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class KarbonIntegrationSave(BaseModel):
     application_id: str = Field(min_length=1, max_length=512)
     access_key: str = Field(min_length=1, max_length=512)

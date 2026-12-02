@@ -7924,10 +7924,16 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
                       current_member: models.Member = Depends(get_current_member),
                       db: Session = Depends(get_db)):
     """Single explicitly approved work item, read-only. No task or client writes."""
-    def result(reason, metadata=None):
+    return _karbon_pilot_work_lookup(payload, current_member, db)
+
+
+def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=False):
+    def result(reason, metadata=None, work_type=None):
         response = {"protocol": 1, "available": reason == "available", "reason": reason}
         if metadata is not None:
             response["metadata"] = metadata
+        if include_work_type and reason == "available":
+            response["work_type"] = work_type
         return JSONResponse(response, headers={"Cache-Control": "no-store"})
 
     # Work requests have their own budgets; retain both fresh session checks.
@@ -7984,9 +7990,81 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
     gate = _karbon_pilot_availability_gate(current_member, db)
     if not json.loads(gate.body).get("available"):
         return gate
+    work_type = item.get("WorkType")
+    work_type = work_type.strip() if isinstance(work_type, str) and len(work_type) <= 160 else ""
     return result("available", {"title": title, "client_code": code,
         "karbon_client_name": name or "", "match": match,
-        "clockbook_client_name": matches[0].name if match in ("matched", "name_conflict") else ""})
+        "clockbook_client_name": matches[0].name if match in ("matched", "name_conflict") else ""}, work_type=work_type)
+
+
+# Tenant-scoped configuration in existing settings storage. The ordinary task
+# creation endpoint and template engine do not consult these integration rules.
+_KARBON_TEMPLATE_RULES_KEY = "karbon_pilot_work_type_rules"
+
+
+def _karbon_template_rules(db):
+    raw = _setting_value(db, _KARBON_TEMPLATE_RULES_KEY)
+    try:
+        parsed = json.loads(raw) if raw else []
+        if not isinstance(parsed, list) or len(parsed) > 100:
+            raise ValueError()
+        rules = [schemas.KarbonWorkTypeRule.model_validate(row).model_dump() for row in parsed]
+        keys = [r["work_type"].strip().casefold() for r in rules]
+        if any(not k for k in keys) or len(set(keys)) != len(keys):
+            raise ValueError()
+        return rules, hashlib.sha256(raw.encode()).hexdigest()
+    except (TypeError, ValueError):
+        raise HTTPException(409, "Karbon work type configuration is invalid. Review integration settings.")
+
+
+def _karbon_template_policy(db, member, work_type):
+    rules, _ = _karbon_template_rules(db)
+    work_type = work_type or ""
+    rule = next((r for r in rules if r["work_type"].strip().casefold() == work_type.casefold()), None)
+    if not work_type and rules:
+        return {"mode": "blocked", "work_type": "", "template_id": None, "reason": "Work type unavailable. Verify Karbon work type before creating a task."}
+    if not rule:
+        return {"mode": "unmapped", "work_type": work_type, "template_id": None}
+    template = db.query(models.Template).filter_by(tenant_id=member.tenant_id, id=rule["template_id"]).first()
+    if not template or not template.tasks:
+        return {"mode": "blocked", "work_type": work_type, "template_id": None, "reason": "Mapped template is missing or empty. Ask an administrator to review the mapping."}
+    return {"mode": rule["mode"], "work_type": work_type, "template_id": template.id}
+
+
+@app.get("/api/integrations/karbon/work-type-rules")
+def get_karbon_work_type_rules(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_INTEGRATIONS, "You do not have permission to manage integrations")
+    rules, revision = _karbon_template_rules(db)
+    return JSONResponse({"rules": rules, "revision": revision}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/api/integrations/karbon/work-type-rules")
+def save_karbon_work_type_rules(payload: schemas.KarbonWorkTypeRulesSave, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_INTEGRATIONS, "You do not have permission to manage integrations")
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope))"), {"scope": f"karbon-template-rules:{current_member.tenant_id}"})
+    _, revision = _karbon_template_rules(db)
+    if not hmac.compare_digest(payload.revision, revision):
+        raise HTTPException(409, "Work type mappings changed. Reload settings before saving.")
+    seen, rules = set(), []
+    for entry in payload.rules:
+        work_type = entry.work_type.strip()
+        key = work_type.casefold()
+        if not key or key in seen:
+            raise HTTPException(400, "Enter a unique Karbon work type for each mapping")
+        template = db.query(models.Template).filter_by(tenant_id=current_member.tenant_id, id=entry.template_id).first()
+        if not template or not template.tasks:
+            raise HTTPException(400, "Select an existing non-empty template from this workspace")
+        seen.add(key)
+        rules.append({"work_type": work_type, "template_id": template.id, "mode": entry.mode})
+    raw = json.dumps(rules, separators=(",", ":"), ensure_ascii=False)
+    _set_setting_value(db, _KARBON_TEMPLATE_RULES_KEY, raw)
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, "Work type mappings changed. Reload settings before saving.")
+    return JSONResponse({"rules": rules, "revision": hashlib.sha256(raw.encode()).hexdigest()}, headers={"Cache-Control": "no-store"})
 
 
 def _karbon_pilot_creation_enabled():
@@ -8105,13 +8183,19 @@ def karbon_pilot_task_context(payload: schemas.KarbonPilotWorkLookup,
                               db: Session = Depends(get_db)):
     # Only the authenticated ClockBook app consumes this context; the bridge's
     # response to the extension retains its existing strict metadata allowlist.
-    response = karbon_pilot_work(payload, current_member, db)
+    response = _karbon_pilot_work_lookup(payload, current_member, db, include_work_type=True)
     result = json.loads(response.body)
     if not result.get("available"):
         return response
     client = _karbon_pilot_match_client(db, current_member, result["metadata"])
     mapped, histories, blocked = _karbon_pilot_mapping_history(db, current_member, payload.work_key, client)
+    policy = _karbon_template_policy(db, current_member, result.pop("work_type", ""))
+    metadata = result["metadata"]
+    setup_allowed = bool(_karbon_pilot_creation_enabled() and not blocked and (client or (
+        metadata.get("match") == "not_found" and 0 < len(metadata.get("client_code", "")) <= 80 and
+        0 < len(metadata.get("karbon_client_name", "").strip()) <= 240)))
     result["task_context"] = {"writable": bool(_karbon_pilot_creation_enabled() and client and not blocked),
+                              "template_policy": policy, "setup_allowed": setup_allowed,
                               "mapped_tasks": mapped, "mapping_blocked": blocked,
                               "mapping_revision": _karbon_pilot_mapping_revision(current_member, payload.work_key, client, histories) if client and not blocked else None}
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
@@ -8125,7 +8209,7 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
         raise HTTPException(403, "Karbon pilot task creation is disabled")
     # Re-fetch authoritative work context at the moment the employee submits the
     # existing form. Do not trust client code, title or match from the browser.
-    response = karbon_pilot_work(schemas.KarbonPilotWorkLookup(work_key=payload.work_key), current_member, db)
+    response = _karbon_pilot_work_lookup(schemas.KarbonPilotWorkLookup(work_key=payload.work_key), current_member, db, include_work_type=True)
     result = json.loads(response.body)
     if not result.get("available"):
         raise HTTPException(403, "Karbon pilot is unavailable or work is not authorised. Reopen the work item.")
@@ -8157,6 +8241,13 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
     revision = _karbon_pilot_mapping_revision(current_member, payload.work_key, client, histories)
     if payload.mapping_revision is not None and not hmac.compare_digest(payload.mapping_revision, revision):
         raise HTTPException(409, "ClockBook work mapping changed. Reopen the work item before creating a task.")
+    # Resolve policy again at submission, not from the browser. Serialize with
+    # configuration writes so a policy cannot change mid-create in PostgreSQL.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope))"), {"scope": f"karbon-template-rules:{current_member.tenant_id}"})
+    policy = _karbon_template_policy(db, current_member, result.get("work_type", ""))
+    if policy["mode"] == "blocked":
+        raise HTTPException(409, policy["reason"])
     occupied = {slot for slot, history in histories.items() if history[-1][1].status not in ("submitted", "deleted")}
     prepared = []
     for task_payload in payload.tasks:
@@ -8170,8 +8261,12 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
                                                                      tenant_id=current_member.tenant_id).first()
             if not template_task or (not template_task.requires_bank_account and task_payload.bank_account_id):
                 raise HTTPException(400, "Select a valid template task and its applicable bank account")
+            if policy["mode"] == "mandatory" and template_task.template_id != policy["template_id"]:
+                raise HTTPException(400, "Use the mandatory template mapped to this Karbon work type")
             slot = f"template:{template_task.id}:{task_payload.bank_account_id or ''}"
         else:
+            if policy["mode"] == "mandatory":
+                raise HTTPException(400, "This Karbon work type requires its mapped template; custom tasks are not permitted")
             if (task_payload.source_template_name or task_payload.source_template_field or task_payload.source_template_category or task_payload.bank_account_id):
                 raise HTTPException(400, "A configured template task is required for template work")
             if len(metadata["title"].strip()) > 240:
