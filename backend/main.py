@@ -7927,6 +7927,82 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
     return _karbon_pilot_work_lookup(payload, current_member, db)
 
 
+def _karbon_pilot_dynamic_mode(member):
+    # Explicit deployment-admin attestation: the named tenant's Karbon application
+    # has PUBLIC-only access (neither IncludePrivate nor IncludeHidden). The API
+    # cannot impersonate a user or independently prove its granted scopes.
+    tenants = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PILOT_DYNAMIC_PUBLIC_TENANTS", "").split(",") if v.strip()}
+    return member.tenant_id in tenants
+
+
+def _karbon_pilot_manual_work_allowed(member, work_key):
+    allowed = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PILOT_WORK_ALLOWLIST", "").split(",") if v.strip()}
+    return f"{member.tenant_id}:{member.id}:{work_key}" in allowed
+
+
+def _karbon_pilot_dynamic_identity(db, member, headers):
+    # User.email is authoritative; never accept an email or Karbon ID from the
+    # extension. Require the tenant profile to agree with the authenticated user.
+    user = db.get(models.User, member.user_id) if member.user_id else None
+    if not user or user.status != "active" or not isinstance(user.email, str):
+        return None
+    email = user.email.strip().casefold()
+    if not email or len(email) > 254 or not member.email or member.email.strip().casefold() != email:
+        return None
+    safe_email = user.email.strip().replace("'", "''")
+    try:
+        with httpx.Client(timeout=3.0, headers=headers, follow_redirects=False) as client:
+            response = client.get("https://api.karbonhq.com/v3/Users", params={"$filter": f"EmailAddress eq '{safe_email}'", "$top": 2})
+            if response.status_code != 200:
+                return None
+            body = response.json()
+    except (HTTPException, httpx.HTTPError, ValueError):
+        return None
+    if not isinstance(body, dict) or body.get("@odata.nextLink") or body.get("@odata.count", 1) != 1:
+        return None
+    rows = body.get("value")
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        return None
+    row = rows[0]
+    returned_email = row.get("EmailAddress")
+    if not isinstance(returned_email, str) or returned_email.strip().casefold() != email:
+        return None
+    if row.get("IsActive") is False or row.get("IsArchived") is True or row.get("IsDeleted") is True:
+        return None
+    # Karbon documents both Id and UserId for the Users endpoint. Reject
+    # disagreement, rather than accepting arbitrary aliases or names.
+    ids = [row[k] for k in ("Id", "UserId") if k in row]
+    if not ids or any(not isinstance(v, str) or not v or len(v) > 128 for v in ids) or len(set(ids)) != 1:
+        return None
+    return email, ids[0]
+
+
+def _karbon_pilot_dynamic_assignment(item, identity):
+    if not identity:
+        return False
+    email, user_key = identity
+    assignee = item.get("AssigneeEmailAddress")
+    if isinstance(assignee, str) and assignee.strip().casefold() == email:
+        return True
+    roles = item.get("UserRoleAssignments")
+    return isinstance(roles, list) and any(
+        isinstance(role, dict) and role.get("UserProfileKey") == user_key and
+        isinstance(role.get("RoleKey"), str) and bool(role["RoleKey"].strip())
+        for role in roles
+    )
+
+
+def _karbon_pilot_dynamic_client_allowed(member, client):
+    # A pod-assigned client is visible only within that pod, except for a
+    # tenant-wide admin or super admin. Unassigned clients remain shared, as in
+    # the existing client setup flow; a verified work assignment is still required.
+    if client.tenant_id != member.tenant_id:
+        return False
+    if not client.pod_id or member.role == "super_admin":
+        return True
+    return member.pod_id == client.pod_id or (member.role == "admin" and not member.pod_id)
+
+
 def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=False):
     def result(reason, metadata=None, work_type=None):
         response = {"protocol": 1, "available": reason == "available", "reason": reason}
@@ -7941,16 +8017,18 @@ def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=
     decision = json.loads(gate.body)
     if not decision.get("available"):
         return gate
-    # Karbon API is account-wide. An observed DOM link is NOT proof of access.
-    # Pilot authorisation is explicitly scoped to tenant, member and test work key.
-    allowed = {entry.strip() for entry in os.environ.get("CLOCKBOOK_KARBON_PILOT_WORK_ALLOWLIST", "").split(",") if entry.strip()}
-    pair = f"{current_member.tenant_id}:{current_member.id}:{payload.work_key}"
-    if pair not in allowed:
+    # A DOM link is not proof of access. Dynamic mode never falls back to the
+    # manual list when identity, assignment or client scope validation fails.
+    dynamic = _karbon_pilot_dynamic_mode(current_member)
+    if not dynamic and not _karbon_pilot_manual_work_allowed(current_member, payload.work_key):
         return result("work_not_authorised")
     _enforce_rate_limit(db, f"karbon-pilot-work-member:{current_member.tenant_id}:{current_member.id}", 12, 60)
     _enforce_rate_limit(db, f"karbon-pilot-work-tenant:{current_member.tenant_id}", 12, 60)
     try:
         headers = _karbon_headers(db)
+        identity = _karbon_pilot_dynamic_identity(db, current_member, headers) if dynamic else None
+        if dynamic and not identity:
+            return result("work_not_authorised")
         # Fixed host and validated path; no redirects, pagination, retries or broad search.
         with httpx.Client(timeout=5.0, headers=headers, follow_redirects=False) as client:
             response = client.get(f"https://api.karbonhq.com/v3/WorkItems/{payload.work_key}")
@@ -7963,6 +8041,8 @@ def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=
         return result("karbon_lookup_failed")
     if not isinstance(item, dict) or item.get("WorkItemKey") != payload.work_key:
         return result("karbon_invalid_response")
+    if dynamic and not _karbon_pilot_dynamic_assignment(item, identity):
+        return result("work_not_authorised")
     title = item.get("Title")
     if not isinstance(title, str) or not title.strip() or len(title) > 512:
         return result("karbon_invalid_response")
@@ -7981,12 +8061,29 @@ def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=
             models.Client.id != _unassigned_client_id(current_member.tenant_id),
             func.upper(models.Client.code) == code,
         ).limit(2).all()
+    if dynamic and (not code or len(matches) > 1 or any(not _karbon_pilot_dynamic_client_allowed(current_member, c) for c in matches)):
+        return result("work_not_authorised")
     match = "missing_code" if not code else "not_found" if not matches else "ambiguous" if len(matches) != 1 else "matched"
     # A code match does not silently resolve conflicting client names.
     if match == "matched" and name and matches[0].name.strip().casefold() != name.strip().casefold():
         match = "name_conflict"
+    if dynamic and (match == "name_conflict" or not name or not name.strip()):
+        return result("work_not_authorised")
     # Recheck the session/kill switch/allowlist after the network request.
     # This is part of the same already-limited request, not a second API operation.
+    if dynamic != _karbon_pilot_dynamic_mode(current_member) or (not dynamic and not _karbon_pilot_manual_work_allowed(current_member, payload.work_key)):
+        return result("work_not_authorised")
+    if dynamic:
+        # A member's pod, role and identity may have changed during the API call.
+        db.refresh(current_member)
+        user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
+        if (not user or user.status != "active" or not user.email or not current_member.email or
+                user.email.strip().casefold() != identity[0] or current_member.email.strip().casefold() != identity[0]):
+            return result("work_not_authorised")
+        for matched_client in matches:
+            db.refresh(matched_client)
+            if not _karbon_pilot_dynamic_client_allowed(current_member, matched_client):
+                return result("work_not_authorised")
     gate = _karbon_pilot_availability_gate(current_member, db)
     if not json.loads(gate.body).get("available"):
         return gate
@@ -8081,7 +8178,10 @@ def _karbon_pilot_match_client(db, member, metadata):
         models.Client.id != _unassigned_client_id(member.tenant_id),
         func.upper(models.Client.code) == metadata["client_code"],
     ).limit(2).all()
-    return matches[0] if len(matches) == 1 and matches[0].name == metadata.get("clockbook_client_name") else None
+    client = matches[0] if len(matches) == 1 and matches[0].name == metadata.get("clockbook_client_name") else None
+    if client and _karbon_pilot_dynamic_mode(member) and not _karbon_pilot_dynamic_client_allowed(member, client):
+        return None
+    return client
 
 
 def _karbon_pilot_mappings(db, member, work_key):
@@ -8188,6 +8288,8 @@ def karbon_pilot_task_context(payload: schemas.KarbonPilotWorkLookup,
     if not result.get("available"):
         return response
     client = _karbon_pilot_match_client(db, current_member, result["metadata"])
+    if _karbon_pilot_dynamic_mode(current_member) and result["metadata"].get("match") == "matched" and client is None:
+        return JSONResponse({"protocol": 1, "available": False, "reason": "work_not_authorised"}, headers={"Cache-Control": "no-store"})
     mapped, histories, blocked = _karbon_pilot_mapping_history(db, current_member, payload.work_key, client)
     policy = _karbon_template_policy(db, current_member, result.pop("work_type", ""))
     metadata = result["metadata"]
@@ -8209,6 +8311,7 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
         raise HTTPException(403, "Karbon pilot task creation is disabled")
     # Re-fetch authoritative work context at the moment the employee submits the
     # existing form. Do not trust client code, title or match from the browser.
+    dynamic = _karbon_pilot_dynamic_mode(current_member)
     response = _karbon_pilot_work_lookup(schemas.KarbonPilotWorkLookup(work_key=payload.work_key), current_member, db, include_work_type=True)
     result = json.loads(response.body)
     if not result.get("available"):
@@ -8218,10 +8321,10 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
     # Recheck the switches and lock the authenticated session against revocation.
     token, instance = db.info.get("session_token"), db.info.get("clockbook_instance_id")
     allowed = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PILOT_ALLOWLIST", "").split(",") if v.strip()}
-    work_allowed = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PILOT_WORK_ALLOWLIST", "").split(",") if v.strip()}
     pair = f"{current_member.tenant_id}:{current_member.id}"
     if (not _karbon_pilot_creation_enabled() or os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED") != "1" or
-            pair not in allowed or f"{pair}:{payload.work_key}" not in work_allowed):
+            pair not in allowed or (not dynamic and not _karbon_pilot_manual_work_allowed(current_member, payload.work_key)) or
+            dynamic != _karbon_pilot_dynamic_mode(current_member)):
         raise HTTPException(403, "Karbon pilot is no longer authorised")
     session = db.query(models.Session).filter_by(token=token, tenant_id=current_member.tenant_id,
                                                 member_id=current_member.id).populate_existing().with_for_update().first() if token and instance else None
@@ -8235,6 +8338,11 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
     client = _karbon_pilot_match_client(db, current_member, metadata)
     if not client:
         raise HTTPException(409, "An exact verified existing client match is required for this pilot")
+    if dynamic:
+        db.refresh(current_member)
+        db.refresh(client)
+        if not _karbon_pilot_dynamic_client_allowed(current_member, client):
+            raise HTTPException(403, "Karbon pilot is no longer authorised")
     _, histories, blocked = _karbon_pilot_mapping_history(db, current_member, payload.work_key, client)
     if blocked:
         raise HTTPException(409, "An existing mapping has changed or is unavailable. Do not recreate it; review in ClockBook.")
