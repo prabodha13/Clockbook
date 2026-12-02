@@ -510,6 +510,7 @@ class TaskCreate(BaseModel):
 
 class TaskPause(BaseModel):
     end_at: Optional[str] = Field(default=None, max_length=64)
+    expected_segment_start: Optional[str] = Field(default=None, max_length=64)
 
 
 class TaskPauseBeacon(BaseModel):
@@ -527,6 +528,7 @@ class TaskSubmit(BaseModel):
     client_id: Optional[str] = Field(default=None, max_length=128)
     end_count: Optional[int] = Field(default=None, ge=0, le=2147483647)
     adjusted_seconds: Optional[float] = Field(default=None, ge=0, le=2678400)
+    reduction_work_date: Optional[date] = None
     role: Optional[str] = Field(default=None, max_length=160)
     task_type: Optional[str] = Field(default=None, max_length=160)
     period_type: Optional[str] = Field(default=None, max_length=32)

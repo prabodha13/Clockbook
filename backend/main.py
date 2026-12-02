@@ -632,6 +632,8 @@ def run_startup_migrations():
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN end_count INTEGER"))
             if "adjusted_seconds" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN adjusted_seconds FLOAT"))
+            if "reduction_work_date" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN reduction_work_date DATE"))
             if "pay_period_type" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN pay_period_type VARCHAR"))
             if "pay_period_number" not in existing_task_columns:
@@ -6289,6 +6291,10 @@ def pause_task(task_id: str, payload: schemas.TaskPause = schemas.TaskPause(), c
         return task
     if task.status != "running":
         raise HTTPException(400, "Only a running task can be paused")
+    if payload.expected_segment_start is not None:
+        segments = task.segments or []
+        if not segments or segments[-1].get("end") or segments[-1].get("start") != payload.expected_segment_start:
+            raise HTTPException(409, "Timer segment changed since inactivity was detected")
     validated_end = _validated_pause_end_at(task, payload.end_at)
     task.segments = close_open_segment(task.segments, validated_end)
     task.status = "paused"
@@ -6425,6 +6431,7 @@ def submit_task(task_id: str, payload: schemas.TaskSubmit, current_member: model
         task.adjusted_seconds = payload.adjusted_seconds
     else:
         task.adjusted_seconds = None
+    task.reduction_work_date = _resolve_reduction_work_date(task, current_member, payload.reduction_work_date, tracked_seconds)
     task.status = "submitted"
     task.note = payload.note
     task.end_count = payload.end_count
@@ -6476,7 +6483,7 @@ def submit_task(task_id: str, payload: schemas.TaskSubmit, current_member: model
         db, member=current_member, task=task, entry_source=integrity_source,
         manual_duration_seconds=integrity_manual_seconds,
         current_value_seconds=final_seconds_at_submit, recorded_at=task.submitted_at,
-        reason_note=task.note or "",
+        reason_note=task.note or "", work_date=task.reduction_work_date,
     )
 
     if is_learning_submission:
@@ -7335,6 +7342,41 @@ def _time_integrity_task_segments(task: models.TaskInstance | None, member: mode
     return result
 
 
+def _automatic_seconds_by_work_date(task, member):
+    """Split raw automatic segments at local midnight, excluding recovery."""
+    totals = {}
+    for seg in task.segments or []:
+        if not isinstance(seg, dict) or seg.get("source") == "forgotten_time_recovery" or not seg.get("end"):
+            continue
+        try:
+            start, end = parse_utc_naive(seg["start"]), parse_utc_naive(seg["end"])
+        except Exception:
+            continue
+        while start < end:
+            work_date = _utc_naive_to_local(start, member).date()
+            _, day_end = _local_workday_utc_bounds(work_date, member)
+            stop = min(day_end, end)
+            if stop <= start:
+                break
+            totals[work_date] = totals.get(work_date, 0.0) + (stop - start).total_seconds()
+            start = stop
+    return totals
+
+
+def _resolve_reduction_work_date(task, member, selected_date, tracked_seconds):
+    if task.adjusted_seconds is None or task.adjusted_seconds >= tracked_seconds:
+        return None
+    reduction = tracked_seconds - task.adjusted_seconds
+    totals = _automatic_seconds_by_work_date(task, member)
+    if selected_date is None and len(totals) == 1:
+        selected_date = next(iter(totals))
+    if selected_date not in totals:
+        raise HTTPException(400, "Select the work date whose automatic time you are reducing")
+    if reduction > totals[selected_date] + 0.001:
+        raise HTTPException(400, "The reduction exceeds automatic time on the selected work date; recovered time cannot be reduced")
+    return selected_date
+
+
 def _time_integrity_segment_totals(db: Session, member: models.Member, work_date, recorded_at: datetime):
     day_start, day_end = _local_workday_utc_bounds(work_date, member)
     clip_end = min(recorded_at, day_end)
@@ -7342,6 +7384,8 @@ def _time_integrity_segment_totals(db: Session, member: models.Member, work_date
     recovered = 0.0
     tasks = db.query(models.TaskInstance).filter(models.TaskInstance.owner_id == member.id).all()
     for task in tasks:
+        day_automatic = 0.0
+        raw_tracked = 0.0
         for seg in (task.segments or []):
             if not isinstance(seg, dict) or not seg.get("start"):
                 continue
@@ -7350,6 +7394,8 @@ def _time_integrity_segment_totals(db: Session, member: models.Member, work_date
                 end = parse_utc_naive(seg.get("end")) if seg.get("end") else recorded_at
             except Exception:
                 continue
+            if seg.get("end"):
+                raw_tracked += max((end - start).total_seconds(), 0.0)
             overlap_start = max(start, day_start)
             overlap_end = min(end, clip_end)
             if overlap_end <= overlap_start:
@@ -7358,7 +7404,19 @@ def _time_integrity_segment_totals(db: Session, member: models.Member, work_date
             if seg.get("source") == "forgotten_time_recovery":
                 recovered += seconds
             else:
-                automatic += seconds
+                day_automatic += seconds
+        if (day_automatic > 0 and task.status == "submitted" and task.submitted_at
+                and task.submitted_at <= recorded_at and task.adjusted_seconds is not None):
+            selected_date = task.reduction_work_date
+            if selected_date is None:
+                # Historical reductions are safe to attribute only if unambiguous.
+                dates = _automatic_seconds_by_work_date(task, member)
+                if len(dates) == 1:
+                    selected_date = next(iter(dates))
+            if selected_date == work_date:
+                reduction = max(raw_tracked - float(task.adjusted_seconds), 0.0)
+                day_automatic = max(day_automatic - reduction, 0.0)
+        automatic += day_automatic
     return max(automatic, 0.0), max(recovered, 0.0)
 
 

@@ -426,6 +426,7 @@ class TaskInstance(TenantScopedMixin, Base):
     start_count = Column(Integer, nullable=True)
     end_count = Column(Integer, nullable=True)
     adjusted_seconds = Column(Float, nullable=True)
+    reduction_work_date = Column(Date, nullable=True)
     pay_period_type = Column(String, nullable=True)
     pay_period_number = Column(Integer, nullable=True)
     needs_pay_period = Column(Boolean, default=False)
