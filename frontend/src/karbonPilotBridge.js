@@ -15,7 +15,7 @@ const WORK_KEY = /^[A-Za-z0-9_-]{1,128}$/;
 function isWorkChallenge(message) {
   return message !== null && typeof message === "object" &&
     Object.keys(message).sort().join(",") === "nonce,protocol,type,workKey" &&
-    message.type === "work-challenge" && message.protocol === 1 &&
+    (message.type === "work-challenge" || message.type === "work-form-challenge") && message.protocol === 1 &&
     typeof message.nonce === "string" && NONCE.test(message.nonce) &&
     typeof message.workKey === "string" && WORK_KEY.test(message.workKey);
 }
@@ -25,7 +25,7 @@ function validMetadata(m) {
     [m.title, m.karbon_client_name, m.clockbook_client_name].every(x => typeof x === "string" && x.length <= 512) &&
     typeof m.client_code === "string" && m.client_code.length <= 256 && m.title.trim().length > 0;
 }
-const REASONS = new Set(["work_not_authorised", "karbon_rate_limited", "karbon_lookup_failed", "karbon_invalid_response", "pilot_disabled", "not_authorised", "session_binding", "stale_heartbeat", "session_changed", "local_lease", "monitoring_inactive", "screen_locked", "offline", "local_check_failed", "monitoring_permission"]);
+const REASONS = new Set(["work_not_authorised", "karbon_rate_limited", "karbon_lookup_failed", "karbon_invalid_response", "pilot_disabled", "not_authorised", "session_binding", "stale_heartbeat", "session_changed", "local_lease", "monitoring_inactive", "screen_locked", "offline", "local_check_failed", "monitoring_permission", "form_blocked"]);
 
 // Pilot-only lease check. Never acquire a missing lease or replace another owner.
 // Preflight permits an expired own lease only to ask the server for authorisation.
@@ -43,7 +43,7 @@ export function checkPilotLocalLease(storage, key, tabId, mode = "strict", now =
   return confirmed?.tabId === tabId && confirmed.expiresAt === now + 12000;
 }
 
-export function createKarbonPilotBridge({ localStatus, checkServer }) {
+export function createKarbonPilotBridge({ localStatus, checkServer, openWorkForm }) {
   let port = null, disposed = false, busy = false, lastCheck = -Infinity;
   let retryTimer = null, retryCount = 0;
   const retryDelays = [1000, 3000, 10000];
@@ -77,10 +77,11 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
       });
       connection.onMessage.addListener(async message => {
         const work = isWorkChallenge(message);
+        const form = work && message.type === "work-form-challenge";
         if (disposed || port !== connection || (!isChallenge(message) && !work)) return;
         const reply = (available, reason, metadata) => {
           if (disposed || port !== connection) return;
-          try { connection.postMessage({ type: work ? "work-response" : "availability-response", protocol: 1, nonce: message.nonce, available: available === true, reason, ...(work && available && validMetadata(metadata) ? { metadata } : {}) }); } catch (_) {}
+          try { connection.postMessage({ type: form ? "work-form-response" : work ? "work-response" : "availability-response", protocol: 1, nonce: message.nonce, available: available === true, reason, ...(work && available && validMetadata(metadata) ? { metadata } : {}) }); } catch (_) {}
         };
         // Do not turn repeated messages into a new polling/monitoring mechanism.
         if (busy || performance.now() - lastCheck < 3000) { reply(false, "rate_limited"); return; }
@@ -94,7 +95,10 @@ export function createKarbonPilotBridge({ localStatus, checkServer }) {
           const approved = result?.protocol === 1 && result.available === true && result.reason === "available" && (!work || validMetadata(result.metadata));
           const after = localStatus(approved ? "renew" : "preflight");
           if (after !== "ready") { reply(false, REASONS.has(after) ? after : "local_check_failed"); return; }
-          if (approved) reply(true, "available", result.metadata);
+          if (approved) {
+            if (form && (typeof openWorkForm !== "function" || openWorkForm(result.metadata) !== true)) { reply(false, "form_blocked"); return; }
+            reply(true, "available", result.metadata);
+          }
           else reply(false, result?.protocol === 1 && REASONS.has(result.reason) ? result.reason : "backend_response");
         } catch (err) { reply(false, err?.status === 401 ? "session_rejected" : err?.status === 429 ? "rate_limited" : "backend_error"); }
         finally { busy = false; }

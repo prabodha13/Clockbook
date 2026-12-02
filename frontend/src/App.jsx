@@ -2547,13 +2547,13 @@ function TaskTypePeriodSettings({ taskType, onSave }) {
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false }) {
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null }) {
   const [clientMode, setClientMode] = useState(clients.length ? "existing" : "new");
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = useState(karbonPreview?.clientId || "");
   const [newClientName, setNewClientName] = useState("");
   const [newClientCode, setNewClientCode] = useState("");
 
-  const [taskMode, setTaskMode] = useState(templates.length ? "template" : "custom");
+  const [taskMode, setTaskMode] = useState(karbonPreview ? "custom" : templates.length ? "template" : "custom");
   const [templateId, setTemplateId] = useState("");
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [bankAccountByTaskId, setBankAccountByTaskId] = useState({});
@@ -2563,7 +2563,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
   const [periodByTaskId, setPeriodByTaskId] = useState({});
   const [taskSearchQuery, setTaskSearchQuery] = useState("");
 
-  const [customName, setCustomName] = useState("");
+  const [customName, setCustomName] = useState(karbonPreview?.title || "");
   const [role, setRole] = useState("");
   const [taskType, setTaskType] = useState("");
   const [helpedMemberId, setHelpedMemberId] = useState("");
@@ -2620,6 +2620,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
 
   async function handleSubmit(e, startImmediately = false) {
     e.preventDefault();
+    if (karbonPreview) return; // Pilot preview can never create clients, tasks or timers.
     setError("");
     let cId = clientId, cName = "";
     try {
@@ -2726,11 +2727,12 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
     <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cb-modal" data-tour="new-task-modal">
         <div className="cb-modal-head">
-          <div className="cb-modal-title">{recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
+          <div className="cb-modal-title">{karbonPreview ? "New task — Karbon preview" : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
           <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="cb-modal-body">
+            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>Preview only. No client, task or timer can be created. {karbonPreview.clientId ? "Client code matched." : "Select the client manually for this preview."}</div></div>}
             <div className="cb-field" data-tour="new-task-client">
               <label className="cb-label">Client</label>
               {clients.length > 0 && (
@@ -2989,7 +2991,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
           </div>
           <div className="cb-modal-foot">
             <button type="button" className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
-            {recoveringForgottenTime ? (
+            {karbonPreview ? null : recoveringForgottenTime ? (
               <button
                 type="button"
                 className="cb-btn cb-btn-primary"
@@ -12481,6 +12483,8 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [toast, setToast] = useState(null);
   const [showNewTask, setShowNewTask] = useState(false);
+  const [karbonFormPreview, setKarbonFormPreview] = useState(null);
+  const karbonFormOpenRef = useRef(null);
   const [birthdayPreview, setBirthdayPreview] = useState(false);
   const [seasonalPreview, setSeasonalPreview] = useState(null);
   const [showForgottenRecovery, setShowForgottenRecovery] = useState(() => Number(pendingRecoveryOnLoad?.gapMs) > 0);
@@ -13323,6 +13327,7 @@ export default function App() {
     };
     const bridge = createKarbonPilotBridge({
       localStatus,
+      openWorkForm: metadata => karbonFormOpenRef.current?.(metadata) === true,
       checkServer: async (workKey) => {
         // Only inspect existing permission; never request permission from the extension.
         const permission = await navigator.permissions?.query({ name: "idle-detection" });
@@ -13344,6 +13349,7 @@ export default function App() {
       window.removeEventListener("pageshow", recoverBridge);
       document.removeEventListener("visibilitychange", onBridgeVisible);
       bridge.dispose();
+      setKarbonFormPreview(null);
       if (karbonPilotBridgeRef.current === bridge) karbonPilotBridgeRef.current = null;
     };
   }, [authState, currentUser?.id, activeWorkspaceId, duplicateTabBlocked, dataLoading, loadError]);
@@ -14641,6 +14647,32 @@ export default function App() {
     await refreshTemplates();
   }
 
+  // Separate, non-submitting instance of the existing NewTaskModal. Never interrupt
+  // an existing workflow or recovery, and never trust a name-only client match.
+  const karbonFormBlocked = authState !== "ready" || !currentUser || dataLoading || !!loadError || duplicateTabBlocked ||
+    !currentUser?.timezone_name?.trim() || showNewTask || showGuidedTour || showForgottenRecovery ||
+    showForgottenRecoveryPreview || forgotToTrackGapMsRef.current != null || !!sleepAlert || !!idleNoTrackAlert ||
+    !!meetingAlert || !!meetingTrackPrompt || !!startCountPrompt || !!completingTask || !!timerActionPending ||
+    showQuickMeeting || showAdHocMeeting || showManualHelp || showLearningDevelopmentTask || showAddMember || showManualAddMember;
+  karbonFormOpenRef.current = metadata => {
+    if (karbonFormBlocked || karbonFormPreview || sleepAlertRef.current || forgotToTrackGapMsRef.current != null ||
+        document.querySelector(".cb-overlay")) return false;
+    const candidates = metadata.match === "matched" && metadata.client_code ? clients.filter(c =>
+      String(c.code || "").trim().toUpperCase() === metadata.client_code &&
+      c.name === metadata.clockbook_client_name) : [];
+    setKarbonFormPreview({title: metadata.title, clientId: candidates.length === 1 ? candidates[0].id : "",
+      memberId: currentUser.id, workspaceId: activeWorkspaceId, expires: Date.now() + 120000});
+    return true;
+  };
+  useEffect(() => {
+    if (!karbonFormPreview) return;
+    if (karbonFormBlocked || karbonFormPreview.memberId !== currentUser?.id || karbonFormPreview.workspaceId !== activeWorkspaceId) {
+      setKarbonFormPreview(null); return;
+    }
+    const timeout = setTimeout(() => setKarbonFormPreview(null), Math.max(0, karbonFormPreview.expires - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [karbonFormPreview, karbonFormBlocked, currentUser?.id, activeWorkspaceId]);
+
   if (authState === "loading") {
     return <div className="cb-root" spellCheck={false}><LoadingScreen /></div>;
   }
@@ -14940,6 +14972,16 @@ export default function App() {
             }
             continueAfterSuccessfulRecovery(continueTask);
           }}
+        />
+      )}
+      {karbonFormPreview && !karbonFormBlocked && karbonFormPreview.memberId === currentUser?.id &&
+        karbonFormPreview.workspaceId === activeWorkspaceId && Date.now() < karbonFormPreview.expires && (
+        <NewTaskModal
+          clients={clients} templates={templates} members={members} bankAccounts={bankAccounts}
+          roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
+          karbonPreview={karbonFormPreview} onClose={() => setKarbonFormPreview(null)}
+          onCreate={async () => { throw new Error("Karbon preview cannot create tasks"); }}
+          onAddClient={async () => { throw new Error("Karbon preview cannot create clients"); }}
         />
       )}
       {showNewTask && !sleepAlert && (
