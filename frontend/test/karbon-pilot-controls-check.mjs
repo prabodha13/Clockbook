@@ -13,13 +13,14 @@ const bridge=createKarbonPilotBridge({localStatus:()=>local,checkServer:async ke
 bridge.connectIfNeeded();
 const challenge=(mode='entry')=>({type:'work-controls-challenge',protocol:1,nonce:randomUUID(),workKey:'Synthetic123',mode});
 const action=(panel,op='start',expectedStatus='todo',taskId='task1')=>({type:'work-controls-action',protocol:1,nonce:randomUUID(),workKey:'Synthetic123',panelNonce:panel.nonce,taskId,action:op,expectedStatus});
-async function emit(m){time+=4000;await port.onMessage.emit(m);return reply.at(-1);}
+async function emit(m){if(m.type!=="work-controls-action")time+=4000;await port.onMessage.emit(m);return reply.at(-1);}
 let panel=challenge();let r=await emit(panel);assert.equal(r.details.kind,'panel');assert.equal(r.details.snapshot.tasks[0].status,'todo');assert.equal(forms,0);
 assert.equal((await emit(action(panel,'start','todo','other'))).reason,'control_changed');assert.equal(actionCalls,0);
 assert.equal((await emit(action(challenge()))).reason,'control_expired');
 assert.equal((await emit(action(panel,'pause','running'))).reason,'control_changed');assert.equal(actionCalls,0);
 // A failed fresh state check invalidates the panel; explicitly reopen it.
 panel=challenge('refresh');assert.equal((await emit(panel)).details.kind,'panel');
+let before=requests.length;await port.onMessage.emit(challenge('refresh'));assert.equal(reply.at(-1).reason,'local_cooldown');assert.equal(requests.length,before);
 let cmd=action(panel);assert.equal((await emit(cmd)).details.kind,'requested');assert.equal(actionCalls,1);
 assert.equal((await emit(cmd)).reason,'control_expired');assert.equal(actionCalls,1);
 phase='running';let n=requests.length;bridge.publishControls();assert.equal(reply.at(-1).type,'work-controls-update');assert.equal(reply.at(-1).snapshot.tasks[0].status,'running');assert.equal(requests.length,n);
