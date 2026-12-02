@@ -201,14 +201,48 @@ def test_pilot_rejects_unapproved_or_invalid_writes(pilot,monkeypatch,case):
         assert db.query(models.KarbonPilotTaskMapping).count()==0
 
 
-def test_deleted_mapping_is_not_silently_recreated(pilot):
+def test_deleted_mapping_can_create_fresh_generation(pilot):
     created=pilot.create([pilot.base]); assert created.status_code==201, created.text
     task_id=created.json()[0]['id']
+    running=pilot.api.post('/api/tasks/'+task_id+'/start',headers=pilot.headers,json={})
+    assert running.status_code==200 and running.json()['status']=='running', running.text
+    stale=_fresh_revision(pilot)
     r=pilot.api.delete('/api/tasks/'+task_id,headers=pilot.headers); assert r.status_code==204, r.text
     assert pilot.counts()==(0,1)
-    assert pilot.context().json()['task_context']=={'writable':False,'mapped_tasks':[],'mapping_blocked':True,'mapping_revision':None}
+    context=pilot.context().json()['task_context']
+    assert context['writable'] and not context['mapping_blocked'] and context['mapped_tasks']==[]
+    assert context['mapping_revision'] != stale
+    assert pilot.create([pilot.base],revision=stale).status_code==409
     assert pilot.create([pilot.base]).status_code==409
-    assert pilot.counts()==(0,1)
+    successor=pilot.create([pilot.base],revision=context['mapping_revision']); assert successor.status_code==201, successor.text
+    assert successor.json()[0]['id'] != task_id
+    assert pilot.create([pilot.base],revision=_fresh_revision(pilot)).status_code==409
+    assert pilot.counts()==(1,2)
+
+
+def test_missing_task_without_deletion_audit_remains_blocked(pilot):
+    created=pilot.create([pilot.base]); assert created.status_code==201, created.text
+    task_id=created.json()[0]['id']
+    with database.SessionLocal() as db:
+        db.info['tenant_id']=pilot.tenant
+        db.query(models.TaskInstance).filter_by(id=task_id).delete(synchronize_session=False)
+        db.commit()
+    assert pilot.context().json()['task_context']['mapping_blocked'] is True
+    assert pilot.create([pilot.base]).status_code==409
+
+
+def test_deleted_task_with_mismatched_audit_owner_remains_blocked(pilot):
+    created=pilot.create([pilot.base]); assert created.status_code==201, created.text
+    task_id=created.json()[0]['id']
+    assert pilot.api.delete('/api/tasks/'+task_id,headers=pilot.headers).status_code==204
+    with database.SessionLocal() as db:
+        db.info['tenant_id']=pilot.tenant
+        db.info['allow_audit_maintenance']=True
+        audit=db.query(models.AuditEvent).filter_by(entity_id=task_id,action='delete',entity_type='TaskInstance').one()
+        audit.changes=dict(audit.changes,owner_id=pilot.other_member)
+        db.commit()
+    assert pilot.context().json()['task_context']['mapping_blocked'] is True
+    assert pilot.create([pilot.base]).status_code==409
 
 
 def test_pilot_database_unique_constraint(pilot):
@@ -377,15 +411,27 @@ def test_concurrent_successors_after_submission_are_unique(pilot):
     assert pilot.counts()==(2,2)
 
 
-def test_deleted_successor_remains_blocked(pilot):
+def test_deleted_successor_allows_new_generation(pilot):
     first = pilot.create([pilot.base]); assert first.status_code == 201, first.text
     _submit_pilot_task(pilot, first.json()[0]['id'])
     successor = pilot.create([pilot.base], revision=_fresh_revision(pilot)); assert successor.status_code == 201, successor.text
     assert pilot.api.delete('/api/tasks/'+successor.json()[0]['id'],headers=pilot.headers).status_code == 204
-    assert pilot.context().json()['task_context']['mapping_blocked'] is True
-    assert pilot.create([pilot.base]).status_code == 409
-    assert pilot.counts() == (1,2)
+    assert pilot.context().json()['task_context']['mapping_blocked'] is False
+    third = pilot.create([pilot.base], revision=_fresh_revision(pilot)); assert third.status_code==201, third.text
+    assert pilot.counts() == (2,3)
+    assert pilot.create([pilot.base],revision=_fresh_revision(pilot)).status_code==409
 
+
+def test_concurrent_successors_after_deletion_are_unique(pilot):
+    first=pilot.create([pilot.base]); assert first.status_code==201, first.text
+    assert pilot.api.delete('/api/tasks/'+first.json()[0]['id'],headers=pilot.headers).status_code==204
+    revision=_fresh_revision(pilot)
+    barrier=Barrier(2)
+    pilot.before_response=lambda:barrier.wait(timeout=10)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        results=list(ex.map(lambda _: pilot.create([pilot.base],revision=revision).status_code,range(2)))
+    assert sorted(results)==[201,409],results
+    assert pilot.counts()==(1,2)
 
 
 def test_stale_form_and_replayed_generation_are_rejected(pilot):
