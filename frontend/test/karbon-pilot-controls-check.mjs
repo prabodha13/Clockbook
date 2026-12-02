@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createKarbonPilotBridge } from '../src/karbonPilotBridge.js';
+const event=()=>{const fs=[];return {addListener:f=>fs.push(f),emit:async(...a)=>{for(const f of fs)await f(...a);}};};
+let port, time=0, local='ready', readCalls=0, actionCalls=0, forms=0, reply=[], requests=[], phase='todo', allowed=true, during=()=>{}, openable=true;
+const metadata={title:'Synthetic',client_code:'TEST',clockbook_client_name:'Synthetic',karbon_client_name:'Synthetic',match:'matched'};
+const snapshot=()=>({asOf:Date.now(),writable:allowed,tasks:phase==='none'?[]:[{id:'task1',name:'Synthetic task',status:phase,elapsed:10}]});
+const context=()=>({writable:allowed,mapped_tasks:phase==='none'?[]:[{id:'task1',name:'Synthetic task',status:phase}],mapping_blocked:false});
+globalThis.window=globalThis;globalThis.top=globalThis;globalThis.location={origin:'https://clockbook.up.railway.app',pathname:'/',search:'',hash:''};
+Object.defineProperty(globalThis,'performance',{configurable:true,value:{now:()=>time}});
+globalThis.chrome={runtime:{connect:()=>port={onMessage:event(),onDisconnect:event(),postMessage:m=>reply.push(m),disconnect(){this.onDisconnect.emit();}}}};
+const bridge=createKarbonPilotBridge({localStatus:()=>local,checkServer:async key=>{requests.push(key);during();return allowed?{protocol:1,available:true,reason:'available',metadata,task_context:context()}:{protocol:1,available:false,reason:'not_authorised'};},readControls:()=>{readCalls++;return snapshot()},openWorkForm:()=>{if(!openable)return false;forms++;return true;},runControlAction:async(m,key,ctx,r,isCurrent)=>{assert.ok(isCurrent());assert.equal(ctx.mapped_tasks[0].id,r.taskId);actionCalls++;return r.action==='complete'?'form':'requested';}});
+bridge.connectIfNeeded();
+const challenge=(mode='entry')=>({type:'work-controls-challenge',protocol:1,nonce:randomUUID(),workKey:'Synthetic123',mode});
+const action=(panel,op='start',expectedStatus='todo',taskId='task1')=>({type:'work-controls-action',protocol:1,nonce:randomUUID(),workKey:'Synthetic123',panelNonce:panel.nonce,taskId,action:op,expectedStatus});
+async function emit(m){time+=4000;await port.onMessage.emit(m);return reply.at(-1);}
+let panel=challenge();let r=await emit(panel);assert.equal(r.details.kind,'panel');assert.equal(r.details.snapshot.tasks[0].status,'todo');assert.equal(forms,0);
+assert.equal((await emit(action(panel,'start','todo','other'))).reason,'control_changed');assert.equal(actionCalls,0);
+assert.equal((await emit(action(challenge()))).reason,'control_expired');
+assert.equal((await emit(action(panel,'pause','running'))).reason,'control_changed');assert.equal(actionCalls,0);
+// A failed fresh state check invalidates the panel; explicitly reopen it.
+panel=challenge('refresh');assert.equal((await emit(panel)).details.kind,'panel');
+let cmd=action(panel);assert.equal((await emit(cmd)).details.kind,'requested');assert.equal(actionCalls,1);
+assert.equal((await emit(cmd)).reason,'control_expired');assert.equal(actionCalls,1);
+phase='running';let n=requests.length;bridge.publishControls();assert.equal(reply.at(-1).type,'work-controls-update');assert.equal(reply.at(-1).snapshot.tasks[0].status,'running');assert.equal(requests.length,n);
+assert.equal((await emit(action(panel,'pause','running'))).details.kind,'requested');assert.equal(actionCalls,2);
+phase='paused';bridge.publishControls();assert.equal(reply.at(-1).snapshot.tasks[0].status,'paused');
+local='local_lease';bridge.publishControls();assert.equal(reply.at(-1).snapshot,null);assert.equal((await emit(action(panel,'resume','paused'))).reason,'local_lease');local='ready';
+allowed=false;assert.equal((await emit(action(panel,'resume','paused'))).reason,'not_authorised');assert.equal(actionCalls,2);allowed=true;
+panel=challenge('refresh');assert.equal((await emit(panel)).details.kind,'panel');
+assert.equal((await emit(action(panel,'complete','paused'))).details.kind,'form');assert.equal(actionCalls,3);
+assert.equal((await emit(action(panel,'resume','paused'))).reason,'control_expired');
+phase='none';panel=challenge();assert.equal((await emit(panel)).details.kind,'form');assert.equal(forms,1);
+phase='todo';panel=challenge();during=()=>{local='screen_locked';};assert.equal((await emit(panel)).reason,'screen_locked');local='ready';during=()=>{};
+panel=challenge();await emit(panel);bridge.dispose();n=reply.length;await emit(action(panel));assert.equal(reply.length,n);
+console.log('PASS: scoped panel, task/status gate, nonce replay rejection, fresh server checks, passive state updates without API calls, blocked readiness, completion and existing new-task form');
