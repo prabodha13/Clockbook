@@ -62,3 +62,28 @@ for (const [i, flake] of continuous.entries()) {
 assert.match(css, /animation:cb-season-drift linear infinite/);
 assert.doesNotMatch(css, /(?:^|[}\n])\.cb-season-snow-subtle span:nth-child\(n\+6\)/);
 console.log('Continuous snowfall edge placement, slower speed and infinite animation declaration passed');
+
+// Exercise the actual hat component with the existing local timezone helper.
+const clockSource = fs.readFileSync(path.join(dir, 'DashboardEnhancements.jsx'), 'utf8');
+const hatContext = vm.createContext({ React: { createElement: (type, props, ...children) => ({type, props, children}) } });
+vm.runInContext(ts.transpileModule([astFor(clockSource, 'userLocalClock'), astFor(source, 'SeasonalLogoHat')].map(x => x.replace(/^export\s+/, '')).join('\n'), {compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2020}}).outputText, hatContext);
+for (const [instant, zone, visible] of [
+  ['2026-11-30T18:29:59Z','Asia/Colombo',false],
+  ['2026-11-30T18:30:00Z','Asia/Colombo',true],
+  ['2026-11-30T18:30:00Z','Europe/Dublin',false],
+  ['2026-12-02T12:00:00Z','Europe/Dublin',true],
+  ['2026-12-31T18:29:59Z','Asia/Colombo',true],
+  ['2026-12-31T18:30:00Z','Asia/Colombo',false],
+  ['2026-12-31T18:30:00Z','Europe/Dublin',true],
+  ['2027-01-01T00:00:00Z','Europe/Dublin',false],
+]) {
+  const hat = hatContext.SeasonalLogoHat({now: Date.parse(instant), timezoneName: zone});
+  assert.equal(Boolean(hat), visible);
+  if (hat) { assert.equal(hat.type,'svg'); assert.equal(hat.props['aria-hidden'],'true'); }
+}
+const appSource = fs.readFileSync(path.join(dir,'App.jsx'),'utf8');
+assert.match(appSource, /<LoginScreen onLogin=\{handleLogin\} now=\{now\}/);
+assert.match(appSource, /<Sidebar now=\{now\} timezoneName=\{currentUser.timezone_name\}/);
+assert.equal((appSource.match(/<SeasonalLogoHat\b/g)||[]).length,2);
+assert.match(css, /\.cb-season-logo-hat\{[^}]*pointer-events:none/);
+console.log('Seasonal logo hat local December boundaries, placements and non-interactive overlay passed');
