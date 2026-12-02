@@ -83,7 +83,7 @@ def pilot(monkeypatch, request):
                       period_type='monthly',period_year=2026,period_number=11)
     p.api = TestClient(main.app)
     p.create = lambda tasks, **kw: p.api.post('/api/auth/karbon-pilot-create-tasks',
-                  headers=kw.get('headers',p.headers),json={'work_key':kw.get('work',p.work),'tasks':tasks})
+                  headers=kw.get('headers',p.headers),json={'work_key':kw.get('work',p.work),'tasks':tasks, **({'mapping_revision':kw['revision']} if 'revision' in kw else {})})
     p.context = lambda: p.api.post('/api/auth/karbon-pilot-task-context',headers=p.headers,json={'work_key':p.work})
     def counts():
         with database.SessionLocal() as db:
@@ -95,7 +95,8 @@ def pilot(monkeypatch, request):
 
 def test_pilot_write_switch_is_independent_and_default_off(pilot, monkeypatch):
     monkeypatch.delenv('CLOCKBOOK_KARBON_PILOT_TASK_CREATION_ENABLED')
-    assert pilot.context().json()['task_context'] == {'writable':False,'mapped_tasks':[],'mapping_blocked':False}
+    context=pilot.context().json()['task_context']; assert context.pop('mapping_revision')
+    assert context == {'writable':False,'mapped_tasks':[],'mapping_blocked':False}
     assert pilot.create([pilot.base]).status_code == 403
     assert pilot.counts() == (0,0)
     # Ordinary create remains available regardless of the pilot write switch.
@@ -205,7 +206,7 @@ def test_deleted_mapping_is_not_silently_recreated(pilot):
     task_id=created.json()[0]['id']
     r=pilot.api.delete('/api/tasks/'+task_id,headers=pilot.headers); assert r.status_code==204, r.text
     assert pilot.counts()==(0,1)
-    assert pilot.context().json()['task_context']=={'writable':False,'mapped_tasks':[],'mapping_blocked':True}
+    assert pilot.context().json()['task_context']=={'writable':False,'mapped_tasks':[],'mapping_blocked':True,'mapping_revision':None}
     assert pilot.create([pilot.base]).status_code==409
     assert pilot.counts()==(0,1)
 
@@ -289,3 +290,100 @@ def test_additive_mapping_migration_preserves_existing_tasks(tmp_path, monkeypat
         assert connection.execute(text("SELECT name FROM tasks WHERE id='legacy_task'")).scalar_one()=='Existing task'
         assert 'ix_karbon_pilot_task_mappings_tenant_id' in {i['name'] for i in inspect(connection).get_indexes(mapping.name)}
     engine.dispose()
+
+
+def _submit_pilot_task(pilot, task_id, **fields):
+    payload = {'period_type':'monthly','period_year':2026,'period_number':11,**fields}
+    result = pilot.api.post(f'/api/tasks/{task_id}/submit',headers=pilot.headers,json=payload)
+    assert result.status_code == 200, result.text
+    assert result.json()['status'] == 'submitted'
+    return result.json()
+
+
+def _fresh_revision(pilot):
+    return pilot.context().json()['task_context']['mapping_revision']
+
+
+def test_same_work_item_can_create_after_submission_without_reopening_history(pilot):
+    first = pilot.create([pilot.base]); assert first.status_code == 201, first.text
+    first_id = first.json()[0]['id']
+    # Age the unfinished task; dates do not release an active mapping.
+    with database.SessionLocal() as db:
+        db.info['tenant_id'] = pilot.tenant
+        db.get(models.TaskInstance,first_id).created_at = datetime.utcnow() - timedelta(days=2)
+        db.commit()
+    assert pilot.create([pilot.base]).status_code == 409
+    submitted = _submit_pilot_task(pilot, first_id, note='Historical note')
+    assert pilot.context().json()['task_context']['mapped_tasks'][0]['status'] == 'submitted'
+    assert pilot.context().json()['task_context']['writable'] is True
+    assert pilot.create([pilot.base]).status_code == 409  # older/stale pilot cannot create a successor
+    second = pilot.create([pilot.base], revision=_fresh_revision(pilot)); assert second.status_code == 201, second.text
+    second_id = second.json()[0]['id']; assert second_id != first_id
+    assert pilot.create([pilot.base]).status_code == 409
+    _submit_pilot_task(pilot, second_id)
+    third = pilot.create([pilot.base], revision=_fresh_revision(pilot)); assert third.status_code == 201, third.text
+    assert len({first_id,second_id,third.json()[0]['id']}) == 3
+    assert pilot.create([pilot.base]).status_code == 409
+    assert pilot.counts() == (3,3)
+    with database.SessionLocal() as db:
+        db.info['tenant_id'] = pilot.tenant
+        old = db.get(models.TaskInstance,first_id)
+        assert old.status == 'submitted' and old.note == 'Historical note'
+        assert old.submitted_at.isoformat()+'Z' == submitted['submitted_at']
+        assert old.segments == submitted['segments']
+        slots = {m.slot for m in db.query(models.KarbonPilotTaskMapping).all()}
+        root = next(s for s in slots if '|cycle|' not in s)
+        assert slots == {root,root+'|cycle|2',root+'|cycle|3'}
+
+
+def test_template_successor_does_not_release_other_unfinished_subtask(pilot):
+    other = dict(pilot.base,source_template_task_id=pilot.tt2)
+    initial = pilot.create([pilot.template,other]); assert initial.status_code == 201, initial.text
+    bank_id, other_id = [t['id'] for t in initial.json()]
+    _submit_pilot_task(pilot, bank_id, end_count=10)
+    assert pilot.create([other]).status_code == 409
+    successor = pilot.create([pilot.template], revision=_fresh_revision(pilot)); assert successor.status_code == 201, successor.text
+    assert successor.json()[0]['tracks_number_label'] == 'Transactions'
+    assert successor.json()[0]['bank_account_id'] == pilot.bank
+    assert pilot.create([pilot.template]).status_code == 409
+    assert pilot.counts() == (3,3)
+
+
+def test_concurrent_successors_after_submission_are_unique(pilot):
+    first = pilot.create([pilot.base]); assert first.status_code == 201, first.text
+    _submit_pilot_task(pilot, first.json()[0]['id'])
+    revision=_fresh_revision(pilot)
+    barrier=Barrier(2)
+    pilot.before_response=lambda:barrier.wait(timeout=10)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        results=list(ex.map(lambda _: pilot.create([pilot.base], revision=revision).status_code,range(2)))
+    assert sorted(results)==[201,409],results
+    assert pilot.counts()==(2,2)
+
+
+def test_deleted_successor_remains_blocked(pilot):
+    first = pilot.create([pilot.base]); assert first.status_code == 201, first.text
+    _submit_pilot_task(pilot, first.json()[0]['id'])
+    successor = pilot.create([pilot.base], revision=_fresh_revision(pilot)); assert successor.status_code == 201, successor.text
+    assert pilot.api.delete('/api/tasks/'+successor.json()[0]['id'],headers=pilot.headers).status_code == 204
+    assert pilot.context().json()['task_context']['mapping_blocked'] is True
+    assert pilot.create([pilot.base]).status_code == 409
+    assert pilot.counts() == (1,2)
+
+
+
+def test_stale_form_and_replayed_generation_are_rejected(pilot):
+    before = _fresh_revision(pilot)
+    first = pilot.create([pilot.base], revision=before); assert first.status_code == 201, first.text
+    first_id = first.json()[0]['id']
+    active = _fresh_revision(pilot)
+    assert before != active
+    _submit_pilot_task(pilot, first_id)
+    after = _fresh_revision(pilot)
+    assert after != active
+    assert pilot.create([pilot.base], revision=active).status_code == 409
+    assert pilot.create([pilot.base], revision=before).status_code == 409
+    new = pilot.create([pilot.base], revision=after); assert new.status_code == 201, new.text
+    _submit_pilot_task(pilot, new.json()[0]['id'])
+    assert pilot.create([pilot.base], revision=after).status_code == 409
+    assert pilot.counts() == (2,2)
