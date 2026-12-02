@@ -18,3 +18,37 @@ for (const [m,d,want] of [[10,24,null],[10,31,'halloween'],[12,1,null],[12,24,'c
   assert.equal(context.seasonalOccasion({month:m,day:d}), want);
 }
 console.log('Seasonal JSX syntax and date boundaries passed');
+
+// Execute the actual snowfall components with controlled hooks and a fake clock.
+const source = fs.readFileSync(path.join(dir, 'SeasonalCelebrations.jsx'), 'utf8');
+const componentSource = ['Snowflakes', 'DashboardSnowfall'].map(name => astFor(source, name)).join('\n');
+function astFor(source, name) {
+  const tree = ts.createSourceFile('snow.jsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
+  return tree.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === name).getText(tree);
+}
+let reduced = false, timeout, delay, cleaned = false, effectRuns = 0;
+const snowContext = vm.createContext({
+  React: { createElement: (type, props, ...children) => ({type, props, children}) },
+  useState: () => [reduced, next => { reduced = next; }],
+  useEffect: (effect, deps) => { if (effectRuns++ === 0) { assert.equal(deps.length, 0); snowContext.cleanup = effect(); } },
+  window: { setTimeout: (fn, ms) => { timeout = fn; delay = ms; return 7; }, clearTimeout: id => { assert.equal(id, 7); cleaned = true; } },
+});
+vm.runInContext(ts.transpileModule(componentSource, {compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2020}}).outputText, snowContext);
+assert.equal(timeout, undefined, 'No countdown before snowfall mounts');
+let intro = snowContext.DashboardSnowfall();
+assert.equal(intro.props.subtle, false);
+assert.equal(delay, 30000);
+assert.equal(snowContext.Snowflakes(intro.props).children[0].length, 30);
+assert.equal(snowContext.DashboardSnowfall().props.subtle, false);
+timeout();
+assert.equal(snowContext.DashboardSnowfall().props.subtle, true);
+assert.equal(snowContext.Snowflakes({subtle:true}).children[0].length, 5);
+assert.equal(snowContext.Snowflakes({preview:true,subtle:true}).children[0].length, 30);
+snowContext.cleanup();
+assert.equal(cleaned, true);
+assert.match(source, /showSnow && <DashboardSnowfall key=/);
+const css = fs.readFileSync(path.join(dir,'seasonalCelebrations.css'),'utf8');
+assert.match(css, /\.cb-season-snow\{[^}]*opacity:\.85;mask-image:none/);
+assert.match(css, /\.cb-season-snow-subtle\{opacity:\.2;mask-image:linear-gradient/);
+assert.match(css, /prefers-reduced-motion:reduce\)\{\.cb-season-snow\{display:none\}/);
+console.log('Snowfall mount timing, 30-second transition, particle counts, cleanup and accessibility checks passed');
