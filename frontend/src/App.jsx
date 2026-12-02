@@ -2748,7 +2748,6 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
         <form onSubmit={handleSubmit}>
           <div className="cb-modal-body">
             {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonWritable ? "Verified client. Use the existing task or select a different subtask. New clients and other assignees are disabled in this pilot." : "Preview only. No client, task or timer can be created."} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
-              <div className="cb-hint">Complete or cancel this form, then use Return to Karbon. Keep the ClockBook browser tab open.</div>
               {karbonPreview.mappingBlocked && <div className="cb-error">A previous mapping has changed or is unavailable. Review it in ClockBook; no duplicate will be created.</div>}
               {!!karbonPreview.mappedTasks?.some(t => t.status !== "submitted") && <div style={{ marginTop: 8 }}><strong>Existing ClockBook tasks</strong>{karbonPreview.mappedTasks.filter(t => t.status !== "submitted").map(t => <div key={t.id} style={{ marginTop: 6 }}><div>{t.name} ({t.status})</div>{karbonWritable && onKarbonTaskAction && <KarbonMappedTaskControls mappedTask={t} liveTask={karbonLiveTasks.find(task => task.id === t.id)} now={karbonNow} onAction={onKarbonTaskAction} disabled={busy} />}</div>)}<button type="button" className="cb-btn cb-btn-ghost" onClick={onKarbonExisting}>Open dashboard</button></div>}
               {!!karbonPreview.mappedTasks?.some(t => t.status === "submitted") && <details style={{ marginTop: 8 }}><summary>Submitted task history ({karbonPreview.mappedTasks.filter(t => t.status === "submitted").length})</summary>{karbonPreview.mappedTasks.filter(t => t.status === "submitted").map(t => <div key={t.id}>{t.name} (submitted)</div>)}<div className="cb-hint">Submitted tasks remain unchanged. You may create a new task for the same work item if no matching unfinished task exists.</div></details>}
@@ -12504,8 +12503,6 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [showNewTask, setShowNewTask] = useState(false);
   const [karbonFormPreview, setKarbonFormPreview] = useState(null);
-  const [karbonReturnAvailable, setKarbonReturnAvailable] = useState(false);
-  const [karbonReturnBusy, setKarbonReturnBusy] = useState(false);
   const karbonFormOpenRef = useRef(null);
   const karbonLocalStatusRef = useRef(null);
   const karbonFormActionRef = useRef(null);
@@ -13383,8 +13380,6 @@ export default function App() {
       bridge.dispose();
       if (karbonLocalStatusRef.current === localStatus) karbonLocalStatusRef.current = null;
       setKarbonFormPreview(null);
-      setKarbonReturnAvailable(false);
-      setKarbonReturnBusy(false);
       if (karbonPilotBridgeRef.current === bridge) karbonPilotBridgeRef.current = null;
     };
   }, [authState, currentUser?.id, activeWorkspaceId, duplicateTabBlocked, dataLoading, loadError]);
@@ -14702,7 +14697,6 @@ export default function App() {
       workKey, mappedTasks, mappingBlocked: taskContext?.mapping_blocked === true,
       mappingRevision: typeof taskContext?.mapping_revision === "string" && /^[a-f0-9]{64}$/.test(taskContext.mapping_revision) ? taskContext.mapping_revision : null,
       writable: taskContext?.writable === true && candidates.length === 1 && /^[A-Za-z0-9_-]{1,128}$/.test(workKey || "")});
-    setKarbonReturnAvailable(true);
     return true;
   };
   karbonFormActionRef.current = {
@@ -14750,7 +14744,7 @@ export default function App() {
       const live = karbonFormActionRef.current;
       setTasks(freshTasks);
       if (request.action === "complete") {
-        setKarbonReturnAvailable(true); setView("dashboard"); live.setCompletingTask(task); return "form";
+        setView("dashboard"); live.setCompletingTask(task); return "form";
       }
       if (request.action === "pause") { await live.pauseTask(task.id); return "requested"; }
       // Never trigger a browser permission prompt without a genuine app gesture.
@@ -14758,7 +14752,7 @@ export default function App() {
         return karbonFormOpenRef.current?.(metadata, workKey, context) === true ? "form" : false;
       }
       const needsCount = !!task.tracks_number_label && task.start_count == null;
-      if (needsCount) { setKarbonReturnAvailable(true); setView("dashboard"); }
+      if (needsCount) { setView("dashboard"); }
       live.requestStart(task);
       return needsCount ? "form" : "requested";
     } catch (_) { return false; }
@@ -14858,23 +14852,6 @@ export default function App() {
       throw err;
     } finally { karbonFormSubmitBusyRef.current = false; }
   }
-  async function returnFromKarbonPilot(event) {
-    // UI navigation only. Do not hide an existing recovery or start-count workflow.
-    if (!event?.nativeEvent?.isTrusted || !karbonReturnAvailable || karbonReturnBusy ||
-        karbonFormPreview || karbonFormBlocked || karbonFormSubmitBusyRef.current ||
-        timerActionPendingRef.current || sleepAlertRef.current || idleNoTrackAlertRef.current ||
-        forgotToTrackGapMsRef.current != null || document.querySelector(".cb-overlay")) return;
-    const bridge = karbonPilotBridgeRef.current;
-    setKarbonReturnBusy(true);
-    try {
-      const ok = await bridge?.returnToKarbon();
-      if (karbonPilotBridgeRef.current !== bridge) return;
-      if (ok) setKarbonReturnAvailable(false);
-      else showToast("Switch back to Karbon using Chrome. Keep this ClockBook tab open.", true);
-    } finally {
-      if (karbonPilotBridgeRef.current === bridge) setKarbonReturnBusy(false);
-    }
-  }
   useEffect(() => {
     if (!karbonFormPreview) return;
     if (karbonFormBlocked || karbonFormPreview.memberId !== currentUser?.id || karbonFormPreview.workspaceId !== activeWorkspaceId) {
@@ -14967,12 +14944,6 @@ export default function App() {
             onToggleDemoModeControls={toggleSuperAdminDemoControls}
             timerActionPending={timerActionPending}
           />
-          {karbonReturnAvailable && !karbonFormPreview && !karbonFormBlocked && (
-            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 10, padding: "8px 16px", borderBottom: "1px solid var(--line)", background: "var(--surface)" }}>
-              <button type="button" className="cb-btn cb-btn-primary" disabled={karbonReturnBusy} onClick={returnFromKarbonPilot}>{karbonReturnBusy ? "Returning…" : "Return to Karbon"}</button>
-              <span className="cb-hint">Keep this ClockBook tab open so its existing monitoring and timer continue.</span>
-            </div>
-          )}
           {"Notification" in window && Notification.permission === "default" && !alertsBannerDismissed && (
             <AlertsBanner onEnable={handleEnableAlerts} onDismiss={() => setAlertsBannerDismissed(true)} />
           )}
