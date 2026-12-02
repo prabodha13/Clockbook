@@ -32,4 +32,4 @@
 
 /* Static December hat, outside the clock face; no layout or pointer changes. */
 .cb-season-brand-mark{position:relative;overflow:visible}
-.cb-season-logo-hat{position:absolute;width:78%;height:auto;left:-18%;top:-39%;pointer-events:none;z-index:1;display:block}
+.cb-season-logo-hat{position:absolute;width:105%;height:auto;left:-23%;top:-48%;pointer-events:none;z-index:1;display:block}
