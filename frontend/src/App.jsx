@@ -11,7 +11,7 @@ import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } fr
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
 import { userLocalClock, greetingForHour, PerspectiveCard, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
-import { SEASONS, SnowfallPreview, SeasonalExperience, SeasonalCelebration, SeasonalSettings } from "./SeasonalCelebrations.jsx";
+import { SEASONS, SeasonalLogoHat, SnowfallPreview, SeasonalExperience, SeasonalCelebration, SeasonalSettings } from "./SeasonalCelebrations.jsx";
 
 const CLOCKBOOK_SPELLCHECK_WORDS = new Set([
   "clockbook", "karbon", "xero", "brightpay", "brightbooks", "brightbook", "dext", "calamari",
@@ -880,7 +880,7 @@ function AuthField({ label, type = "text", value, onChange, placeholder, autoFoc
   );
 }
 
-function LoginScreen({ onLogin }) {
+function LoginScreen({ onLogin, now }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -915,7 +915,7 @@ function LoginScreen({ onLogin }) {
         textAlign: "center",
         backdropFilter: "blur(10px)",
       }}>
-        <div className="cb-welcome-mark" style={{
+        <div className="cb-welcome-mark cb-season-brand-mark" style={{
           width: 84,
           height: 84,
           margin: "0 auto 20px",
@@ -924,7 +924,7 @@ function LoginScreen({ onLogin }) {
           color: "#fff",
           display: "flex", alignItems: "center", justifyContent: "center",
           boxShadow: "0 14px 28px rgba(36, 92, 67, 0.18)",
-        }}><Clock size={40} strokeWidth={2.2} /></div>
+        }}><Clock size={40} strokeWidth={2.2} /><SeasonalLogoHat now={now}/></div>
         <div className="cb-welcome-title" style={{ fontSize: 28, fontWeight: 800, letterSpacing: "-0.03em", color: "#0f172a", marginBottom: 6 }}>ClockBook</div>
         <div style={{ fontSize: 15, fontWeight: 650, color: "#587064", letterSpacing: "0.01em", marginBottom: 24 }}>Track work. Stay accurate.</div>
         <div style={{ fontSize: 56, lineHeight: 1.02, fontWeight: 800, letterSpacing: "-0.05em", color: "#071321", marginBottom: 12 }}>Welcome back</div>
@@ -1169,7 +1169,7 @@ function reportModesForMember(member) {
   return modes;
 }
 
-function Sidebar({ view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false }) {
+function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false }) {
   const items = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "templates", label: "Templates", icon: ListTree },
@@ -1186,7 +1186,7 @@ function Sidebar({ view, setView, isAdmin, isSuperAdmin, canViewReports = false,
   return (
     <div className="cb-sidebar">
       <div className="cb-brand">
-        <div className="cb-brand-mark"><Clock size={15} /></div>
+        <div className="cb-brand-mark cb-season-brand-mark"><Clock size={15} /><SeasonalLogoHat now={now} timezoneName={timezoneName}/></div>
         <div className="cb-brand-name cb-serif">Clockbook</div>
       </div>
       <div className="cb-nav">
@@ -14959,7 +14959,7 @@ export default function App() {
     return <div className="cb-root" spellCheck={false}><ClaimScreen unclaimed={unclaimedMembers} onClaim={handleClaim} /></div>;
   }
   if (authState === "login") {
-    return <div className="cb-root" spellCheck={false}><LoginScreen onLogin={handleLogin} /></div>;
+    return <div className="cb-root" spellCheck={false}><LoginScreen onLogin={handleLogin} now={now} /></div>;
   }
   if (duplicateTabBlocked && authState === "ready" && currentUser) {
     return (
@@ -15011,7 +15011,7 @@ export default function App() {
   return (
     <div className="cb-root" spellCheck={false}>
       <div className="cb-shell">
-        <Sidebar view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
+        <Sidebar now={now} timezoneName={currentUser.timezone_name} view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
         <div className="cb-main">
           <TopBar
             currentUser={effectiveCurrentUser}

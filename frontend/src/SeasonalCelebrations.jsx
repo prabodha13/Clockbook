@@ -19,6 +19,16 @@ export function seasonalOccasion(clock) {
   if (clock.month === 1 && clock.day === 1) return "newyear";
   return null;
 }
+// Decorative only: use the same local December date window as snowfall.
+export function SeasonalLogoHat({ now, timezoneName }) {
+  if (userLocalClock(new Date(now), timezoneName).month !== 12) return null;
+  return <svg className="cb-season-logo-hat" viewBox="0 0 64 48" aria-hidden="true" focusable="false">
+    <path d="M13 37 C8 23 15 8 29 5 C42 2 51 13 57 24 L21 42 Z" fill="#c52232" stroke="#a71929" strokeWidth="1.3" strokeLinejoin="round"/>
+    <path d="M13 37 C10 22 19 11 31 9 C21 17 23 25 24 32 Z" fill="#e84a4d"/>
+    <path d="M17 32 Q35 20 54 20 Q59 20 60 25 L61 28 Q61 32 56 33 Q37 34 24 44 Q20 46 17 42 L14 38 Q12 34 17 32 Z" fill="#fffdf8" stroke="#d9d7d2" strokeWidth="1.2"/>
+    <circle cx="10" cy="38" r="8" fill="#fffdf8" stroke="#d9d7d2" strokeWidth="1.2"/>
+  </svg>;
+}
 const storageKey = (user, workspaceId, suffix) => `clockbook:seasonal:${workspaceId || user.tenant_id || "workspace"}:${user.id}:${suffix}`;
 export function SeasonalCelebration({ occasion, name, logo, onClose }) {
   const modalRef = useRef(null);

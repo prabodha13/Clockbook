@@ -29,3 +29,7 @@
 /* Preview follows the real 30-second fade while remaining legible on Settings. */
 .cb-season-snow-preview.cb-season-snow-subtle{opacity:.38;mask-image:none}
 .cb-season-snow-preview.cb-season-snow-subtle span{opacity:.55}
+
+/* Static December hat, outside the clock face; no layout or pointer changes. */
+.cb-season-brand-mark{position:relative;overflow:visible}
+.cb-season-logo-hat{position:absolute;width:78%;height:auto;left:-18%;top:-39%;pointer-events:none;z-index:1;display:block}
