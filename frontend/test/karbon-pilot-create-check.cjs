@@ -13,7 +13,7 @@ async function testForm(){
  const scope=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:props||{},children}),Fragment:'fragment'},useState:init=>{const i=index++;return [Object.hasOwn(overrides,i)?overrides[i]:typeof init==='function'?init():init,x=>state[i]=x]},useEffect:()=>{},Date,X:'X',SearchableSelect:'SearchableSelect',taskNamePlaceholder:()=>'',isAdminRole:()=>false,BUILTIN_HELPING_TASK_TYPE:'Helping'});
  vm.runInContext(formCode+'\nthis.modal=NewTaskModal;',scope);
  const props={clients:[{id:'client1',code:'TEST01',name:'Synthetic'},{id:'client2',code:'TEST02',name:'Other'}],templates:[],members:[],bankAccounts:[],roles:[{id:'r',name:'Reviewer'}],taskTypes:[{id:'t',name:'Review',is_billable:false}],currentUser:{id:'member1',name:'Synthetic',role:'staff'},onClose:()=>{},onCreate:async(...args)=>writes.push(args),onAddClient:async()=>{throw Error('not permitted')}};
- const preview={clientId:'client1',title:'Synthetic work',writable:true,mappedTasks:[{id:'task-old',name:'Existing work',status:'paused'}]};
+ const preview={clientId:'client1',title:'Synthetic work',writable:true,mappedTasks:[{id:'task-old',name:'Existing work',status:'paused'},{id:'task-history',name:'Earlier work',status:'submitted'}]};
  const render=(p,values={})=>{index=0;overrides=values;return walk(scope.modal({...props,karbonPreview:p}));};
  const nodes=render(preview,{14:'Reviewer',15:'Review'});
  assert.equal(nodes.find(n=>n.type==='SearchableSelect').props.options.length,1);
@@ -21,6 +21,10 @@ async function testForm(){
  assert.ok(nodes.some(n=>n.type==='button'&&text(n)==='Add & Start'));
  assert.ok(nodes.some(n=>n.type==='button'&&text(n)==='Add to dashboard'));
  assert.ok(nodes.some(n=>n.type==='button'&&text(n)==='Open dashboard'));
+ assert.ok(nodes.some(n=>n.type==='details'&&text(n).includes('Submitted task history')));
+ const onlyHistory=render({...preview,mappedTasks:[{id:'past',name:'Earlier work',status:'submitted'}]});
+ assert.ok(onlyHistory.some(n=>n.type==='button'&&text(n)==='Add & Start'));
+ assert.ok(!onlyHistory.some(n=>n.type==='button'&&text(n)==='Open dashboard'));
  assert.ok(nodes.some(n=>n.type==='button'&&text(n)==='New'&&n.props.disabled===true));
  // The actual form state has role and task type at hook indexes 14 and 15.
  await nodes.find(n=>n.type==='button'&&text(n)==='Add & Start').props.onClick({preventDefault(){}});
@@ -38,12 +42,12 @@ async function testForm(){
  assert.equal(normal.find(n=>n.type==='SearchableSelect').props.options.length,2);
 }
 async function testAction(){
- const ctx={writable:true,expires:Date.now()+60000,memberId:'member1',workspaceId:'tenant1',workKey:'Synthetic123'};
+ const ctx={writable:true,expires:Date.now()+60000,memberId:'member1',workspaceId:'tenant1',workKey:'Synthetic123',mappingRevision:'a'.repeat(64)};
  const task={id:'task-new',name:'Synthetic',tracks_number_label:'Transactions',start_count:null,status:'todo'};
  let token='synthetic-token',permission='granted',local='ready',writes=0,starts=[],toasts=[],dashboard=[],refreshed=0,view='',after=()=>{},deny=false;
  const live={context:ctx,ready:true,memberId:ctx.memberId,workspaceId:ctx.workspaceId,requestStart:t=>starts.push(t)};
  const scope=vm.createContext({Date,Error,karbonFormPreview:ctx,karbonFormActionRef:{current:live},karbonFormSubmitBusyRef:{current:false},karbonLocalStatusRef:{current:()=>local},getToken:()=>token,
- navigator:{permissions:{query:async()=>({state:permission})}},api:{createKarbonPilotTasks:async(key,payloads)=>{writes++;assert.equal(key,ctx.workKey);after();if(deny)throw Error('Conflict');return [task]},getTasks:async()=>{refreshed++;return [task]}},
+ navigator:{permissions:{query:async()=>({state:permission})}},api:{createKarbonPilotTasks:async(key,payloads,revision)=>{writes++;assert.equal(key,ctx.workKey);assert.equal(revision,ctx.mappingRevision);after();if(deny)throw Error('Conflict');return [task]},getTasks:async()=>{refreshed++;return [task]}},
  setTasks:f=>dashboard=typeof f==='function'?f(dashboard):f,setKarbonFormPreview:()=>{},setView:v=>view=v,showToast:t=>toasts.push(t),});
  vm.runInContext(find('createKarbonTasks')+'\nthis.submit=createKarbonTasks;',scope);
  const submit=(p=[{}],start=true)=>scope.submit(p,start);
@@ -57,4 +61,20 @@ async function testAction(){
  after=()=>{token='other-token'};dashboard=[];await submit();assert.equal(dashboard.length,0);assert.equal(starts.length,1);token='synthetic-token';
  after=()=>{};deny=true;const count=writes;await assert.rejects(submit(),/Conflict/);assert.equal(writes,count+1);assert.equal(refreshed,1);assert.equal(scope.karbonFormSubmitBusyRef.current,false);
 }
-(async()=>{await testForm();await testAction();console.log('PASS: writable modal controls, existing task display, correct form submission, normal form isolation, permission and readiness gates, existing start path, delayed account change, error reconciliation and no automatic write retry')})().catch(e=>{console.error(e);process.exitCode=1});
+async function testReturn(){
+ let calls=0,blocked=false,available=true,busy=false,overlay=false,form=null,ok=true,toasts=[];
+ const bridge={returnToKarbon:async()=>{calls++;return ok;}};
+ const scope=vm.createContext({karbonReturnAvailable:available,karbonReturnBusy:busy,karbonFormPreview:form,karbonFormBlocked:blocked,
+  karbonFormSubmitBusyRef:{current:false},timerActionPendingRef:{current:null},sleepAlertRef:{current:null},idleNoTrackAlertRef:{current:null},forgotToTrackGapMsRef:{current:null},
+  document:{querySelector:()=>overlay?{}:null},karbonPilotBridgeRef:{current:bridge},setKarbonReturnBusy:x=>{busy=x;},setKarbonReturnAvailable:x=>{available=x;},showToast:t=>toasts.push(t)});
+ vm.runInContext(find('returnFromKarbonPilot')+'\nthis.go=returnFromKarbonPilot;',scope);
+ const gesture={nativeEvent:{isTrusted:true}};
+ await scope.go({nativeEvent:{isTrusted:false}});assert.equal(calls,0);
+ scope.karbonFormBlocked=true;await scope.go(gesture);assert.equal(calls,0);scope.karbonFormBlocked=false;
+ overlay=true;await scope.go(gesture);assert.equal(calls,0);overlay=false;
+ scope.timerActionPendingRef.current={};await scope.go(gesture);assert.equal(calls,0);scope.timerActionPendingRef.current=null;
+ scope.karbonFormPreview={};await scope.go(gesture);assert.equal(calls,0);scope.karbonFormPreview=null;
+ ok=false;await scope.go(gesture);assert.equal(calls,1);assert.equal(available,true);assert.ok(toasts.at(-1).includes('Keep this ClockBook tab open'));
+ ok=true;await scope.go(gesture);assert.equal(calls,2);assert.equal(available,false);assert.equal(busy,false);
+}
+(async()=>{await testForm();await testAction();await testReturn();console.log('PASS: writable modal, history, revision-bound submission, normal form isolation, readiness gates, existing start path, delayed account change, error reconciliation and guarded return navigation')})().catch(e=>{console.error(e);process.exitCode=1});
