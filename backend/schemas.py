@@ -512,6 +512,10 @@ class TaskCreate(BaseModel):
     source_template_category: Optional[str] = Field(default=None, max_length=160)
 
 
+class KarbonPilotTaskCreate(KarbonPilotWorkLookup):
+    tasks: List[TaskCreate] = Field(min_length=1, max_length=20)
+
+
 class TaskPause(BaseModel):
     end_at: Optional[str] = Field(default=None, max_length=64)
     expected_segment_start: Optional[str] = Field(default=None, max_length=64)

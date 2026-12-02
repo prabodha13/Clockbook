@@ -815,7 +815,9 @@ def _ensure_quick_meeting_idempotency_invariant():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    # The additive pilot table is created under the existing startup lock below.
+    Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
+                            if table is not models.KarbonPilotTaskMapping.__table__])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -825,6 +827,7 @@ async def lifespan(app: FastAPI):
         if engine.dialect.name == "postgresql":
             migration_lock_conn = engine.connect()
             migration_lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": STARTUP_MIGRATION_LOCK_KEY})
+        models.KarbonPilotTaskMapping.__table__.create(bind=engine, checkfirst=True)
         run_multitenant_migration()
         run_hardening_migrations()
         run_startup_migrations()
@@ -5655,6 +5658,12 @@ def _submitted_task_visible_to_admin_pod(task: models.TaskInstance, current_memb
 
 @app.post("/api/tasks", response_model=schemas.TaskOut, status_code=201)
 def create_task(payload: schemas.TaskCreate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    return _create_task_record(payload, current_member, db, commit=True)
+
+
+def _create_task_record(payload: schemas.TaskCreate, current_member: models.Member, db: Session, *, commit: bool):
+    # Same task validation and construction for ordinary and pilot requests.
+    # A pilot batch flushes tasks and mappings together in one transaction.
     owner_id = payload.owner_id or current_member.id
     if owner_id != current_member.id:
         if not is_admin_or_above(current_member.role):
@@ -5806,8 +5815,11 @@ def create_task(payload: schemas.TaskCreate, current_member: models.Member = Dep
         source_template_category=source_template_category,
     )
     db.add(task)
-    db.commit()
-    db.refresh(task)
+    if commit:
+        db.commit()
+        db.refresh(task)
+    else:
+        db.flush()
     return task
 
 def _task_belongs_to_local_work_date(task: models.TaskInstance, member: models.Member, work_date):
@@ -7967,6 +7979,143 @@ def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
     return result("available", {"title": title, "client_code": code,
         "karbon_client_name": name or "", "match": match,
         "clockbook_client_name": matches[0].name if match in ("matched", "name_conflict") else ""})
+
+
+def _karbon_pilot_creation_enabled():
+    # Separate write switch. An existing authorised metadata pilot stays read-only
+    # until explicitly enabled by the deployment administrator.
+    return os.environ.get("CLOCKBOOK_KARBON_PILOT_TASK_CREATION_ENABLED", "") == "1"
+
+
+def _karbon_pilot_match_client(db, member, metadata):
+    if metadata.get("match") != "matched" or not metadata.get("client_code"):
+        return None
+    matches = db.query(models.Client).filter(
+        models.Client.tenant_id == member.tenant_id,
+        models.Client.id != _unassigned_client_id(member.tenant_id),
+        func.upper(models.Client.code) == metadata["client_code"],
+    ).limit(2).all()
+    return matches[0] if len(matches) == 1 and matches[0].name == metadata.get("clockbook_client_name") else None
+
+
+def _karbon_pilot_mappings(db, member, work_key):
+    return db.query(models.KarbonPilotTaskMapping).filter_by(
+        tenant_id=member.tenant_id, member_id=member.id, work_key=work_key,
+    ).all()
+
+
+@app.post("/api/auth/karbon-pilot-task-context", include_in_schema=False)
+def karbon_pilot_task_context(payload: schemas.KarbonPilotWorkLookup,
+                              current_member: models.Member = Depends(get_current_member),
+                              db: Session = Depends(get_db)):
+    # Only the authenticated ClockBook app consumes this context; the bridge's
+    # response to the extension retains its existing strict metadata allowlist.
+    response = karbon_pilot_work(payload, current_member, db)
+    result = json.loads(response.body)
+    if not result.get("available"):
+        return response
+    client = _karbon_pilot_match_client(db, current_member, result["metadata"])
+    mappings = _karbon_pilot_mappings(db, current_member, payload.work_key)
+    mapped = []
+    blocked = False
+    for mapping in mappings:
+        task = db.get(models.TaskInstance, mapping.task_id)
+        if (not client or mapping.client_id != client.id or not task or
+                task.tenant_id != current_member.tenant_id or task.owner_id != current_member.id or
+                task.client_id != client.id):
+            blocked = True
+            continue
+        mapped.append({"id": task.id, "name": task.name, "status": task.status})
+    result["task_context"] = {"writable": bool(_karbon_pilot_creation_enabled() and client and not blocked),
+                              "mapped_tasks": mapped, "mapping_blocked": blocked}
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/auth/karbon-pilot-create-tasks", response_model=list[schemas.TaskOut], include_in_schema=False, status_code=201)
+def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
+                              current_member: models.Member = Depends(get_current_member),
+                              db: Session = Depends(get_db)):
+    if not _karbon_pilot_creation_enabled():
+        raise HTTPException(403, "Karbon pilot task creation is disabled")
+    # Re-fetch authoritative work context at the moment the employee submits the
+    # existing form. Do not trust client code, title or match from the browser.
+    response = karbon_pilot_work(schemas.KarbonPilotWorkLookup(work_key=payload.work_key), current_member, db)
+    result = json.loads(response.body)
+    if not result.get("available"):
+        raise HTTPException(403, "Karbon pilot is unavailable or work is not authorised. Reopen the work item.")
+    metadata = result["metadata"]
+    # No commits after this point until the entire batch and mappings are ready.
+    # Recheck the switches and lock the authenticated session against revocation.
+    token, instance = db.info.get("session_token"), db.info.get("clockbook_instance_id")
+    allowed = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PILOT_ALLOWLIST", "").split(",") if v.strip()}
+    work_allowed = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PILOT_WORK_ALLOWLIST", "").split(",") if v.strip()}
+    pair = f"{current_member.tenant_id}:{current_member.id}"
+    if (not _karbon_pilot_creation_enabled() or os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED") != "1" or
+            pair not in allowed or f"{pair}:{payload.work_key}" not in work_allowed):
+        raise HTTPException(403, "Karbon pilot is no longer authorised")
+    session = db.query(models.Session).filter_by(token=token, tenant_id=current_member.tenant_id,
+                                                member_id=current_member.id).populate_existing().with_for_update().first() if token and instance else None
+    if not session or session.instance_id != instance or not session.last_seen_at or not 0 <= (datetime.utcnow() - session.last_seen_at).total_seconds() <= 75:
+        raise HTTPException(403, "ClockBook session or heartbeat is no longer available")
+    # PostgreSQL serialisation for this mapping scope; the unique constraint is
+    # the final backstop, including concurrent SQLite tests / duplicate requests.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
+                   {"scope": f"karbon-pilot:{pair}:{payload.work_key}"})
+    client = _karbon_pilot_match_client(db, current_member, metadata)
+    if not client:
+        raise HTTPException(409, "An exact verified existing client match is required for this pilot")
+    mappings = _karbon_pilot_mappings(db, current_member, payload.work_key)
+    for mapping in mappings:
+        task = db.get(models.TaskInstance, mapping.task_id)
+        if (mapping.client_id != client.id or not task or task.tenant_id != current_member.tenant_id or
+                task.owner_id != current_member.id or task.client_id != client.id):
+            raise HTTPException(409, "An existing mapping has changed or is unavailable. Do not recreate it; review in ClockBook.")
+    occupied = {m.slot for m in mappings}
+    prepared = []
+    for task_payload in payload.tasks:
+        if (task_payload.client_id != client.id or task_payload.owner_id not in (None, current_member.id) or
+                task_payload.source_calendar_event_id or not task_payload.role.strip() or not task_payload.task_type.strip()):
+            raise HTTPException(400, "Select the verified client, your own account, a role and a task type")
+        # Separate template subtasks (and bank accounts) retain their original
+        # business meaning. A custom task has one slot per configured task type.
+        if task_payload.source_template_task_id:
+            template_task = db.query(models.TemplateTask).filter_by(id=task_payload.source_template_task_id,
+                                                                     tenant_id=current_member.tenant_id).first()
+            if not template_task or (not template_task.requires_bank_account and task_payload.bank_account_id):
+                raise HTTPException(400, "Select a valid template task and its applicable bank account")
+            slot = f"template:{template_task.id}:{task_payload.bank_account_id or ''}"
+        else:
+            if (task_payload.source_template_name or task_payload.source_template_field or task_payload.source_template_category or task_payload.bank_account_id):
+                raise HTTPException(400, "A configured template task is required for template work")
+            if len(metadata["title"].strip()) > 240:
+                raise HTTPException(400, "Karbon work item name exceeds the ClockBook task name limit")
+            task_type = db.query(models.TaskTypeOption).filter_by(name=task_payload.task_type.strip()).first()
+            if not task_type:
+                raise HTTPException(400, "Select a valid task type")
+            slot = f"custom:{task_type.id}"
+            task_payload = task_payload.model_copy(update={"name": metadata["title"].strip()})
+        if slot in occupied:
+            raise HTTPException(409, "This work item already has that ClockBook task. Open the existing task on your dashboard.")
+        occupied.add(slot)
+        prepared.append((slot, task_payload))
+    try:
+        created = []
+        for slot, task_payload in prepared:
+            task = _create_task_record(task_payload, current_member, db, commit=False)
+            db.add(models.KarbonPilotTaskMapping(tenant_id=current_member.tenant_id, member_id=current_member.id,
+                                                  work_key=payload.work_key, slot=slot, task_id=task.id, client_id=client.id))
+            created.append(task)
+        db.commit()
+        for task in created:
+            db.refresh(task)
+        return created
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Task mapping already exists or changed. Refresh ClockBook before retrying.")
+    except Exception:
+        db.rollback()
+        raise
 
 
 def _karbon_connected_for_workspace(db: Session) -> bool:

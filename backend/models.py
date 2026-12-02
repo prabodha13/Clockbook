@@ -448,6 +448,26 @@ class TaskInstance(TenantScopedMixin, Base):
     last_heartbeat_at = Column(DateTime, nullable=True)
 
 
+class KarbonPilotTaskMapping(TenantScopedMixin, Base):
+    """Persistent pilot association, independent of ordinary task lifecycle.
+
+    Keep a tombstone when a task is deleted/reassigned: an old email must not
+    silently recreate it. No FK to tasks, so ordinary delete behaviour is unchanged.
+    """
+    __tablename__ = "karbon_pilot_task_mappings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "member_id", "work_key", "slot", name="uq_karbon_pilot_work_slot"),
+        UniqueConstraint("task_id", name="uq_karbon_pilot_task"),
+    )
+    id = Column(String, primary_key=True, default=lambda: gen_id("kmap"))
+    member_id = Column(String, nullable=False)
+    work_key = Column(String, nullable=False)
+    slot = Column(String, nullable=False)
+    task_id = Column(String, nullable=False)
+    client_id = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
 class LearningRecord(TenantScopedMixin, Base):
     __tablename__ = "learning_records"
     __table_args__ = (
