@@ -8,6 +8,10 @@ class BaseModel(PydanticBaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class KarbonPilotWorkLookup(BaseModel):
+    work_key: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class Segment(BaseModel):
     start: str = Field(min_length=1, max_length=64)
     end: Optional[str] = Field(default=None, max_length=64)

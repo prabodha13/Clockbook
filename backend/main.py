@@ -7900,6 +7900,75 @@ def _karbon_get_all(path, params=None, db: Session = None, headers=None):
     return rows
 
 
+@app.post("/api/auth/karbon-pilot-work", include_in_schema=False)
+def karbon_pilot_work(payload: schemas.KarbonPilotWorkLookup,
+                      current_member: models.Member = Depends(get_current_member),
+                      db: Session = Depends(get_db)):
+    """Single explicitly approved work item, read-only. No task or client writes."""
+    def result(reason, metadata=None):
+        response = {"protocol": 1, "available": reason == "available", "reason": reason}
+        if metadata is not None:
+            response["metadata"] = metadata
+        return JSONResponse(response, headers={"Cache-Control": "no-store"})
+
+    # Reuse the existing availability gate without changing its behaviour.
+    gate = karbon_pilot_availability(current_member, db)
+    decision = json.loads(gate.body)
+    if not decision.get("available"):
+        return gate
+    # Karbon API is account-wide. An observed DOM link is NOT proof of access.
+    # Pilot authorisation is explicitly scoped to tenant, member and test work key.
+    allowed = {entry.strip() for entry in os.environ.get("CLOCKBOOK_KARBON_PILOT_WORK_ALLOWLIST", "").split(",") if entry.strip()}
+    pair = f"{current_member.tenant_id}:{current_member.id}:{payload.work_key}"
+    if pair not in allowed:
+        return result("work_not_authorised")
+    _enforce_rate_limit(db, f"karbon-pilot-work-tenant:{current_member.tenant_id}", 12, 60)
+    try:
+        headers = _karbon_headers(db)
+        # Fixed host and validated path; no redirects, pagination, retries or broad search.
+        with httpx.Client(timeout=5.0, headers=headers, follow_redirects=False) as client:
+            response = client.get(f"https://api.karbonhq.com/v3/WorkItems/{payload.work_key}")
+            if response.status_code == 429:
+                return result("karbon_rate_limited")
+            if response.status_code != 200:
+                return result("karbon_lookup_failed")
+            item = response.json()
+    except (HTTPException, httpx.HTTPError, ValueError):
+        return result("karbon_lookup_failed")
+    if not isinstance(item, dict) or item.get("WorkItemKey") != payload.work_key:
+        return result("karbon_invalid_response")
+    title = item.get("Title")
+    if not isinstance(title, str) or not title.strip() or len(title) > 512:
+        return result("karbon_invalid_response")
+    code = item.get("ClientUserDefinedIdentifier")
+    if code is not None and (not isinstance(code, str) or len(code) > 256):
+        return result("karbon_invalid_response")
+    code = (code or "").strip().upper()
+    name = item.get("ClientName")
+    if name is not None and (not isinstance(name, str) or len(name) > 512):
+        return result("karbon_invalid_response")
+    # Same code normalisation as existing ClockBook client creation. No name fallback.
+    matches = []
+    if code:
+        matches = db.query(models.Client).filter(
+            models.Client.tenant_id == current_member.tenant_id,
+            models.Client.id != _unassigned_client_id(current_member.tenant_id),
+            func.upper(models.Client.code) == code,
+        ).limit(2).all()
+    match = "missing_code" if not code else "not_found" if not matches else "ambiguous" if len(matches) != 1 else "matched"
+    # A code match does not silently resolve conflicting client names.
+    if match == "matched" and name and matches[0].name.strip().casefold() != name.strip().casefold():
+        match = "name_conflict"
+    # Recheck the session/kill switch/allowlist after the network request. This also
+    # counts against the existing availability request budget; no session renewal.
+    gate = karbon_pilot_availability(current_member, db)
+    if not json.loads(gate.body).get("available"):
+        return gate
+    return result("available", {"title": title, "client_code": code,
+        "karbon_client_name": name or "", "match": match,
+        "clockbook_client_name": matches[0].name if match in ("matched", "name_conflict") else ""})
+
+
 def _karbon_connected_for_workspace(db: Session) -> bool:
     mode = _setting_value(db, "karbon_config_mode").strip().lower()
     token_enc = _setting_value(db, "karbon_application_id_encrypted")
