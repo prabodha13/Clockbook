@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { checkPilotLocalLease, createKarbonPilotBridge } from '../src/karbonPilotBridge.js';
+const key = 'test-lease', tab = 'test-owner';
+let value = null, writes = 0, now = 20000;
+const storage = {getItem:()=>value,setItem:(_,v)=>{writes++;value=v;}};
+const put = (tabId, expiresAt)=>{value=JSON.stringify({tabId,expiresAt});};
+const check = mode=>checkPilotLocalLease(storage,key,tab,mode,now);
+assert.equal(check('preflight'),false);
+assert.equal(check('renew'),false);
+for(const expiry of [10000,30000]) {put('other',expiry);assert.equal(check('preflight'),false);assert.equal(check('renew'),false);}
+for(const expiry of [null,'20000',0,-1]) {put(tab,expiry);assert.equal(check('renew'),false);}
+assert.equal(writes,0);
+put(tab,30000);assert.equal(check('renew'),true);assert.equal(writes,0);
+put(tab,10000);assert.equal(check('strict'),false);assert.equal(check('preflight'),true);assert.equal(writes,0);
+assert.equal(check('renew'),true);assert.equal(JSON.parse(value).expiresAt,32000);assert.equal(writes,1);
+const event=()=>{const fs=[];return {addListener:f=>fs.push(f),emit:async(...args)=>{for(const f of fs)await f(...args);}};};
+let port, responses=[], tick=10000, serverCalls=0, ready=true, result={protocol:1,available:true,reason:'available'}, duringCheck=()=>{};
+globalThis.window=globalThis;globalThis.top=globalThis;
+globalThis.location={origin:'https://clockbook.up.railway.app',pathname:'/',search:'',hash:''};
+Object.defineProperty(globalThis,'performance',{configurable:true,value:{now:()=>tick}});
+globalThis.chrome={runtime:{connect(){return port={onDisconnect:event(),onMessage:event(),postMessage:r=>responses.push(r),disconnect(){this.onDisconnect.emit();}};}}};
+const bridge=createKarbonPilotBridge({localStatus:mode=>!ready?'monitoring_inactive':check(mode)?'ready':'local_lease',checkServer:async()=>{serverCalls++;duringCheck();return result;}});
+bridge.connectIfNeeded();
+const challenge={protocol:1,type:'availability-challenge',nonce:'12345678-1234-4234-8234-123456789abc'};
+const send=async()=>{tick+=4000;await port.onMessage.emit(challenge);};
+put(tab,10000);result={protocol:1,available:false,reason:'pilot_disabled'};await send();assert.equal(responses.at(-1).reason,'pilot_disabled');assert.equal(writes,1);
+result={protocol:1,available:true,reason:'available'};await send();assert.equal(responses.at(-1).available,true);assert.equal(writes,2);
+put(tab,10000);duringCheck=()=>put('other',30000);await send();assert.equal(responses.at(-1).reason,'local_lease');assert.equal(writes,2);
+put(tab,10000);duringCheck=()=>{ready=false;};await send();assert.equal(responses.at(-1).reason,'monitoring_inactive');assert.equal(writes,2);
+ready=true;value=null;duringCheck=()=>{};const before=serverCalls;await send();assert.equal(responses.at(-1).reason,'local_lease');assert.equal(serverCalls,before);
+put(tab,10000);duringCheck=()=>bridge.dispose();const count=responses.length;await send();assert.equal(responses.length,count);assert.equal(writes,2);
+console.log('PASS: own expired lease, fresh lease, missing or foreign lease, malformed expiry, server denial, owner change, lost monitoring, and disposal');
