@@ -42,13 +42,23 @@ assert.equal(snowContext.Snowflakes(intro.props).children[0].length, 30);
 assert.equal(snowContext.DashboardSnowfall().props.subtle, false);
 timeout();
 assert.equal(snowContext.DashboardSnowfall().props.subtle, true);
-assert.equal(snowContext.Snowflakes({subtle:true}).children[0].length, 5);
+assert.equal(snowContext.Snowflakes({subtle:true}).children[0].length, 12);
 assert.equal(snowContext.Snowflakes({preview:true,subtle:true}).children[0].length, 30);
 snowContext.cleanup();
 assert.equal(cleaned, true);
 assert.match(source, /showSnow && <DashboardSnowfall key=/);
 const css = fs.readFileSync(path.join(dir,'seasonalCelebrations.css'),'utf8');
 assert.match(css, /\.cb-season-snow\{[^}]*opacity:\.85;mask-image:none/);
-assert.match(css, /\.cb-season-snow-subtle\{opacity:\.2;mask-image:linear-gradient/);
+assert.match(css, /\.cb-season-snow-subtle\{opacity:\.5;mask-image:none/);
 assert.match(css, /prefers-reduced-motion:reduce\)\{\.cb-season-snow\{display:none\}/);
 console.log('Snowfall mount timing, 30-second transition, particle counts, cleanup and accessibility checks passed');
+
+const continuous = snowContext.Snowflakes({subtle:true}).children[0];
+for (const [i, flake] of continuous.entries()) {
+  const left = parseFloat(flake.props.style.left);
+  assert.ok(i % 2 === 0 ? left >= 2 && left <= 15 : left >= 83 && left <= 96, 'Continuous particles stay at both edges');
+  assert.ok(parseFloat(flake.props.style.animationDuration) >= 22);
+}
+assert.match(css, /animation:cb-season-drift linear infinite/);
+assert.doesNotMatch(css, /(?:^|[}\n])\.cb-season-snow-subtle span:nth-child\(n\+6\)/);
+console.log('Continuous snowfall edge placement, slower speed and infinite animation declaration passed');
