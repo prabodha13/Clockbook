@@ -120,6 +120,7 @@ export const api = {
   logout: () => request("/auth/logout", { method: "POST" }),
   getMe: () => request("/auth/me"),
   sendInstanceHeartbeat: () => request("/auth/instance-heartbeat", { method: "POST" }),
+  checkKarbonPilotAvailability: () => request("/auth/karbon-pilot-availability", { cache: "no-store" }, 4000),
   getWorkspaces: () => request("/auth/workspaces"),
   switchWorkspace: (tenantId) => request(`/auth/switch-workspace/${tenantId}`, { method: "POST" }),
   getWorkspaceBranding: () => request("/workspace/branding"),

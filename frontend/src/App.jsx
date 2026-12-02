@@ -8,6 +8,7 @@ import {
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
 } from "lucide-react";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
+import { createKarbonPilotBridge } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
 import { userLocalClock, greetingForHour, PerspectiveCard, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
 import { SEASONS, SnowfallPreview, SeasonalExperience, SeasonalCelebration, SeasonalSettings } from "./SeasonalCelebrations.jsx";
@@ -12534,6 +12535,7 @@ export default function App() {
     return tabId;
   })());
   const localLeaseKeyRef = useRef("");
+  const karbonPilotBridgeRef = useRef(null);
   const tourAutoOpenedForRef = useRef(null);
 
   // Every timestamp actually saved comes from the server, so what gets recorded is always
@@ -12872,7 +12874,11 @@ export default function App() {
     if (authState !== "ready" || !currentUser || duplicateTabBlocked) return;
     let cancelled = false;
     const send = async () => {
-      try { await api.sendInstanceHeartbeat(); } catch (_) { /* normal auth handling deals with revoked sessions */ }
+      try {
+        await api.sendInstanceHeartbeat();
+        // Reconnect only on the existing successful heartbeat; never create another heartbeat.
+        if (!cancelled) karbonPilotBridgeRef.current?.connectIfNeeded();
+      } catch (_) { /* normal auth handling deals with revoked sessions */ }
     };
     send();
     const iv = setInterval(() => { if (!cancelled) send(); }, 30000);
@@ -13299,6 +13305,38 @@ export default function App() {
   const idleDetectorStartingRef = useRef(false);
   const isScreenLockedRef = useRef(false);
   const idleDetectorActiveRef = useRef(false);
+
+  // Availability-only extension bridge: no timer, task, client, or activity commands.
+  useEffect(() => {
+    if (authState !== "ready" || !currentUser || duplicateTabBlocked || dataLoading || loadError) return;
+    const sessionToken = getToken();
+    if (!sessionToken) return;
+    const locallyReady = () => {
+      try {
+        const key = localLeaseKeyRef.current;
+        const lease = key && JSON.parse(localStorage.getItem(key) || "null");
+        return getToken() === sessionToken && lease?.tabId === localTabIdRef.current &&
+          Number(lease.expiresAt) > Date.now() && idleDetectorActiveRef.current &&
+          !isScreenLockedRef.current && navigator.onLine !== false;
+      } catch (_) { return false; }
+    };
+    const bridge = createKarbonPilotBridge({
+      locallyReady,
+      checkServer: async () => {
+        // Only inspect existing permission; never request permission from the extension.
+        const permission = await navigator.permissions?.query({ name: "idle-detection" });
+        if (permission?.state !== "granted" || !locallyReady()) return null;
+        return api.checkKarbonPilotAvailability();
+      },
+    });
+    karbonPilotBridgeRef.current = bridge;
+    bridge.connectIfNeeded();
+    return () => {
+      bridge.dispose();
+      if (karbonPilotBridgeRef.current === bridge) karbonPilotBridgeRef.current = null;
+    };
+  }, [authState, currentUser?.id, activeWorkspaceId, duplicateTabBlocked, dataLoading, loadError]);
+
 
   async function enableIdleDetection({ allowPermissionPrompt = false } = {}) {
     // Chrome only allows IdleDetector.requestPermission() from a genuine user gesture.
