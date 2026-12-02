@@ -54,8 +54,9 @@ export function SeasonalCelebration({ occasion, name, logo, onClose }) {
 const SEASON_DEFAULTS = { halloween: true, christmas: true, yearend: true, newyear: true, snow: true };
 const snowKey = (user, workspaceId) => storageKey(user, workspaceId, "snow-opt-out");
 function Snowflakes({ subtle = false, preview = false }) {
-  const count = subtle && !preview ? 5 : 30;
-  return <div className={`cb-season-snow ${subtle ? "cb-season-snow-subtle" : ""} ${preview ? "cb-season-snow-preview" : ""}`} aria-hidden="true">{Array.from({ length: count }, (_, i) => <span key={i} style={{ left: `${3 + (i * 37 % 94)}%`, animationDelay: `${-i * 1.8}s`, animationDuration: `${16 + i % 7 * 3}s` }}>❄</span>)}</div>;
+  const continuous = subtle && !preview;
+  const count = continuous ? 12 : 30;
+  return <div className={`cb-season-snow ${subtle ? "cb-season-snow-subtle" : ""} ${preview ? "cb-season-snow-preview" : ""}`} aria-hidden="true">{Array.from({ length: count }, (_, i) => <span key={i} style={{ left: `${continuous ? (i % 2 === 0 ? 2 + Math.floor(i / 2) * 2.6 : 83 + Math.floor(i / 2) * 2.6) : 3 + (i * 37 % 94)}%`, animationDelay: `${-i * 1.8}s`, animationDuration: `${(continuous ? 22 : 16) + i % 7 * 3}s` }}>❄</span>)}</div>;
 }
 // Mount only when snowfall is enabled, so settings loading cannot consume the intro.
 function DashboardSnowfall() {
