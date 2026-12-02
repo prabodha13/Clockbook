@@ -54,8 +54,17 @@ export function SeasonalCelebration({ occasion, name, logo, onClose }) {
 const SEASON_DEFAULTS = { halloween: true, christmas: true, yearend: true, newyear: true, snow: true };
 const snowKey = (user, workspaceId) => storageKey(user, workspaceId, "snow-opt-out");
 function Snowflakes({ subtle = false, preview = false }) {
-  const count = preview ? 30 : 14;
+  const count = subtle && !preview ? 5 : 30;
   return <div className={`cb-season-snow ${subtle ? "cb-season-snow-subtle" : ""} ${preview ? "cb-season-snow-preview" : ""}`} aria-hidden="true">{Array.from({ length: count }, (_, i) => <span key={i} style={{ left: `${3 + (i * 37 % 94)}%`, animationDelay: `${-i * 1.8}s`, animationDuration: `${16 + i % 7 * 3}s` }}>❄</span>)}</div>;
+}
+// Mount only when snowfall is enabled, so settings loading cannot consume the intro.
+function DashboardSnowfall() {
+  const [reducedSnow, setReducedSnow] = useState(false);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setReducedSnow(true), 30000);
+    return () => window.clearTimeout(timeout);
+  }, []);
+  return <Snowflakes subtle={reducedSnow}/>;
 }
 export function SnowfallPreview({ onClose }) {
   const [reducedSnow, setReducedSnow] = useState(false);
@@ -71,7 +80,6 @@ export function SeasonalExperience({ user, workspaceId, logo = "", now, birthday
   const [dismissed, setDismissed] = useState(false);
   const [prefs, setPrefs] = useState(null);
   const [optOut, setOptOut] = useState(false);
-  const [reducedSnow, setReducedSnow] = useState(false);
   const acknowledged = storageKey(user, workspaceId, `ack:${clock.year}:${occasion}`);
   useEffect(() => {
     let active = true;
@@ -82,7 +90,6 @@ export function SeasonalExperience({ user, workspaceId, logo = "", now, birthday
   }, [workspaceId, user.tenant_id]);
   useEffect(() => { try { setOptOut(localStorage.getItem(snowKey(user, workspaceId)) === "1"); } catch { setOptOut(false); } }, [workspaceId, user.id]);
   useEffect(() => { try { setDismissed(localStorage.getItem(acknowledged) === "1"); } catch { setDismissed(false); } }, [acknowledged]);
-  useEffect(() => { setReducedSnow(false); const timeout = window.setTimeout(() => setReducedSnow(true), 30000); return () => window.clearTimeout(timeout); }, [clock.dayKey, user.id, workspaceId]);
   const showSnow = clock.month === 12 && prefs?.snow && !optOut;
   const activeModal = preview || (!birthdayIsOpen && occasion && prefs?.[occasion] && !dismissed ? occasion : null);
   function dismiss() {
@@ -91,7 +98,7 @@ export function SeasonalExperience({ user, workspaceId, logo = "", now, birthday
     try { localStorage.setItem(acknowledged, "1"); } catch { /* presentation must not prevent working */ }
   }
   return <>
-    {showSnow && <Snowflakes subtle={reducedSnow}/>}
+    {showSnow && <DashboardSnowfall key={storageKey(user, workspaceId, clock.dayKey)}/>}
     {showSnow && <button className="cb-snow-optout" type="button" onClick={() => { try { localStorage.setItem(snowKey(user, workspaceId), "1"); } catch {} setOptOut(true); }}>Hide snow</button>}
     {clock.month === 12 && prefs?.snow && optOut && <button className="cb-snow-optout" type="button" onClick={() => { try { localStorage.removeItem(snowKey(user, workspaceId)); } catch {} setOptOut(false); }}>Show snow</button>}
     {activeModal && <SeasonalCelebration occasion={activeModal} name={(user.name || "there").trim().split(/\s+/)[0]} logo={logo} onClose={dismiss}/>}

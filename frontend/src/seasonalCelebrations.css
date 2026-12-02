@@ -1,6 +1,7 @@
-.cb-season-snow{position:fixed;inset:0;z-index:15;pointer-events:none;overflow:hidden;opacity:.32;mask-image:linear-gradient(90deg,#000 0%,transparent 24%,transparent 78%,#000 100%)}
-.cb-season-snow span{position:absolute;top:-30px;color:#8ca99b;font-size:13px;animation:cb-season-drift linear infinite;will-change:transform}
-.cb-season-snow-subtle span:nth-child(n+6){display:none}.cb-season-snow-subtle{opacity:.2}
+.cb-season-snow{position:fixed;inset:0;z-index:15;pointer-events:none;overflow:hidden;opacity:.85;mask-image:none}
+.cb-season-snow span{position:absolute;top:-30px;color:#5c7e91;font-size:clamp(17px,2vw,24px);text-shadow:0 1px 3px #ffffffaa;animation:cb-season-drift linear infinite;will-change:transform}
+.cb-season-snow-subtle span:nth-child(n+6){display:none}.cb-season-snow-subtle{opacity:.2;mask-image:linear-gradient(90deg,#000 0%,transparent 24%,transparent 78%,#000 100%)}
+.cb-season-snow-subtle:not(.cb-season-snow-preview) span{color:#8ca99b;font-size:13px;text-shadow:none}
 @keyframes cb-season-drift{from{transform:translate3d(0,-30px,0) rotate(0deg)}to{transform:translate3d(17px,110vh,0) rotate(80deg)}}
 .cb-season-overlay{position:fixed;inset:0;z-index:100005;display:flex;align-items:center;justify-content:center;padding:20px;background:#0f241b88}
 .cb-season-modal{font-family:Inter,system-ui,sans-serif;position:relative;max-width:590px;width:100%;padding:38px 48px 42px;text-align:center;background:#fdfcf7;color:#184633;border-radius:19px;box-shadow:0 25px 85px #07180e6b;border:1px solid #e6e8da;outline:none}
@@ -12,18 +13,18 @@
 .cb-season-modal h2{font-family:Georgia,serif;font-size:clamp(28px,5vw,41px);line-height:1.2;margin:13px 0 14px}.cb-season-modal p{font-family:Georgia,serif;font-size:18px;line-height:1.6;color:#536558;margin:0 auto 28px;max-width:450px}
 .cb-season-continue{background:#124b35;color:#fff;border:0;border-radius:8px;padding:13px 24px;font-weight:650;cursor:pointer}
 .cb-season-settings{padding:20px;margin-top:20px}.cb-season-settings label{display:flex;gap:9px;align-items:center;font-size:14px;margin:13px 0}.cb-season-preview-buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
-@media(max-width:640px){.cb-season-modal{padding:36px 22px}.cb-season-snow span:nth-child(n+7){display:none}}
+@media(max-width:640px){.cb-season-modal{padding:36px 22px}.cb-season-snow span:nth-child(n+19){display:none}}
 @media(prefers-reduced-motion:reduce){.cb-season-snow{display:none}}
 
 .cb-snow-optout{position:fixed;right:12px;bottom:12px;z-index:3;opacity:.65;border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:4px 8px;font:inherit;font-size:11px;cursor:pointer}
 .cb-snow-preview-control{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);z-index:9999}
 .cb-season-settings{padding:16px 20px;margin-top:12px}
 
-/* Preview only: readable on the light Settings background; normal snowfall is unchanged. */
+/* Preview remains readable on the light Settings background. */
 .cb-season-snow-preview{z-index:9998;opacity:1;mask-image:none;-webkit-mask-image:none}
 .cb-season-snow-preview span{color:#5c7e91;font-size:clamp(17px,2vw,24px);opacity:.78;text-shadow:0 1px 3px #ffffffaa}
 @media(max-width:640px){.cb-season-snow-preview span:nth-child(n+7){display:block}.cb-season-snow-preview span:nth-child(n+19){display:none}}
 
 /* Preview follows the real 30-second fade while remaining legible on Settings. */
-.cb-season-snow-preview.cb-season-snow-subtle{opacity:.38}
+.cb-season-snow-preview.cb-season-snow-subtle{opacity:.38;mask-image:none}
 .cb-season-snow-preview.cb-season-snow-subtle span{opacity:.55}
