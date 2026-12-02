@@ -33,24 +33,24 @@ def test_karbon_pilot_availability(monkeypatch):
         path = '/api/auth/karbon-pilot-availability'
         headers = {'Authorization': 'Bearer pilot-test-token', 'X-ClockBook-Instance': 'pilot-instance'}
         assert client.get(path).status_code == 401
-        assert client.get(path, headers=headers).json() == {'protocol': 1, 'available': False}
+        assert client.get(path, headers=headers).json() == {'protocol': 1, 'available': False, 'reason': 'pilot_disabled'}
         monkeypatch.setenv('CLOCKBOOK_KARBON_PILOT_ENABLED', '1')
         monkeypatch.setenv('CLOCKBOOK_KARBON_PILOT_ALLOWLIST', '')
-        assert client.get(path, headers=headers).json()['available'] is False
+        assert client.get(path, headers=headers).json()['reason'] == 'not_authorised'
         monkeypatch.setenv('CLOCKBOOK_KARBON_PILOT_ALLOWLIST', allowlist)
         assert client.get(path, headers={'Authorization':'Bearer pilot-other-token',
             'X-ClockBook-Instance':'pilot-other-instance'}).json()['available'] is False
         assert client.get(path, headers={'Authorization':'Bearer pilot-test-token'}).json()['available'] is False
         assert client.get(path, headers={**headers, 'X-ClockBook-Instance':'wrong'}).status_code == 401
         response = client.get(path, headers=headers)
-        assert response.json() == {'protocol': 1, 'available': True}
+        assert response.json() == {'protocol': 1, 'available': True, 'reason': 'available'}
         assert response.headers['cache-control'] == 'no-store'
         db.expire_all()
         session = db.get(models.Session, 'pilot-test-token')
         assert session.last_seen_at == now  # no renewal by the extension
         session.last_seen_at = datetime.utcnow() - timedelta(seconds=80)
         db.commit()
-        assert client.get(path, headers=headers).json()['available'] is False
+        assert client.get(path, headers=headers).json()['reason'] == 'stale_heartbeat'
         session.last_seen_at = datetime.utcnow() + timedelta(seconds=30)
         db.commit()
         assert client.get(path, headers=headers).json()['available'] is False
