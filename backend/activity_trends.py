@@ -84,10 +84,10 @@ def task_days(task, zone, now, manual_date=None):
 
 
 def inactivity_day(events, help_by_event, day, zone):
-    """Scheduled working intervals only; never count lunch or overlapping events twice.
+    """Scheduled working intervals only; apply one flexible 60-minute allowance per day.
     Help duration without timestamps is conservatively deducted from eligible overlap.
     """
-    windows = [bounds(day, zone, time(9), time(12,15)), bounds(day, zone, time(13,15), time(18))]
+    windows = [bounds(day, zone, time(9), time(18))]
     away = []; locked = []; help_total = 0; lock_help = 0
     for e in events:
         pieces = [(max(e.started_at,a), min(e.ended_at,b)) for a,b in windows]
@@ -101,7 +101,12 @@ def inactivity_day(events, help_by_event, day, zone):
         help_total += explained
         if e.kind == 'screen_locked':
             locked.extend(pieces); lock_help += explained
-    return max(0, union_seconds(away)-help_total), max(0, union_seconds(locked)-lock_help)
+    raw = max(0, union_seconds(away)-help_total)
+    raw_locked = min(raw, max(0, union_seconds(locked)-lock_help))
+    # Apply the allowance once to total inactivity, first to non-lock time.
+    # Locked time is a subset of reported inactivity, not an additional total.
+    net = max(0, raw-3600)
+    return net, min(raw_locked, net)
 
 
 def utilisation_on(history, day):
