@@ -70,6 +70,7 @@ async function request(path, options = {}, timeoutMs = 0) {
 export const api = {
   getActivityUtilisation: () => request('/activity-utilisation'),
   saveActivityUtilisation: (id, percentage, effective_from) => request(`/activity-utilisation/${encodeURIComponent(id)}`, {method:'PUT', body:JSON.stringify({percentage,effective_from})}),
+  deleteActivityUtilisation: (id, date) => request(`/activity-utilisation/${encodeURIComponent(id)}/${encodeURIComponent(date)}`, {method:'DELETE'}),
   getActivityTimeTrends: filters => request('/reports/activity-time-trends?'+new URLSearchParams(filters), {}, 120000),
   getSeasonalSettings: () => request("/seasonal/settings"),
   updateSeasonalSettings: (payload) => request("/seasonal/settings", { method: "PUT", body: JSON.stringify(payload) }),

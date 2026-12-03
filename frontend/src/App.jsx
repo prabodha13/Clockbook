@@ -9008,7 +9008,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
   const maySetUtilisation = currentUser?.role === "super_admin" && !isDemoAdminMode;
   const [utilisationRows, setUtilisationRows] = useState(null);
   useEffect(() => { let live = true; setUtilisationRows(null); if (maySetUtilisation) api.getActivityUtilisation().then(rows => { if (live) setUtilisationRows(rows); }).catch(err => { if (live) setError(err.message); }); return () => { live = false; }; }, [maySetUtilisation, currentUser?.id]);
-  const onUtilisationSaved = row => setUtilisationRows(old => [...(old || []).filter(x => x.member_id !== row.member_id || x.effective_from !== row.effective_from), row]);
+  const onUtilisationSaved = row => setUtilisationRows(old => [...(old || []).filter(x => x.member_id !== row.member_id || x.effective_from !== row.effective_from), ...(row.deleted ? [] : [row])]);
   const crossPodAssignments = hasAdditionalPermission(currentUser, ACCESS_PERMISSION.ASSIGN_PODS_ACROSS_PODS);
   const canChangeOwnPod = currentUser?.role === "super_admin" || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.CHANGE_OWN_POD);
   const mayAssignPod = currentUser?.role === "super_admin" || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_PODS) || crossPodAssignments;
