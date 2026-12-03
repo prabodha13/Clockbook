@@ -23,6 +23,12 @@ assert.equal(result.unverifiedTarget,28800);
 result = summarise([row(28800,0,true,null)]);
 assert.equal(result.assessed,1); // presence evidence can exist on partial leave days
 assert.equal(result.observed,0);
+result = summarise([{...row(14400,13680,true,null), partial_leave:true}]);
+assert.equal(result.unassessedPartial,1);
+result = summarise([{...row(14400,14400,true,0), partial_leave:true}]);
+assert.equal(result.unassessedPartial,0);
+assert.equal(result.inactivity_seconds,0);
+assert.match(source,/Not assessed – partial-day leave/);
 assert.match(source,/createPortal\(/);
 assert.match(source,/gridTemplateColumns:'minmax\(0,1fr\)'/);
 assert.match(source,/boxSizing:'border-box'/);
