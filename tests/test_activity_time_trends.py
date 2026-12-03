@@ -49,3 +49,23 @@ def test_recorded_reduction_and_lunch():
     assert days[d]==[3600,1800,600]
     event=SimpleNamespace(id='lunch',kind='screen_locked',started_at=datetime(2025,11,24,6,30),ended_at=datetime(2025,11,24,8,0))
     assert inactivity_day([event],{},d,zone)==(1800,1800)
+
+
+def test_flexible_lunch_allowance():
+    from datetime import timedelta
+    from activity_trends import bounds
+    zone=zone_for(SimpleNamespace(timezone_name='Asia/Colombo'))
+    d=date(2025,11,24)
+    start,_=bounds(d,zone)
+    def event(id, hour, minutes, kind='away'):
+        a=start+timedelta(hours=hour)
+        return SimpleNamespace(id=id,kind=kind,started_at=a,ended_at=a+timedelta(minutes=minutes))
+    for hour in (10,12,14):
+        for minutes in (30,45,60,75,120):
+            assert inactivity_day([event('a',hour,minutes)],{},d,zone)==(max(0,minutes-60)*60,0)
+    assert inactivity_day([event('a',10,40),event('b',14,50,'screen_locked')],{},d,zone)==(1800,1800)
+    assert inactivity_day([event('a',10,75,'screen_locked'),event('b',10,60,'screen_locked')],{},d,zone)==(900,900)
+    assert inactivity_day([event('a',8,90)],{},d,zone)==(0,0)
+    assert inactivity_day([event('a',14,90)],{'a':1800},d,zone)==(0,0)
+    assert inactivity_day([event('a',10,90)],{},d,zone)==(1800,0)
+    assert inactivity_day([event('a',10,30)],{},d,zone)==(0,0)
