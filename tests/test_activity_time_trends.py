@@ -69,3 +69,68 @@ def test_flexible_lunch_allowance():
     assert inactivity_day([event('a',14,90)],{'a':1800},d,zone)==(0,0)
     assert inactivity_day([event('a',10,90)],{},d,zone)==(1800,0)
     assert inactivity_day([event('a',10,30)],{},d,zone)==(0,0)
+
+
+def test_partial_leave_windows_and_lunch():
+    from datetime import time, timedelta
+    from activity_trends import bounds, leave_interval, partial_day_schedule
+    zone=zone_for(SimpleNamespace(timezone_name='Asia/Colombo'))
+    d=date(2025,11,24)
+    def at(hour, minute=0):
+        return bounds(d,zone,time(hour,minute))[0]
+    def event(id, a, b, kind='away'):
+        return SimpleNamespace(id=id,kind=kind,started_at=a,ended_at=b)
+    full=8*3600
+    # AM/PM half days: a four-hour working window, no lunch deduction.
+    for leave, expected in [((at(9),at(13)),(at(14),at(18))),((at(14),at(18)),(at(9),at(13))),((at(9),at(14)),(at(14),at(18)))]:
+        windows,lunch=partial_day_schedule(d,zone,full,4*3600,[leave])
+        assert windows==[expected] and lunch==0
+        events=[event('leave',*leave),event('work',expected[0],expected[0]+timedelta(minutes=12),'screen_locked')]
+        assert inactivity_day(events,{},d,zone,windows=windows,lunch_seconds=lunch)==(720,720)
+        assert inactivity_day(events[:1],{},d,zone,windows=windows,lunch_seconds=lunch)==(0,0)
+    # Two-hour leave: exclude its exact interval, retain 60 minutes lunch.
+    windows,lunch=partial_day_schedule(d,zone,full,6*3600,[(at(10),at(12))])
+    assert windows==[(at(9),at(10)),(at(12),at(18))] and lunch==3600
+    events=[event('leave',at(10),at(12)),event('break',at(13),at(14)),event('away',at(15),at(15,30))]
+    assert inactivity_day(events,{},d,zone,windows=windows,lunch_seconds=lunch)==(1800,0)
+    assert partial_day_schedule(d,zone,full,4*3600,[None]) is None
+    assert partial_day_schedule(d,zone,full,6*3600,[(at(10),at(11))]) is None
+    assert partial_day_schedule(d,zone,full,4*3600,[(at(11),at(15))]) is None
+    assert leave_interval({'startTime':'2025-11-24T09:00:00+05:30','endTime':'2025-11-24T13:00:00+05:30'})==(at(9),at(13))
+    assert leave_interval({'startTime':'2025-11-24T09:00:00','endTime':'2025-11-24T13:00:00','timeZone':'Asia/Colombo'})==(at(9),at(13))
+    assert leave_interval({'startTime':'2025-11-24T09:00:00','endTime':'2025-11-24T13:00:00'}) is None
+
+
+def test_report_partial_leave_from_calamari(monkeypatch):
+    from datetime import time, timedelta
+    from activity_trends import bounds
+    s=database.SessionLocal()
+    try:
+        t=_tenant(s,'tenant_activity_leave_test')
+        sa=_member(s,t.id,'leave-sa@example.com','super_admin')
+        staff=_member(s,t.id,'leave-staff@example.com')
+        staff.weekly_capacity_hours=40; staff.timezone_name='Asia/Colombo'; staff.capacity_effective_from=date(2025,1,1); s.commit()
+        zone=zone_for(staff)
+        d=date(2025,11,24)
+        def at(day,h,m=0): return bounds(day,zone,time(h,m))[0]
+        def absence(day, amount, start=None, end=None):
+            row={'employeeEmail':staff.email,'status':'ACCEPTED','absenceCategory':'TIMEOFF','from':str(day),'to':str(day),'entitlementAmountUnit':'HOURS','entitlementAmount':amount}
+            if start is not None: row.update(startTime=f'{day}T{start:02}:00:00+05:30',endTime=f'{day}T{end:02}:00:00+05:30')
+            return row
+        dates=[d+timedelta(days=i) for i in range(4)]
+        leaves=[absence(dates[0],4,9,13),absence(dates[1],2,10,12),absence(dates[2],4),absence(dates[3],8)]
+        monkeypatch.setattr(main,'_calamari_credentials',lambda db:('mock','key'))
+        monkeypatch.setattr(main,'_calamari_post',lambda tenant,key,path,payload:leaves if path=='leave/request/v1/find-advanced' else [])
+        for day in dates:
+            s.add(models.DailyPresenceEvent(member_id=staff.id,work_date=day,first_seen_at=at(day,9),last_seen_at=at(day,18)))
+        for day,start,end in [(dates[0],at(dates[0],9),at(dates[0],13)),(dates[0],at(dates[0],15),at(dates[0],15,12)),(dates[1],at(dates[1],10),at(dates[1],12)),(dates[1],at(dates[1],13),at(dates[1],14)),(dates[1],at(dates[1],15),at(dates[1],15,30))]:
+            s.add(models.InactivityEvent(member_id=staff.id,kind='away',started_at=start,ended_at=end,seconds=(end-start).total_seconds()))
+        s.commit()
+        out=main.activity_time_trends(d,dates[-1],member_id=staff.id,current_member=sa,db=s)
+        assert [r['capacity_seconds'] for r in out['rows']]==[14400,21600,14400,0]
+        assert [r['inactivity_seconds'] for r in out['rows']]==[720,1800,None,None]
+        assert all(r['recorded_seconds']==0 for r in out['rows'])
+        assert '_activity_leave_intervals' not in out
+        _,meta=main._calamari_daily_adjustments(s,[staff],d,dates[-1])
+        assert '_activity_leave_intervals' not in meta
+    finally:s.close()
