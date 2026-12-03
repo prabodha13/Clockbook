@@ -29,6 +29,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from database import get_db, engine, Base, SessionLocal
 import models
 import schemas
+import activity_trends as trends
 
 CLOCKBOOK_VERSION = (os.environ.get("CLOCKBOOK_VERSION") or os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "unknown").strip()
 STARTUP_MIGRATION_LOCK_KEY = 424242017
@@ -818,7 +819,7 @@ def _ensure_quick_meeting_idempotency_invariant():
 async def lifespan(app: FastAPI):
     # The additive pilot table is created under the existing startup lock below.
     Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
-                            if table is not models.KarbonPilotTaskMapping.__table__])
+                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__)])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -829,6 +830,7 @@ async def lifespan(app: FastAPI):
             migration_lock_conn = engine.connect()
             migration_lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": STARTUP_MIGRATION_LOCK_KEY})
         models.KarbonPilotTaskMapping.__table__.create(bind=engine, checkfirst=True)
+        models.ActivityUtilisationTarget.__table__.create(bind=engine, checkfirst=True)
         run_multitenant_migration()
         run_hardening_migrations()
         run_startup_migrations()
@@ -1055,11 +1057,13 @@ PERMISSION_MANAGE_AUDIT_RECORDING = "manage_audit_recording"
 PERMISSION_MANAGE_SUPER_ADMINS = "manage_super_admins"
 PERMISSION_VIEW_TRACKED_TIME = "view_tracked_time"
 PERMISSION_TIME_INTEGRITY_AUDIT = "view_time_integrity_audit"
+PERMISSION_ACTIVITY_TRENDS = "view_activity_time_trends"
 PERMISSION_CONNECTION_DIAGNOSTICS = "view_connection_diagnostics"
 PERMISSION_PERSPECTIVES = "manage_daily_perspectives"
 PERMISSION_BIRTHDAY_WISHES = "manage_birthday_wishes"
 PERMISSION_SEASONAL = "manage_seasonal_celebrations"
 DELEGATABLE_ADMIN_PERMISSIONS = {
+    PERMISSION_ACTIVITY_TRENDS,
     PERMISSION_SEASONAL,
     PERMISSION_BIRTHDAY_WISHES,
     PERMISSION_PERSPECTIVES,
@@ -9036,6 +9040,111 @@ def apply_locked_time_reconciliation(
     db.commit()
     return {"correction_id": ledger.id, "updated_tasks": len(changes), "deducted_seconds": total,
             "warning_count": len(warnings)}
+
+
+@app.get('/api/activity-utilisation')
+def activity_utilisation_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    if current_member.role != 'super_admin':
+        raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
+    rows = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.tenant_id == current_member.tenant_id).order_by(models.ActivityUtilisationTarget.effective_from).all()
+    return [{'member_id': r.member_id, 'effective_from': r.effective_from, 'percentage': r.percentage} for r in rows]
+
+
+@app.put('/api/activity-utilisation/{member_id}')
+def update_activity_utilisation(member_id: str, payload: schemas.ActivityUtilisationUpdate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    if current_member.role != 'super_admin':
+        raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
+    member = db.query(models.Member).filter(models.Member.id == member_id, models.Member.tenant_id == current_member.tenant_id).first()
+    if member is None:
+        raise HTTPException(404, 'Member not found')
+    row = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=payload.effective_from).first()
+    if row is None:
+        row = models.ActivityUtilisationTarget(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=payload.effective_from)
+        db.add(row)
+    row.percentage = payload.percentage
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Target changed concurrently; reload and try again')
+    return {'member_id': member_id, 'effective_from': payload.effective_from, 'percentage': payload.percentage}
+
+
+@app.get('/api/reports/activity-time-trends')
+def activity_time_trends(date_from: date, date_to: date, member_id: str = None, pod_id: str = None,
+                         current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_delegated_admin_permission(current_member, PERMISSION_ACTIVITY_TRENDS)
+    now = datetime.utcnow()
+    if date_to < date_from or (date_to-date_from).days > 365 or date_to > now.date()+timedelta(days=1):
+        raise HTTPException(400, 'Select a valid date range of at most 366 days')
+    q = db.query(models.Member).filter(models.Member.tenant_id == current_member.tenant_id)
+    if current_member.role != 'super_admin':
+        q = q.filter(models.Member.role != 'super_admin')
+        if current_member.pod_id:
+            q = q.filter(models.Member.pod_id == current_member.pod_id)
+    scope = q.order_by(models.Member.name).all()
+    members = [m for m in scope if (not member_id or m.id == member_id) and (not pod_id or m.pod_id == pod_id)]
+    ids = [m.id for m in members]
+    result = {'members': [{'id': m.id, 'name': m.name, 'pod_id': m.pod_id} for m in scope], 'rows': [], 'warnings': []}
+    if not ids:
+        return result
+    from collections import defaultdict
+    records = defaultdict(lambda: [0.0,0.0,0.0]); histories = defaultdict(list); events = defaultdict(list)
+    targets = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.member_id.in_(ids), models.ActivityUtilisationTarget.effective_from <= date_to).all()
+    for row in targets: histories[row.member_id].append(row)
+    member_map = {m.id:m for m in members}
+    # All retained task segments are needed for correct multi-day adjustment attribution.
+    tasks = db.query(models.TaskInstance).filter(models.TaskInstance.owner_id.in_(ids)).all()
+    manual_dates = {}
+    snapshots = db.query(models.TimeIntegrityAuditEntry).filter(models.TimeIntegrityAuditEntry.member_id.in_(ids), models.TimeIntegrityAuditEntry.entry_source.in_(['Raw Manual','Manual Adjustment'])).order_by(models.TimeIntegrityAuditEntry.recorded_at, models.TimeIntegrityAuditEntry.revision).all()
+    for row in snapshots:
+        manual_dates[row.task_id] = row.work_date
+    ambiguous = False
+    for task in tasks:
+        m = member_map[task.owner_id]
+        if current_member.role == 'admin' and current_member.pod_id and (task.submitted_pod_id or m.pod_id) != current_member.pod_id:
+            continue
+        days, uncertain = trends.task_days(task, trends.zone_for(m), now, manual_dates.get(task.id))
+        ambiguous |= uncertain
+        for day, values in days.items():
+            if date_from <= day <= date_to:
+                for i,value in enumerate(values): records[(m.id,day)][i] += value
+    if ambiguous: result['warnings'].append('Some legacy multi-day adjustments lack precise work-date attribution; oldest automatic time is used first.')
+    lo = datetime.combine(date_from-timedelta(days=1), datetime.min.time())
+    hi = datetime.combine(date_to+timedelta(days=2), datetime.min.time())
+    away = db.query(models.InactivityEvent).filter(models.InactivityEvent.member_id.in_(ids), models.InactivityEvent.started_at < hi, models.InactivityEvent.ended_at > lo).all()
+    for event in away: events[event.member_id].append(event)
+    linked = defaultdict(float)
+    if away:
+        for event_id, seconds in db.query(models.HelpEvent.inactivity_event_id, models.HelpEvent.seconds).filter(models.HelpEvent.member_id.in_(ids), models.HelpEvent.source == 'sleep_alert', models.HelpEvent.inactivity_event_id.isnot(None)).all():
+            linked[event_id] += max(float(seconds or 0),0)
+    unavailable, meta = _calamari_daily_adjustments(db, members, date_from, date_to)
+    if not meta.get('connected') or meta.get('warnings'):
+        result['warnings'].append('Approved leave/holiday data is unavailable or incomplete; expected hours may be overstated.')
+    if not inactivity_audit_enabled(db): result['warnings'].append('Inactivity recording is currently disabled; historical coverage may be incomplete.')
+    result['warnings'].append('Inactivity measures recorded events only, excludes scheduled lunch (12:15–13:15), and is not proof of underworking. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Active presence uses existing full-day audit totals, not just scheduled hours. Missing recorded activity is not proof of absence.')
+    # Presence records distinguish no observed activity from missing evidence.
+    presence_days = {(r.member_id,r.work_date) for r in db.query(models.DailyPresenceEvent).filter(models.DailyPresenceEvent.member_id.in_(ids), models.DailyPresenceEvent.work_date >= date_from, models.DailyPresenceEvent.work_date <= date_to).all()}
+    presence_days.update((r.member_id,r.work_date) for r in db.query(models.ActivePresenceInterval).filter(models.ActivePresenceInterval.member_id.in_(ids), models.ActivePresenceInterval.work_date >= date_from, models.ActivePresenceInterval.work_date <= date_to).all())
+    for m in members:
+        zone = trends.zone_for(m)
+        today = trends.local_date(now, zone)
+        day = date_from
+        while day <= min(date_to,today-timedelta(days=1)):
+            capacity = _insights_capacity_seconds(m, day, day, unavailable.get(m.id))
+            pct = trends.utilisation_on(histories[m.id], day)
+            target = capacity * (100 if pct is None else pct)/100
+            automatic,recovered,manual = records[(m.id,day)]
+            recorded = automatic+recovered+manual
+            observed = (m.id,day) in presence_days
+            active = _time_integrity_presence_seconds(db,m,day,now) if observed else None
+            inactive,locked = trends.inactivity_day(events[m.id],linked,day,zone) if capacity > 0 else (0,0)
+            # Part-day leave lacks interval positions. Do not imply precise inactivity exposure.
+            partial_leave = bool(capacity and unavailable.get(m.id,{}).get(day.isoformat(),0))
+            if capacity or recorded or observed:
+                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive if observed and not partial_leave and capacity else None,'locked_seconds':locked if observed and not partial_leave and capacity else None,'observed':observed,'partial_leave':partial_leave})
+            day += timedelta(days=1)
+    return result
 
 
 @app.get("/api/reports/time-integrity-audit", response_model=schemas.TimeIntegrityAuditResponse)

@@ -139,6 +139,11 @@ class MemberCapacityUpdate(BaseModel):
     expected_version: int = Field(ge=1)
 
 
+class ActivityUtilisationUpdate(BaseModel):
+    percentage: Optional[float] = Field(ge=0, le=100)
+    effective_from: date
+
+
 class MemberTimezoneUpdate(BaseModel):
     timezone_name: Optional[str] = Field(default=None, max_length=80)
     expected_version: int = Field(ge=1)

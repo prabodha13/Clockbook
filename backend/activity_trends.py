@@ -1,0 +1,109 @@
+"""Read-only daily activity reporting. Does not change timer or audit calculations."""
+from collections import defaultdict
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+
+def zone_for(member):
+    try:
+        return ZoneInfo(member.timezone_name or 'Asia/Colombo')
+    except Exception:
+        return ZoneInfo('UTC')
+
+
+def local_date(value, zone):
+    return value.replace(tzinfo=timezone.utc).astimezone(zone).date()
+
+
+def bounds(day, zone, start=time(0), end=None):
+    def utc(d, t):
+        return datetime.combine(d, t, tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    return utc(day, start), utc(day, end) if end else utc(day + timedelta(days=1), time(0))
+
+
+def overlap(a, b, c, d):
+    return max(0, (min(b, d) - max(a, c)).total_seconds())
+
+
+def union_seconds(ranges):
+    merged = []
+    for a, b in sorted((a, b) for a, b in ranges if b > a):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(b, merged[-1][1])
+        else:
+            merged.append([a, b])
+    return sum((b-a).total_seconds() for a,b in merged)
+
+
+def parse(value):
+    dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+def task_days(task, zone, now, manual_date=None):
+    """Final adjusted task duration, attributed to actual segment days. Manual increments
+    use the existing audit work date; reductions use the selected reduction date.
+    Legacy ambiguous reductions are allocated oldest first and explicitly flagged.
+    """
+    days = defaultdict(lambda: [0.0, 0.0, 0.0])
+    for seg in task.segments or []:
+        try:
+            a = parse(seg['start']); b = min(parse(seg['end']) if seg.get('end') else now, now)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        while a < b:
+            day = local_date(a, zone)
+            _, end = bounds(day, zone)
+            stop = min(end, b)
+            days[day][int(seg.get('source') == 'forgotten_time_recovery')] += (stop-a).total_seconds()
+            a = stop
+    ambiguous = False
+    if task.adjusted_seconds is not None:
+        delta = max(float(task.adjusted_seconds), 0) - sum(sum(x) for x in days.values())
+        if delta > 0:
+            day = manual_date or (min(days) if days else local_date(task.created_at or task.submitted_at or now, zone))
+            days[day][2] += delta
+        elif delta < 0:
+            remaining = -delta
+            order = sorted(days)
+            chosen = task.reduction_work_date
+            if chosen in days:
+                order.remove(chosen); order.insert(0, chosen)
+            elif len(days) > 1:
+                ambiguous = True
+            for day in order:
+                amount = min(remaining, days[day][0]); days[day][0] -= amount; remaining -= amount
+            # Legacy overrides may predate the protection against reducing recovered time.
+            if remaining > 0.001:
+                ambiguous = True
+                for day in order:
+                    amount = min(remaining, days[day][1]); days[day][1] -= amount; remaining -= amount
+            if chosen and remaining > 0.001:
+                ambiguous = True
+    return days, ambiguous
+
+
+def inactivity_day(events, help_by_event, day, zone):
+    """Scheduled working intervals only; never count lunch or overlapping events twice.
+    Help duration without timestamps is conservatively deducted from eligible overlap.
+    """
+    windows = [bounds(day, zone, time(9), time(12,15)), bounds(day, zone, time(13,15), time(18))]
+    away = []; locked = []; help_total = 0; lock_help = 0
+    for e in events:
+        pieces = [(max(e.started_at,a), min(e.ended_at,b)) for a,b in windows]
+        seconds = sum(max(0,(b-a).total_seconds()) for a,b in pieces)
+        if not seconds: continue
+        away.extend(pieces)
+        explained = min(seconds, help_by_event.get(e.id,0))
+        # Prorate untimed help for events spanning multiple days/working intervals.
+        duration = max((e.ended_at-e.started_at).total_seconds(), 1)
+        explained = min(seconds, help_by_event.get(e.id,0)*seconds/duration)
+        help_total += explained
+        if e.kind == 'screen_locked':
+            locked.extend(pieces); lock_help += explained
+    return max(0, union_seconds(away)-help_total), max(0, union_seconds(locked)-lock_help)
+
+
+def utilisation_on(history, day):
+    valid = [r for r in history if r.effective_from <= day]
+    return max(valid, key=lambda r:r.effective_from).percentage if valid else None

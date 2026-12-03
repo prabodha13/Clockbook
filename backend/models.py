@@ -120,6 +120,16 @@ class Member(TenantScopedMixin, VersionedMixin, Base):
         return bool(self.slack_user_id)
 
 
+class ActivityUtilisationTarget(TenantScopedMixin, Base):
+    """Independent effective-dated report targets; no existing member fields modified."""
+    __tablename__ = "activity_utilisation_targets"
+    __table_args__ = (UniqueConstraint("tenant_id", "member_id", "effective_from", name="uq_activity_utilisation_date"),)
+    id = Column(String, primary_key=True, default=lambda: gen_id("aut"))
+    member_id = Column(String, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
+    effective_from = Column(Date, nullable=False)
+    percentage = Column(Float, nullable=True)
+
+
 class DailyPerspective(TenantScopedMixin, VersionedMixin, Base):
     __tablename__ = "daily_perspectives"
     id = Column(String, primary_key=True, default=lambda: gen_id("perspective"))
