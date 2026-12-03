@@ -9081,6 +9081,21 @@ def update_activity_utilisation(member_id: str, payload: schemas.ActivityUtilisa
     return {'member_id': member_id, 'effective_from': payload.effective_from, 'percentage': payload.percentage}
 
 
+@app.delete('/api/activity-utilisation/{member_id}/{effective_from}')
+def delete_activity_utilisation(member_id: str, effective_from: date, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    if current_member.role != 'super_admin':
+        raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
+    member = db.query(models.Member).filter(models.Member.id == member_id, models.Member.tenant_id == current_member.tenant_id).first()
+    if member is None:
+        raise HTTPException(404, 'Member not found')
+    row = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=effective_from).first()
+    if row is None:
+        raise HTTPException(404, 'Utilisation history entry not found')
+    db.delete(row)
+    db.commit()
+    return {'member_id': member_id, 'effective_from': effective_from, 'deleted': True}
+
+
 @app.get('/api/reports/activity-time-trends')
 def activity_time_trends(date_from: date, date_to: date, member_id: str = None, pod_id: str = None,
                          current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
