@@ -32,6 +32,6 @@ assert.match(source,/Not assessed – partial-day leave/);
 assert.match(source,/createPortal\(/);
 assert.match(source,/gridTemplateColumns:'minmax\(0,1fr\)'/);
 assert.match(source,/boxSizing:'border-box'/);
-assert.match(source,/\{table\(buckets,'Period'\)\}<TrendGraph buckets=\{buckets\}\/>/);
+assert.match(source,/\{table\(buckets,'Period'\)\}<TrendGraph buckets=\{buckets\} grouping=\{group\}\/>/);
 assert.match(source,/if\(value\(r,k\)==null\)\{drawing=false;return '';/);
 console.log('Activity trends refinement checks passed');

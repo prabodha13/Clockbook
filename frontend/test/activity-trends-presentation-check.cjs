@@ -18,3 +18,12 @@ assert.match(s,/cb-trends-bar-percent/);
 assert.match(css,/vertical-align: middle;\s*text-align: left;/);
 assert.match(s,/setMode\(m\);setHidden\(\[\]\)/);
 console.log('Activity trends presentation checks passed');
+
+const labels=vm.runInNewContext(s.slice(s.indexOf('function weekdayLabel'),s.indexOf('function period(day'))+'\n({weekdayLabel,periodLabel})');
+assert.equal(labels.periodLabel('2026-11-03','day'),'2026-11-03 Tue');
+assert.equal(labels.periodLabel('2026-11-09','day'),'2026-11-09 Mon');
+assert.equal(labels.periodLabel('2026-11-09','week'),'2026-11-09');
+assert.equal(labels.periodLabel('2026-11','month'),'2026-11');
+assert.match(s,/grouping==='day'&&<tspan/);
+assert.match(s,/periodLabel\(buckets\[active\]\.key,grouping\)/);
+console.log('Daily weekday labels passed');

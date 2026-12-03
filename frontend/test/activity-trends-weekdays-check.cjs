@@ -21,7 +21,7 @@ for(const group of ['day','week','month']){
 assert.equal(partitionTrendRows([input[1]]).scheduled.length,0);
 assert.match(source,/for\(const r of rows\)\{const key=period/);
 assert.match(source,/const total=summarise\(rows\)/);
-assert.match(source,/\{table\(buckets,'Period'\)\}<TrendGraph buckets=\{buckets\}\/>/);
+assert.match(source,/\{table\(buckets,'Period'\)\}<TrendGraph buckets=\{buckets\} grouping=\{group\}\/>/);
 assert.match(source,/\.\.\.allRows\.map/);
 assert.match(source,/day_scope/);
 assert.match(source,/Non-working-day activity/);
