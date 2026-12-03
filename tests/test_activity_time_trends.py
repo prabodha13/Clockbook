@@ -65,7 +65,7 @@ def test_flexible_lunch_allowance():
             assert inactivity_day([event('a',hour,minutes)],{},d,zone)==(max(0,minutes-60)*60,0)
     assert inactivity_day([event('a',10,40),event('b',14,50,'screen_locked')],{},d,zone)==(1800,1800)
     assert inactivity_day([event('a',10,75,'screen_locked'),event('b',10,60,'screen_locked')],{},d,zone)==(900,900)
-    assert inactivity_day([event('a',8,90)],{},d,zone)==(0,0)
+    assert inactivity_day([event('a',8,90)],{},d,zone)==(1800,0)
     assert inactivity_day([event('a',14,90)],{'a':1800},d,zone)==(0,0)
     assert inactivity_day([event('a',10,90)],{},d,zone)==(1800,0)
     assert inactivity_day([event('a',10,30)],{},d,zone)==(0,0)
@@ -134,3 +134,40 @@ def test_report_partial_leave_from_calamari(monkeypatch):
         _,meta=main._calamari_daily_adjustments(s,[staff],d,dates[-1])
         assert '_activity_leave_intervals' not in meta
     finally:s.close()
+
+
+def test_extended_session_report(monkeypatch):
+    from datetime import time
+    from activity_trends import bounds
+    s=database.SessionLocal()
+    try:
+        t=_tenant(s,'tenant_activity_extended_test')
+        sa=_member(s,t.id,'extended-sa@example.com','super_admin')
+        staff=_member(s,t.id,'extended-staff@example.com')
+        staff.weekly_capacity_hours=40; staff.timezone_name='Asia/Colombo'; staff.capacity_effective_from=date(2025,1,1); s.commit()
+        d=date(2025,11,24); zone=zone_for(staff)
+        def at(h,m=0): return bounds(d,zone,time(h,m))[0]
+        monkeypatch.setattr(main,'_calamari_daily_adjustments',lambda *a,**k: ({},{'connected':True,'warnings':[]}))
+        s.add(models.DailyPresenceEvent(member_id=staff.id,work_date=d,first_seen_at=at(8),last_seen_at=at(18,27)))
+        for a,b in [(at(7),at(7,30)),(at(8,10),at(8,19)),(at(12),at(13)),(at(15),at(15,10)),(at(18,22),at(18,26)),(at(19),at(19,30))]:
+            s.add(models.InactivityEvent(member_id=staff.id,kind='screen_locked',started_at=a,ended_at=b,seconds=(b-a).total_seconds()))
+        s.commit()
+        row=main.activity_time_trends(d,d,member_id=staff.id,current_member=sa,db=s)['rows'][0]
+        assert row['inactivity_seconds']==23*60 and row['locked_seconds']==23*60
+        assert row['capacity_seconds']==28800 and row['target_seconds']==28800
+    finally: s.close()
+
+
+def test_extended_verified_leave_session():
+    from datetime import time
+    from activity_trends import bounds, partial_day_schedule, session_windows
+    d=date(2025,11,24); zone=zone_for(SimpleNamespace(timezone_name='Asia/Colombo'))
+    def at(h,m=0): return bounds(d,zone,time(h,m))[0]
+    leaves=[(at(9),at(13))]
+    schedule,lunch=partial_day_schedule(d,zone,28800,14400,leaves)
+    windows=session_windows(d,zone,(at(14),at(19)),schedule,leaves)
+    assert lunch==0
+    assert windows==[(at(14),at(18)),(at(18),at(19))]
+    e=SimpleNamespace(id='late',kind='screen_locked',started_at=at(18,20),ended_at=at(18,40))
+    assert inactivity_day([e],{},d,zone,windows=windows,lunch_seconds=lunch)==(1200,1200)
+    assert partial_day_schedule(d,zone,28800,14400,[None]) is None
