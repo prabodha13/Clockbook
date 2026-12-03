@@ -84,11 +84,11 @@ def task_days(task, zone, now, manual_date=None):
 
 
 def inactivity_day(events, help_by_event, day, zone, *, windows=None, lunch_seconds=3600):
-    """Scheduled working intervals only; apply one flexible 60-minute allowance per day.
+    """Observed daily session intervals; apply one flexible 60-minute allowance per day.
     Help duration without timestamps is conservatively deducted from eligible overlap.
     """
     if windows is None:
-        windows = [bounds(day, zone, time(9), time(18))]
+        windows = [bounds(day, zone)]
     away = []; locked = []; help_total = 0; lock_help = 0
     for e in events:
         pieces = [(max(e.started_at,a), min(e.ended_at,b)) for a,b in windows]
@@ -170,6 +170,35 @@ def partial_day_schedule(day, zone, full_capacity, capacity, leave_ranges):
                 return None
         return windows, 0
     return windows, 3600
+
+
+def session_windows(day, zone, session, schedule=None, leave_ranges=()):
+    """Clip report inactivity to the observed session and local day, not office hours.
+
+    Verified partial leave keeps its existing in-office working intervals and
+    excludes approved leave even if it extends outside office hours.
+    """
+    if session is None:
+        return []
+    start, end = bounds(day, zone)
+    a, b = max(start, session[0]), min(end, session[1])
+    if b <= a:
+        return []
+    if schedule is None:
+        return [(a, b)]
+    office_start, office_end = bounds(day, zone, time(9), time(18))
+    candidates = list(schedule) + [(a, office_start), (office_end, b)]
+    windows = [(max(a,x), min(b,y)) for x,y in candidates if min(b,y)>max(a,x)]
+    for x,y in leave_ranges:
+        remaining = []
+        for left,right in windows:
+            if y <= left or x >= right:
+                remaining.append((left,right))
+            else:
+                if left < x: remaining.append((left,x))
+                if y < right: remaining.append((y,right))
+        windows = remaining
+    return windows
 
 
 def utilisation_on(history, day):

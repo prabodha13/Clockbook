@@ -9133,10 +9133,25 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
     if not meta.get('connected') or meta.get('warnings'):
         result['warnings'].append('Approved leave/holiday data is unavailable or incomplete; expected hours may be overstated.')
     if not inactivity_audit_enabled(db): result['warnings'].append('Inactivity recording is currently disabled; historical coverage may be incomplete.')
-    result['warnings'].append('Inactivity measures recorded events only and is not proof of underworking. A flexible 60-minute allowance applies on full days and short-leave days with more than half of normal capacity remaining, not on half-day or shorter schedules. Approved leave intervals are excluded when verified; otherwise partial-day inactivity is not assessed. The allowance is applied against observed inactivity (not a verified lunch record), first to non-lock time. Locked time is included in net inactivity. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Active presence uses existing full-day audit totals, not just scheduled hours. Missing recorded activity is not proof of absence.')
-    # Presence records distinguish no observed activity from missing evidence.
-    presence_days = {(r.member_id,r.work_date) for r in db.query(models.DailyPresenceEvent).filter(models.DailyPresenceEvent.member_id.in_(ids), models.DailyPresenceEvent.work_date >= date_from, models.DailyPresenceEvent.work_date <= date_to).all()}
-    presence_days.update((r.member_id,r.work_date) for r in db.query(models.ActivePresenceInterval).filter(models.ActivePresenceInterval.member_id.in_(ids), models.ActivePresenceInterval.work_date >= date_from, models.ActivePresenceInterval.work_date <= date_to).all())
+    result['warnings'].append('Inactivity measures recorded events within the observed daily session, including extended hours, and is not proof of underworking. A flexible 60-minute allowance applies on full days and short-leave days with more than half of normal capacity remaining, not on half-day or shorter schedules. Approved leave intervals are excluded when verified; otherwise partial-day inactivity is not assessed. The allowance is applied against observed inactivity (not a verified lunch record), first to non-lock time. Locked time is included in net inactivity. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Active presence uses existing full-day audit totals, not just scheduled hours. Missing recorded activity is not proof of absence.')
+    # Use the observed daily session span, including extended hours. Do not
+    # infer inactivity before login/presence or after the last observed presence.
+    session_spans = {}
+    def add_span(key, start, end):
+        if start is None or end is None or end < start:
+            return
+        previous = session_spans.get(key)
+        session_spans[key] = (min(previous[0],start),max(previous[1],end)) if previous else (start,end)
+    for r in db.query(models.DailyPresenceEvent).filter(models.DailyPresenceEvent.member_id.in_(ids), models.DailyPresenceEvent.work_date >= date_from, models.DailyPresenceEvent.work_date <= date_to).all():
+        add_span((r.member_id,r.work_date),r.first_seen_at,r.last_seen_at)
+    for r in db.query(models.ActivePresenceInterval).filter(models.ActivePresenceInterval.member_id.in_(ids), models.ActivePresenceInterval.work_date >= date_from, models.ActivePresenceInterval.work_date <= date_to).all():
+        add_span((r.member_id,r.work_date),r.started_at,r.ended_at)
+    for r in db.query(models.LoginEvent).filter(models.LoginEvent.member_id.in_(ids), models.LoginEvent.created_at >= lo, models.LoginEvent.created_at < hi).all():
+        key = (r.member_id,trends.local_date(r.created_at,trends.zone_for(member_map[r.member_id])))
+        span = session_spans.get(key)
+        if span and r.created_at < span[0]:
+            session_spans[key] = (r.created_at,span[1])
+    presence_days = set(session_spans)
     for m in members:
         zone = trends.zone_for(m)
         today = trends.local_date(now, zone)
@@ -9151,15 +9166,20 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
             active = _time_integrity_presence_seconds(db,m,day,now) if observed else None
             partial_leave = bool(capacity and unavailable.get(m.id,{}).get(day.isoformat(),0))
             inactive = locked = None
-            if observed and capacity > 0:
+            session = session_spans.get((m.id,day))
+            session_scope = trends.session_windows(day, zone, session)
+            if observed and capacity > 0 and session_scope:
                 if partial_leave:
                     full_capacity = _insights_capacity_seconds(m, day, day)
-                    schedule = trends.partial_day_schedule(day, zone, full_capacity, capacity, meta.get('_activity_leave_intervals', {}).get(m.id, {}).get(day.isoformat()))
+                    leave_ranges = meta.get('_activity_leave_intervals', {}).get(m.id, {}).get(day.isoformat())
+                    schedule = trends.partial_day_schedule(day, zone, full_capacity, capacity, leave_ranges)
                     if schedule is not None:
                         windows, lunch = schedule
-                        inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=windows, lunch_seconds=lunch)
+                        windows = trends.session_windows(day, zone, session, windows, leave_ranges)
+                        if windows:
+                            inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=windows, lunch_seconds=lunch)
                 else:
-                    inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone)
+                    inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=session_scope)
             if capacity or recorded or observed:
                 result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
             day += timedelta(days=1)
