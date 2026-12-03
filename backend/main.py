@@ -6922,7 +6922,7 @@ def _calamari_post(tenant: str, api_key: str, path: str, payload=None):
         raise HTTPException(502, f"Could not reach Calamari: {str(exc)}")
 
 
-def _calamari_daily_adjustments(db: Session, members, start_date, end_date, include_leave_breakdown: bool = False):
+def _calamari_daily_adjustments(db: Session, members, start_date, end_date, include_leave_breakdown: bool = False, include_activity_intervals: bool = False):
     """Return per-member unavailable seconds without exposing absence reasons/types.
 
     Approved/accepted TIMEOFF reduces capacity. WORK-category requests (for example remote
@@ -6933,6 +6933,8 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
     result = {m.id: {} for m in members}
     leave_result = {m.id: {} for m in members} if include_leave_breakdown else None
     meta = {"connected": False, "adjustment_seconds": 0.0, "warnings": []}
+    if include_activity_intervals:
+        meta["_activity_leave_intervals"] = {m.id: {} for m in members}
     creds = _calamari_credentials(db)
     if not creds or not members:
         return result, meta
@@ -7021,6 +7023,13 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
                 destination[member.id][key] = min(destination[member.id].get(key, 0.0) + seconds, daily_seconds)
 
         add_absence_days(capacity_row_start, capacity_row_end, result)
+        if include_activity_intervals:
+            interval = trends.leave_interval(row) if row_start == row_end else None
+            cursor = capacity_row_start
+            while cursor <= capacity_row_end:
+                if cursor.weekday() < 5:
+                    meta["_activity_leave_intervals"][member.id].setdefault(cursor.isoformat(), []).append(interval)
+                cursor += timedelta(days=1)
         if leave_result is not None:
             add_absence_days(trend_row_start, trend_row_end, leave_result)
 
@@ -7058,6 +7067,8 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
                     seconds = daily_seconds * (0.5 if bool(row.get("halfDay")) else 1.0)
                     key = cursor.isoformat()
                     result[member.id][key] = min(result[member.id].get(key, 0.0) + seconds, daily_seconds)
+                    if include_activity_intervals:
+                        meta["_activity_leave_intervals"][member.id].setdefault(key, []).append(None)
                 cursor += timedelta(days=1)
 
     meta["adjustment_seconds"] = round(sum(sum(v.values()) for v in result.values()), 1)
@@ -9118,11 +9129,11 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
     if away:
         for event_id, seconds in db.query(models.HelpEvent.inactivity_event_id, models.HelpEvent.seconds).filter(models.HelpEvent.member_id.in_(ids), models.HelpEvent.source == 'sleep_alert', models.HelpEvent.inactivity_event_id.isnot(None)).all():
             linked[event_id] += max(float(seconds or 0),0)
-    unavailable, meta = _calamari_daily_adjustments(db, members, date_from, date_to)
+    unavailable, meta = _calamari_daily_adjustments(db, members, date_from, date_to, include_activity_intervals=True)
     if not meta.get('connected') or meta.get('warnings'):
         result['warnings'].append('Approved leave/holiday data is unavailable or incomplete; expected hours may be overstated.')
     if not inactivity_audit_enabled(db): result['warnings'].append('Inactivity recording is currently disabled; historical coverage may be incomplete.')
-    result['warnings'].append('Inactivity measures recorded events only and is not proof of underworking. A flexible daily 60-minute allowance is applied against observed inactivity (not a verified lunch record), first to non-lock time. Locked time is included in net inactivity. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Active presence uses existing full-day audit totals, not just scheduled hours. Missing recorded activity is not proof of absence.')
+    result['warnings'].append('Inactivity measures recorded events only and is not proof of underworking. A flexible 60-minute allowance applies on full days and short-leave days with more than half of normal capacity remaining, not on half-day or shorter schedules. Approved leave intervals are excluded when verified; otherwise partial-day inactivity is not assessed. The allowance is applied against observed inactivity (not a verified lunch record), first to non-lock time. Locked time is included in net inactivity. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Active presence uses existing full-day audit totals, not just scheduled hours. Missing recorded activity is not proof of absence.')
     # Presence records distinguish no observed activity from missing evidence.
     presence_days = {(r.member_id,r.work_date) for r in db.query(models.DailyPresenceEvent).filter(models.DailyPresenceEvent.member_id.in_(ids), models.DailyPresenceEvent.work_date >= date_from, models.DailyPresenceEvent.work_date <= date_to).all()}
     presence_days.update((r.member_id,r.work_date) for r in db.query(models.ActivePresenceInterval).filter(models.ActivePresenceInterval.member_id.in_(ids), models.ActivePresenceInterval.work_date >= date_from, models.ActivePresenceInterval.work_date <= date_to).all())
@@ -9138,11 +9149,19 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
             recorded = automatic+recovered+manual
             observed = (m.id,day) in presence_days
             active = _time_integrity_presence_seconds(db,m,day,now) if observed else None
-            inactive,locked = trends.inactivity_day(events[m.id],linked,day,zone) if capacity > 0 else (0,0)
-            # Part-day leave lacks interval positions. Do not imply precise inactivity exposure.
             partial_leave = bool(capacity and unavailable.get(m.id,{}).get(day.isoformat(),0))
+            inactive = locked = None
+            if observed and capacity > 0:
+                if partial_leave:
+                    full_capacity = _insights_capacity_seconds(m, day, day)
+                    schedule = trends.partial_day_schedule(day, zone, full_capacity, capacity, meta.get('_activity_leave_intervals', {}).get(m.id, {}).get(day.isoformat()))
+                    if schedule is not None:
+                        windows, lunch = schedule
+                        inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=windows, lunch_seconds=lunch)
+                else:
+                    inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone)
             if capacity or recorded or observed:
-                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive if observed and not partial_leave and capacity else None,'locked_seconds':locked if observed and not partial_leave and capacity else None,'observed':observed,'partial_leave':partial_leave})
+                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
             day += timedelta(days=1)
     return result
 

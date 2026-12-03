@@ -83,11 +83,12 @@ def task_days(task, zone, now, manual_date=None):
     return days, ambiguous
 
 
-def inactivity_day(events, help_by_event, day, zone):
+def inactivity_day(events, help_by_event, day, zone, *, windows=None, lunch_seconds=3600):
     """Scheduled working intervals only; apply one flexible 60-minute allowance per day.
     Help duration without timestamps is conservatively deducted from eligible overlap.
     """
-    windows = [bounds(day, zone, time(9), time(18))]
+    if windows is None:
+        windows = [bounds(day, zone, time(9), time(18))]
     away = []; locked = []; help_total = 0; lock_help = 0
     for e in events:
         pieces = [(max(e.started_at,a), min(e.ended_at,b)) for a,b in windows]
@@ -105,8 +106,70 @@ def inactivity_day(events, help_by_event, day, zone):
     raw_locked = min(raw, max(0, union_seconds(locked)-lock_help))
     # Apply the allowance once to total inactivity, first to non-lock time.
     # Locked time is a subset of reported inactivity, not an additional total.
-    net = max(0, raw-3600)
+    net = max(0, raw-lunch_seconds)
     return net, min(raw_locked, net)
+
+
+def leave_interval(row):
+    """Read documented Calamari timestamps; never guess an absent timezone."""
+    try:
+        if not row.get('startTime') or not row.get('endTime'):
+            return None
+        values = []
+        for key in ('startTime', 'endTime'):
+            dt = datetime.fromisoformat(row[key].replace('Z', '+00:00'))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=ZoneInfo(row['timeZone']))
+            values.append(dt.astimezone(timezone.utc).replace(tzinfo=None))
+        return tuple(values) if values[1] > values[0] else None
+    except (ValueError, TypeError, KeyError, AttributeError, OSError):
+        return None
+
+
+def partial_day_schedule(day, zone, full_capacity, capacity, leave_ranges):
+    """Return eligible windows and lunch allowance, or None for unverified timing.
+
+    Short leave retains the flexible hour. For an edge-aligned half day, use
+    the remaining half-day capacity anchored to the opposite office-day edge.
+    Ambiguous schedules and overlapping/unknown leave remain unassessed.
+    """
+    if not leave_ranges or any(r is None for r in leave_ranges):
+        return None
+    a, b = bounds(day, zone, time(9), time(18))
+    ranges = sorted((max(a,x), min(b,y)) for x,y in leave_ranges)
+    if any(y <= x for x,y in ranges):
+        return None
+    unavailable = full_capacity - capacity
+    duration = union_seconds(ranges)
+    no_lunch = capacity <= full_capacity / 2 + 1
+    if not no_lunch and abs(duration-unavailable) > 1:
+        return None
+    if no_lunch and not (unavailable-1 <= duration <= unavailable+3601):
+        return None
+    windows = []
+    cursor = a
+    for x,y in ranges:
+        if x > cursor:
+            windows.append((cursor,x))
+        cursor = max(cursor,y)
+    if cursor < b:
+        windows.append((cursor,b))
+    if no_lunch:
+        remaining = union_seconds(windows)
+        if remaining < capacity-1 or remaining > capacity+3601:
+            return None
+        if remaining > capacity+1:
+            if len(windows) != 1:
+                return None
+            x,y = windows[0]
+            if x == a:
+                windows = [(x, x+timedelta(seconds=capacity))]
+            elif y == b:
+                windows = [(y-timedelta(seconds=capacity),y)]
+            else:
+                return None
+        return windows, 0
+    return windows, 3600
 
 
 def utilisation_on(history, day):
