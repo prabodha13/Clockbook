@@ -204,3 +204,15 @@ def session_windows(day, zone, session, schedule=None, leave_ranges=()):
 def utilisation_on(history, day):
     valid = [r for r in history if r.effective_from <= day]
     return max(valid, key=lambda r:r.effective_from).percentage if valid else None
+
+
+def billing_slot(task_type, billing):
+    """Explicit tenant setting wins; retain the existing legacy billable prefix.
+    Unknown types are reported separately, not silently treated as non-billable.
+    """
+    name = (task_type or '').strip()
+    if name in billing and billing[name] is not None:
+        return 0 if billing[name] else 1
+    if name.lower().startswith('billable:'):
+        return 0
+    return 2

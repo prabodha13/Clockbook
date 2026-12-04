@@ -9121,6 +9121,8 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
     member_map = {m.id:m for m in members}
     # All retained task segments are needed for correct multi-day adjustment attribution.
     tasks = db.query(models.TaskInstance).filter(models.TaskInstance.owner_id.in_(ids)).all()
+    billing = {r.name: r.is_billable for r in db.query(models.TaskTypeOption).filter(models.TaskTypeOption.tenant_id == current_member.tenant_id).all()}
+    billing_records = defaultdict(lambda: [0.0, 0.0, 0.0])
     manual_dates = {}
     snapshots = db.query(models.TimeIntegrityAuditEntry).filter(models.TimeIntegrityAuditEntry.member_id.in_(ids), models.TimeIntegrityAuditEntry.entry_source.in_(['Raw Manual','Manual Adjustment'])).order_by(models.TimeIntegrityAuditEntry.recorded_at, models.TimeIntegrityAuditEntry.revision).all()
     for row in snapshots:
@@ -9132,9 +9134,12 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
             continue
         days, uncertain = trends.task_days(task, trends.zone_for(m), now, manual_dates.get(task.id))
         ambiguous |= uncertain
+        billing_slot = trends.billing_slot(task.task_type, billing)
         for day, values in days.items():
             if date_from <= day <= date_to:
                 for i,value in enumerate(values): records[(m.id,day)][i] += value
+                billing_records[(m.id,day)][billing_slot] += sum(values)
+    result['warnings'].append('Billing breakdown uses current task-type settings and legacy Billable: labels; unknown types are unclassified. Historical billing classification changes are not versioned.')
     if ambiguous: result['warnings'].append('Some legacy multi-day adjustments lack precise work-date attribution; oldest automatic time is used first.')
     lo = datetime.combine(date_from-timedelta(days=1), datetime.min.time())
     hi = datetime.combine(date_to+timedelta(days=2), datetime.min.time())
@@ -9177,6 +9182,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
             target = capacity * (100 if pct is None else pct)/100
             automatic,recovered,manual = records[(m.id,day)]
             recorded = automatic+recovered+manual
+            billable, non_billable, unclassified = billing_records[(m.id,day)]
             observed = (m.id,day) in presence_days
             active = _time_integrity_presence_seconds(db,m,day,now) if observed else None
             partial_leave = bool(capacity and unavailable.get(m.id,{}).get(day.isoformat(),0))
@@ -9196,7 +9202,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
                 else:
                     inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=session_scope)
             if capacity or recorded or observed:
-                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
+                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'billable_seconds':billable,'non_billable_seconds':non_billable,'unclassified_seconds':unclassified,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
             day += timedelta(days=1)
     return result
 
