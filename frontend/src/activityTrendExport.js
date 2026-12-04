@@ -9,10 +9,10 @@ const columns = [
 const quote = value => '"'+String(value??'').replace(/^[\s\u0000-\u001f]*[=+@-]/,"'$&").replace(/"/g,'""')+'"';
 export function activityTrendCsv(rows,people) {
   const names=new Map(people.map(p=>[p.id,p.name]));
-  const header=['Employee','Date','Expected utilisation (%)',...columns.map(c=>c[1]),'Presence observed','Partial leave','Day scope','Overall utilisation (%)','Billable utilisation (%)'];
+  const header=['Employee','Date','Expected utilisation (%)',...columns.map(c=>c[1]),'Presence observed','Partial leave','Day scope','Overall utilisation (%)','Billable utilisation (%)','Expected billable utilisation (%)','Billable target (hours)'];
   const lines=rows.map(r=>{
     const day=new Date(`${r.date}T00:00:00Z`).getUTCDay();
-    return [quote(names.get(r.member_id)||''),quote(r.date),r.utilisation==null?'':Number(r.utilisation).toFixed(1),...columns.map(([k])=>r[k]==null?'':Number(r[k]/3600).toFixed(2)),r.observed==null?'':r.observed?'Yes':'No',r.partial_leave==null?'':r.partial_leave?'Yes':'No',quote(day>=1&&day<=5&&r.capacity_seconds>0?'Scheduled working day':'Non-working day'),...['recorded_seconds','billable_seconds'].map(k=>r.capacity_seconds>0&&r[k]!=null?(100*r[k]/r.capacity_seconds).toFixed(1):'')].join(',');
+    return [quote(names.get(r.member_id)||''),quote(r.date),r.utilisation==null?'':Number(r.utilisation).toFixed(1),...columns.map(([k])=>r[k]==null?'':Number(r[k]/3600).toFixed(2)),r.observed==null?'':r.observed?'Yes':'No',r.partial_leave==null?'':r.partial_leave?'Yes':'No',quote(day>=1&&day<=5&&r.capacity_seconds>0?'Scheduled working day':'Non-working day'),...['recorded_seconds','billable_seconds'].map(k=>r.capacity_seconds>0&&r[k]!=null?(100*r[k]/r.capacity_seconds).toFixed(1):''),r.billable_utilisation_target==null?'':Number(r.billable_utilisation_target).toFixed(1),r.billable_target_seconds==null?'':Number(r.billable_target_seconds/3600).toFixed(2)].join(',');
   });
   return '\uFEFF'+[header.map(quote).join(','),...lines].join('\r\n');
 }
