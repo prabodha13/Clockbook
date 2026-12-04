@@ -102,3 +102,10 @@
 .cb-trends-bar-percent { align-self:center; text-align:right; font-size:12px; font-variant-numeric:tabular-nums; }
 .cb-trends-graph-mode { display:flex; gap:5px; margin:8px 0; }
 .cb-trends-graph-mode button[aria-pressed="true"] { background:var(--green); color:white; }
+.cb-trends-bar-row { display:grid; grid-template-columns:100px minmax(0,1fr) 112px; gap:8px; align-items:center; }
+.cb-trends-bar-header { font-size:11px; color:var(--ink-soft); font-weight:600; padding-bottom:5px; border-bottom:1px solid var(--line); }
+.cb-trends-bar-header > :last-child { text-align:right; }
+.cb-trends-bar-date { font-variant-numeric:tabular-nums; }
+.cb-trends-bar-date small { display:block; color:var(--ink-soft); font-size:11px; }
+.cb-trends-bar-hours { width:62px; flex-shrink:0; text-align:right; font-size:11px; font-variant-numeric:tabular-nums; }
+@media(max-width:650px) { .cb-trends-bar-row { grid-template-columns:76px minmax(0,1fr) 74px; gap:5px; } .cb-trends-bar-hours { width:45px; } }
