@@ -1,5 +1,5 @@
 const dayString = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-export const trendPresets = [['this_week','This week'],['next_week','Next week'],['last_week','Last week'],['this_month','This month'],['last_month','Last month'],['custom','Custom']];
+export const trendPresets = [['this_week','This week'],['next_week','Next week'],['last_week','Last week'],['this_month','This month'],['last_month','Last month']];
 export function trendRange(preset, now = new Date()) {
   const y=now.getFullYear(), m=now.getMonth(), d=now.getDate();
   const monday=new Date(y,m,d-((now.getDay()+6)%7));
