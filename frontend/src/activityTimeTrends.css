@@ -79,7 +79,7 @@
 }
 .cb-trends-table-scroll[aria-label="Employee table"] .cb-table th,
 .cb-trends-table-scroll[aria-label="Period table"] .cb-table th {
-  vertical-align: middle;
+  vertical-align: top;
 }
 
 .cb-trends-table-scroll .cb-table th:first-child,
