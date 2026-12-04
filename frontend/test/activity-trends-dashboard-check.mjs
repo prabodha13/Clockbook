@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
-const {trendRange,trendRequestRange}=await import('data:text/javascript;base64,'+Buffer.from(read('activityTrendDates.js')).toString('base64'));
+const {trendPresets,trendRange,trendRequestRange}=await import('data:text/javascript;base64,'+Buffer.from(read('activityTrendDates.js')).toString('base64'));
+assert.deepEqual(trendPresets.map(([key])=>key),['this_week','next_week','last_week','this_month','last_month']);
+assert.ok(!trendPresets.some(([key])=>key==='custom'));
 const now=new Date(2026,11,4,10);
 assert.deepEqual(trendRange('this_week',now),['2026-11-30','2026-12-04']);
 assert.deepEqual(trendRange('last_week',now),['2026-11-23','2026-11-27']);
