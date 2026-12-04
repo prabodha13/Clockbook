@@ -171,3 +171,28 @@ def test_extended_verified_leave_session():
     e=SimpleNamespace(id='late',kind='screen_locked',started_at=at(18,20),ended_at=at(18,40))
     assert inactivity_day([e],{},d,zone,windows=windows,lunch_seconds=lunch)==(1200,1200)
     assert partial_day_schedule(d,zone,28800,14400,[None]) is None
+
+
+def test_billable_report_reconciles_adjusted_time(monkeypatch):
+    s=database.SessionLocal()
+    try:
+        t=_tenant(s,'tenant_activity_billing_test')
+        sa=_member(s,t.id,'billing-sa@example.com','super_admin')
+        staff=_member(s,t.id,'billing-staff@example.com')
+        staff.weekly_capacity_hours=40; staff.timezone_name='Asia/Colombo'; staff.capacity_effective_from=date(2025,1,1)
+        c=models.Client(name='Test client'); s.add(c); s.flush()
+        s.add_all([models.TaskTypeOption(name='Client work',is_billable=True),models.TaskTypeOption(name='Billable: internal',is_billable=False)])
+        for name,adjusted in [('Client work',4200),('Billable: internal',6000),('Unknown',5400),('Billable: legacy',5400)]:
+            s.add(models.TaskInstance(client_id=c.id,client_name=c.name,name=name,task_type=name,owner_id=staff.id,segments=[{'start':'2025-11-24T04:00:00Z','end':'2025-11-24T05:00:00Z'},{'start':'2025-11-24T05:00:00Z','end':'2025-11-24T05:30:00Z','source':'forgotten_time_recovery'}],adjusted_seconds=adjusted,reduction_work_date=date(2025,11,24)))
+        s.commit()
+        monkeypatch.setattr(main,'_calamari_daily_adjustments',lambda *a,**k: ({},{'connected':True,'warnings':[]}))
+        d=date(2025,11,24)
+        r=main.activity_time_trends(d,d,member_id=staff.id,current_member=sa,db=s)['rows'][0]
+        assert r['billable_seconds']==9600
+        assert r['non_billable_seconds']==6000
+        assert r['unclassified_seconds']==5400
+        assert r['recorded_seconds']==21000
+        assert r['recorded_seconds']==r['billable_seconds']+r['non_billable_seconds']+r['unclassified_seconds']
+        assert r['manual_seconds']==600 and r['recovered_seconds']==7200
+        assert r['target_seconds']==28800
+    finally: s.close()
