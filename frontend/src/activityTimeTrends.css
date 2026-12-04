@@ -72,6 +72,16 @@
   text-align: left;
 }
 .cb-trends-table-scroll .cb-table td { padding: 9px 8px; }
+/* Align numeric headings and their values in the two main report tables only. */
+.cb-trends-table-scroll[aria-label="Employee table"] .cb-table :is(th, td):nth-child(n+2):nth-child(-n+23),
+.cb-trends-table-scroll[aria-label="Period table"] .cb-table :is(th, td):nth-child(n+2):nth-child(-n+23) {
+  text-align: right;
+}
+.cb-trends-table-scroll[aria-label="Employee table"] .cb-table th,
+.cb-trends-table-scroll[aria-label="Period table"] .cb-table th {
+  vertical-align: middle;
+}
+
 .cb-trends-table-scroll .cb-table th:first-child,
 .cb-trends-table-scroll .cb-table td:first-child {
   position: sticky;
