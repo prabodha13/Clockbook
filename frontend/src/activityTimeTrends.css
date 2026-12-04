@@ -124,8 +124,10 @@
 .cb-trends-export { position:relative; flex-shrink:0; }
 .cb-trends-export-menu { position:absolute; right:0; top:calc(100% + 5px); z-index:5; display:grid; gap:4px; min-width:150px; padding:6px; background:var(--surface); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 20px #0002; }
 .cb-trends-export-menu button { text-align:left; }
-.cb-trends-filter-panel { padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
-.cb-trends-presets { width:fit-content; max-width:100%; flex-wrap:wrap; margin-bottom:12px; }
+.cb-trends-filter-panel { display:flex; flex-wrap:wrap; align-items:flex-end; gap:12px 16px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
+.cb-trends-presets { width:fit-content; max-width:100%; min-width:0; flex-wrap:nowrap; overflow-x:auto; margin-bottom:0; flex:0 0 auto; }
+.cb-trends-filter-panel .cb-trends-filters { flex:0 1 auto; min-width:0; max-width:100%; }
+.cb-trends-presets .cb-tab { flex-shrink:0; }
 .cb-trends-presets .cb-tab { white-space:nowrap; }
 .cb-trends-summary { display:grid; align-items:start; grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) minmax(0,1fr); gap:12px; }
 .cb-trends-metric-group { min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:10px; padding:14px; }
