@@ -141,6 +141,7 @@ class MemberCapacityUpdate(BaseModel):
 
 class ActivityUtilisationUpdate(BaseModel):
     percentage: Optional[float] = Field(ge=0, le=100)
+    billable_percentage: Optional[float] = Field(default=None, ge=0, le=100)
     effective_from: date
 
 

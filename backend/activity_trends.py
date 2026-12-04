@@ -201,9 +201,9 @@ def session_windows(day, zone, session, schedule=None, leave_ranges=()):
     return windows
 
 
-def utilisation_on(history, day):
+def utilisation_on(history, day, field="percentage"):
     valid = [r for r in history if r.effective_from <= day]
-    return max(valid, key=lambda r:r.effective_from).percentage if valid else None
+    return getattr(max(valid, key=lambda r:r.effective_from), field, None) if valid else None
 
 
 def billing_slot(task_type, billing):

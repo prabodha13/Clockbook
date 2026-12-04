@@ -128,6 +128,7 @@ class ActivityUtilisationTarget(TenantScopedMixin, Base):
     member_id = Column(String, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
     effective_from = Column(Date, nullable=False)
     percentage = Column(Float, nullable=True)
+    billable_percentage = Column(Float, nullable=True)
 
 
 class DailyPerspective(TenantScopedMixin, VersionedMixin, Base):

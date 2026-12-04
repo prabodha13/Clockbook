@@ -831,6 +831,9 @@ async def lifespan(app: FastAPI):
             migration_lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": STARTUP_MIGRATION_LOCK_KEY})
         models.KarbonPilotTaskMapping.__table__.create(bind=engine, checkfirst=True)
         models.ActivityUtilisationTarget.__table__.create(bind=engine, checkfirst=True)
+        with engine.begin() as conn:
+            if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
+                conn.execute(text("ALTER TABLE activity_utilisation_targets ADD COLUMN billable_percentage FLOAT"))
         run_multitenant_migration()
         run_hardening_migrations()
         run_startup_migrations()
@@ -9058,7 +9061,7 @@ def activity_utilisation_settings(current_member: models.Member = Depends(get_cu
     if current_member.role != 'super_admin':
         raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
     rows = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.tenant_id == current_member.tenant_id).order_by(models.ActivityUtilisationTarget.effective_from).all()
-    return [{'member_id': r.member_id, 'effective_from': r.effective_from, 'percentage': r.percentage} for r in rows]
+    return [{'member_id': r.member_id, 'effective_from': r.effective_from, 'percentage': r.percentage, 'billable_percentage': r.billable_percentage} for r in rows]
 
 
 @app.put('/api/activity-utilisation/{member_id}')
@@ -9069,16 +9072,23 @@ def update_activity_utilisation(member_id: str, payload: schemas.ActivityUtilisa
     if member is None:
         raise HTTPException(404, 'Member not found')
     row = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=payload.effective_from).first()
+    billable_pct = payload.billable_percentage
+    if "billable_percentage" not in payload.model_fields_set:
+        previous = row if row is not None else db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=current_member.tenant_id, member_id=member_id).filter(models.ActivityUtilisationTarget.effective_from < payload.effective_from).order_by(models.ActivityUtilisationTarget.effective_from.desc()).first()
+        billable_pct = previous.billable_percentage if previous is not None else None
+    if billable_pct is not None and billable_pct > (100 if payload.percentage is None else payload.percentage):
+        raise HTTPException(422, "Billable target cannot exceed overall target")
     if row is None:
         row = models.ActivityUtilisationTarget(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=payload.effective_from)
         db.add(row)
     row.percentage = payload.percentage
+    row.billable_percentage = billable_pct
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, 'Target changed concurrently; reload and try again')
-    return {'member_id': member_id, 'effective_from': payload.effective_from, 'percentage': payload.percentage}
+    return {'member_id': member_id, 'effective_from': payload.effective_from, 'percentage': payload.percentage, 'billable_percentage': billable_pct}
 
 
 @app.delete('/api/activity-utilisation/{member_id}/{effective_from}')
@@ -9179,6 +9189,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
         while day <= min(date_to,today-timedelta(days=1)):
             capacity = _insights_capacity_seconds(m, day, day, unavailable.get(m.id))
             pct = trends.utilisation_on(histories[m.id], day)
+            billable_pct = trends.utilisation_on(histories[m.id], day, field="billable_percentage")
             target = capacity * (100 if pct is None else pct)/100
             automatic,recovered,manual = records[(m.id,day)]
             recorded = automatic+recovered+manual
@@ -9202,7 +9213,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
                 else:
                     inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=session_scope)
             if capacity or recorded or observed:
-                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'recorded_seconds':recorded,'billable_seconds':billable,'non_billable_seconds':non_billable,'unclassified_seconds':unclassified,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
+                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'billable_utilisation_target':billable_pct,'billable_target_seconds':capacity * billable_pct / 100 if billable_pct is not None else None,'recorded_seconds':recorded,'billable_seconds':billable,'non_billable_seconds':non_billable,'unclassified_seconds':unclassified,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
             day += timedelta(days=1)
     return result
 
