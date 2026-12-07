@@ -9230,7 +9230,11 @@ def _personal_preference(db, tenant_id, member_id):
 
 def _utilisation_scope(db, actor, demo_admin=False):
     q = db.query(models.Member).filter_by(tenant_id=actor.tenant_id)
-    if actor.role != 'super_admin' or demo_admin:
+    if actor.role == 'super_admin' and demo_admin:
+        # Read-only target history for the Super Admin's Staff demo, including
+        # cross-pod rows. The Staff directory still controls which rows appear.
+        q = q.filter(models.Member.role != 'super_admin')
+    elif actor.role != 'super_admin':
         q = q.filter(models.Member.role != 'super_admin', models.Member.id != actor.id)
         if actor.pod_id:
             q = q.filter(models.Member.pod_id == actor.pod_id)
