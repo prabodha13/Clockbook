@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
+import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
   ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, LayoutDashboard, ListTree, FileSpreadsheet, Users,
@@ -10852,166 +10853,6 @@ function TimeIntegrityAuditView({ members = [], pods = [], clients = [], canRepa
   </div>;
 }
 
-function WorkloadComparisonChart({ periods, title, series, formatValue = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 }) }) {
-  const width = 900, height = 292, left = 64, right = 22, top = 22, bottom = 54;
-  const plotW = width - left - right, plotH = height - top - bottom;
-  const colors = ["#286d78", "#d58a34", "#7259a5", "#5d9c64", "#c16a7a", "#577ba8", "#929041", "#997258"];
-  const lines = series.map((item, index) => ({ ...item, color: colors[index % colors.length] }));
-  const allValues = lines.flatMap((item) => periods.map((period) => Number(item.get(period)))).filter(Number.isFinite);
-  const minimum = Math.min(0, ...allValues);
-  const maximum = Math.max(1, ...allValues);
-  const span = maximum - minimum || 1;
-  const x = (i) => left + (periods.length === 1 ? plotW / 2 : i * plotW / (periods.length - 1));
-  const y = (v) => top + ((maximum - v) / span) * plotH;
-  const formatPeriod = (period) => {
-    const label = String(period || "");
-    if (/^\d{4}-\d{2}-\d{2}$/.test(label)) return label.slice(5);
-    if (/^\d{4}-\d{2}$/.test(label)) return label.slice(0, 4) + "-" + label.slice(5);
-    return label;
-  };
-  const ticks = [0, 0.5, 1].map((fraction) => minimum + span * fraction);
-  const hasData = periods.length > 0 && allValues.some((value) => value !== 0);
-  return <div className="cb-tmpl-card" style={{ padding: "18px 18px 12px", minWidth: 0 }}>
-    <div style={{ fontWeight: 750, fontSize: 15, marginBottom: 12 }}>{title}</div>
-    {!hasData ? <div className="cb-hint" style={{ padding: "48px 0", textAlign: "center" }}>No recorded activity for these periods.</div> : <>
-      <div style={{ overflowX: "auto" }}>
-        <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${title} comparison`} style={{ display: "block", width: "100%", minWidth: 470, maxHeight: 310 }}>
-          {ticks.map((tick, index) => <g key={index}>
-            <line x1={left} x2={width - right} y1={y(tick)} y2={y(tick)} stroke="var(--line)" strokeDasharray="4 4" />
-            <text x={left - 12} y={y(tick) + 4} textAnchor="end" fontSize="12" fill="var(--ink-soft)">{formatValue(tick)}</text>
-          </g>)}
-          {periods.map((p, index) => (periods.length <= 9 || index % Math.ceil(periods.length / 9) === 0 || index === periods.length - 1) ?
-            <text key={`${p.period}-${index}`} x={x(index)} y={height - 24} textAnchor="middle" fontSize="12" fill="var(--ink-soft)">{formatPeriod(p.period)}</text> : null)}
-          {lines.map((line) => {
-            const segments = [];
-            let segment = [];
-            periods.forEach((period, index) => {
-              const value = line.get(period);
-              if (value == null || !Number.isFinite(Number(value))) {
-                if (segment.length) segments.push(segment);
-                segment = [];
-              } else segment.push({ index, value: Number(value) });
-            });
-            if (segment.length) segments.push(segment);
-            return <g key={line.label}>
-              {segments.map((points, index) => <path key={index} d={points.map((point, i) => `${i ? "L" : "M"}${x(point.index).toFixed(1)},${y(point.value).toFixed(1)}`).join(" ")} fill="none" stroke={line.color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />)}
-              {periods.map((period, index) => {
-                const value = line.get(period);
-                return value == null || !Number.isFinite(Number(value)) ? null : <circle key={index} cx={x(index)} cy={y(Number(value))} r="4" fill={line.color}><title>{`${line.label}, ${period.period}: ${formatValue(Number(value))}`}</title></circle>;
-              })}
-            </g>;
-          })}
-        </svg>
-      </div>
-      <div style={{ display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "8px 18px", marginTop: 6 }}>
-        {lines.map((line) => <span key={line.label} style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12 }}><span style={{ display: "inline-block", width: 18, height: 3, borderRadius: 2, background: line.color }} />{line.label}</span>)}
-      </div>
-    </>}
-  </div>;
-}
-
-function ClientWorkloadReportView() {
-  const [selectedBank, setSelectedBank] = useState("");
-  const [grouping, setGrouping] = useState("monthly");
-  const [clientId, setClientId] = useState("");
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [refresh, setRefresh] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    api.getClientWorkload(grouping, "", dateFrom, dateTo).then((data) => {
-      if (!active) return;
-      setResult(data); setError("");
-    }).catch((err) => { if (active) setError(err.message); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [grouping, dateFrom, dateTo, refresh]);
-  const accessible = result?.clients || [];
-  const selected = accessible.find((c) => c.id === clientId) || null;
-  const bankNames = selected?.summary.bank_accounts.map((a) => a.name) || [];
-  const activeBank = bankNames.includes(selectedBank) ? selectedBank : (bankNames[0] || "");
-  const bankPeriods = (selected?.periods || []).map((p) => {
-    const b = p.bank_accounts.find((a) => a.name === activeBank);
-    return { period: p.period, processed: b?.processed ?? 0, seconds: b?.seconds ?? 0, minutes_per_item: b?.minutes_per_item ?? 0 };
-  });
-  const minutes = (seconds) => `${(Number(seconds || 0) / 60).toFixed(1)} min`;
-  const hours = (seconds) => `${(Number(seconds || 0) / 3600).toFixed(2)} h`;
-  const average = (value) => value == null ? "N/A" : `${Number(value).toFixed(2)} min`;
-  const change = (current, previous) => previous ? `${((current - previous) / Math.abs(previous) * 100).toFixed(1)}%` : "N/A";
-  const columns = [
-    ["bank_count", "Bank transactions", (v) => Number(v || 0).toLocaleString()],
-    ["bank_seconds", "Bank processing time", hours],
-    ["bank_minutes_per_item", "Bank avg / transaction", average],
-    ["dext_count", "Dext bills", (v) => Number(v || 0).toLocaleString()],
-    ["dext_seconds", "Dext processing time", hours],
-    ["dext_minutes_per_item", "Dext avg / bill", average],
-    ["ap_seconds", "AP review", hours],
-    ["ar_seconds", "AR review", hours],
-    ["total_seconds", "Total client time", hours],
-  ];
-  return <div>
-    <div className="cb-page-head"><div><div className="cb-page-title cb-serif">Client Workload & Efficiency</div>
-      <div className="cb-page-sub">Submitted ClockBook activity · Client-pod scoped · Original work dates · Actual averages, no fixed benchmark</div></div>
-      <button className="cb-btn cb-btn-sm" onClick={() => setRefresh((x) => x+1)} disabled={loading}><RotateCcw size={14} />Refresh</button>
-    </div>
-    <div style={{ display: "flex", gap: 9, flexWrap: "wrap", alignItems: "end", marginBottom: 16 }}>
-      <label className="cb-hint">Comparison<select className="cb-input" value={grouping} onChange={(e) => setGrouping(e.target.value)}><option value="weekly">Week by week</option><option value="monthly">Month by month</option><option value="yearly">Year by year</option></select></label>
-      <label className="cb-hint">From<input className="cb-input" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></label>
-      <label className="cb-hint">To<input className="cb-input" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></label>
-      <label className="cb-hint">Client<select className="cb-input" value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">All authorised clients</option>{accessible.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-    </div>
-    {error && <div className="cb-error">{error}</div>}
-    {loading && <div className="cb-hint">Loading workload…</div>}
-    {!loading && !accessible.length && <div className="cb-empty">No clients available. A Super Admin can assign client pods in Clients; report access must also be granted in Staff Permissions.</div>}
-    {!selected && accessible.length > 0 && <div style={{ overflowX: "auto" }}><table className="cb-table" style={{ width: "100%" }}><thead><tr><th>Client</th><th className="num">Bank transactions</th><th className="num">Bank time</th><th className="num">Dext bills</th><th className="num">Dext time</th><th className="num">AP review</th><th className="num">AR review</th><th className="num">Client time</th></tr></thead>
-      <tbody>{accessible.map((c) => <tr key={c.id}><td><button className="cb-btn cb-btn-sm" onClick={() => setClientId(c.id)}>{c.name}</button></td><td className="num">{c.summary.bank_count}</td><td className="num">{hours(c.summary.bank_seconds)}</td><td className="num">{c.summary.dext_count}</td><td className="num">{hours(c.summary.dext_seconds)}</td><td className="num">{hours(c.summary.ap_seconds)}</td><td className="num">{hours(c.summary.ar_seconds)}</td><td className="num">{hours(c.summary.total_seconds)}</td></tr>)}</tbody></table></div>}
-    {selected && <>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "12px 0" }}><h3>{selected.name}</h3><button className="cb-btn cb-btn-sm" onClick={() => setClientId("")}>All clients</button></div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 12, marginBottom: 16 }}>
-        {[["Bank transactions", Number(selected.summary.bank_count || 0).toLocaleString()], ["Dext bills", Number(selected.summary.dext_count || 0).toLocaleString()], ["Total client hours", hours(selected.summary.total_seconds)], ["AP / AR review", `${hours(selected.summary.ap_seconds)} / ${hours(selected.summary.ar_seconds)}`]].map(([label, value]) => <div className="cb-tmpl-card" key={label} style={{ padding: 14 }}><div className="cb-hint">{label}</div><div style={{ fontSize: 23, fontWeight: 800, marginTop: 3 }}>{value}</div></div>)}
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr)", gap: 16, marginBottom: 18 }}>
-        <WorkloadComparisonChart periods={selected.periods} title="Workload volumes by period" series={[
-          { label: "Bank transactions", get: (p) => p.bank_count },
-          { label: "Dext bills", get: (p) => p.dext_count },
-        ]} />
-        <WorkloadComparisonChart periods={selected.periods} title="Average processing time by bank / gateway and Dext (minutes per item)" series={[
-          ...bankNames.map((name) => ({ label: name, get: (p) => p.bank_accounts.find((a) => a.name === name)?.minutes_per_item ?? null })),
-          { label: "Dext bills", get: (p) => p.dext_minutes_per_item },
-        ]} formatValue={(v) => `${Number(v).toFixed(2)} min`} />
-        <WorkloadComparisonChart periods={selected.periods} title="Processing and review time by period (hours)" series={[
-          { label: "Bank processing", get: (p) => Number(p.bank_seconds || 0) / 3600 },
-          { label: "Dext processing", get: (p) => Number(p.dext_seconds || 0) / 3600 },
-          { label: "AP review", get: (p) => Number(p.ap_seconds || 0) / 3600 },
-          { label: "AR review", get: (p) => Number(p.ar_seconds || 0) / 3600 },
-        ]} formatValue={(v) => `${Number(v).toFixed(1)} h`} />
-      </div>
-      <div className="cb-tmpl-card" style={{ padding: 14, marginBottom: 18 }}>
-        <label className="cb-hint">Bank / payment gateway detail
-          <select className="cb-input" value={activeBank} onChange={(e) => setSelectedBank(e.target.value)} style={{ maxWidth: 320 }}>
-            {bankNames.map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label>
-        {activeBank ? <div style={{ marginTop: 12 }}>
-          <div className="cb-hint" style={{ marginBottom: 10 }}>Selected account: {activeBank}. Count and average use this account only.</div>
-          <WorkloadComparisonChart periods={bankPeriods} title={`${activeBank}: volume and processing time`} series={[
-            { label: "Transactions processed", get: (p) => p.processed },
-          ]} />
-          <div style={{ overflowX: "auto", marginTop: 12 }}><table className="cb-table"><thead><tr><th>Period</th><th className="num">Processed</th><th className="num">Processing time</th><th className="num">Average / transaction</th></tr></thead><tbody>{bankPeriods.map((p) => <tr key={p.period}><td>{p.period}</td><td className="num">{Number(p.processed).toLocaleString()}</td><td className="num">{minutes(p.seconds)}</td><td className="num">{average(p.minutes_per_item)}</td></tr>)}</tbody></table></div>
-        </div> : <div className="cb-hint" style={{ marginTop: 12 }}>No submitted bank accounts for the selected period.</div>}
-      </div>
-      <h3>Bank & payment gateway breakdown</h3>
-      <div style={{ overflowX: "auto", marginBottom: 18 }}><table className="cb-table"><thead><tr><th>Bank / gateway</th><th className="num">Net transactions processed</th><th className="num">Time</th><th className="num">Average / transaction</th></tr></thead><tbody>{selected.summary.bank_accounts.map((a) => <tr key={a.name}><td>{a.name}</td><td className="num">{a.processed}</td><td className="num">{minutes(a.seconds)}</td><td className="num">{average(a.minutes_per_item)}</td></tr>)}</tbody></table></div>
-      <h3>Period comparison</h3>
-      <div style={{ overflowX: "auto" }}><table className="cb-table"><thead><tr><th>Period</th>{columns.map(([,label]) => <th key={label} className="num">{label}</th>)}</tr></thead><tbody>{selected.periods.map((row) => <tr key={row.period}><td>{row.period}</td>{columns.map(([key,,format]) => <td key={key} className="num">{format(row[key])}</td>)}</tr>)}</tbody></table></div>
-      <div className="cb-hint" style={{ marginTop: 10 }}>Counts = opening outstanding minus closing outstanding (net reduction, possibly negative). Average = total corresponding minutes ÷ net items when positive. Bank accounts are listed individually; a blended bank average is shown only as an overview. AP/AR review times are separate. Negative or zero net counts display N/A for averages.</div>
-    </>}
-  </div>;
-}
-
 function ConnectionDiagnosticsView() {
   const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const rangeFor = (preset) => {
@@ -11119,7 +10960,7 @@ function SuperAdminReportsView({ members, pods = [], clients = [], realIsSuperAd
       {available.length > 1 && <div style={{ marginBottom: 16 }}>
         <StableSaaSTabs value={mode} onChange={setMode} ariaLabel="Reports view" options={available} />
       </div>}
-      {mode === "help" ? <HelpReportView /> : mode === "overrides" ? <ManualOverridesReportView /> : mode === "inactivity" ? <InactivityAuditView members={members} /> : mode === "integrity" ? <TimeIntegrityAuditView members={members} pods={pods} clients={clients} canRepairLockedTime={realIsSuperAdmin} /> : mode === "workload" ? <ClientWorkloadReportView /> : mode === "activity-trends" && allowedModes.includes(mode) ? <ActivityTimeTrends pods={pods} /> : <ConnectionDiagnosticsView />}
+      {mode === "help" ? <HelpReportView /> : mode === "overrides" ? <ManualOverridesReportView /> : mode === "inactivity" ? <InactivityAuditView members={members} /> : mode === "integrity" ? <TimeIntegrityAuditView members={members} pods={pods} clients={clients} canRepairLockedTime={realIsSuperAdmin} /> : mode === "workload" ? <ClientWorkloadReportView pods={pods} /> : mode === "activity-trends" && allowedModes.includes(mode) ? <ActivityTimeTrends pods={pods} /> : <ConnectionDiagnosticsView />}
     </div>
   );
 }
