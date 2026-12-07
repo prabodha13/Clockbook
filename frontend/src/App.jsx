@@ -12075,7 +12075,7 @@ function savePromptedMeetingIds(set) {
 }
 
 
-function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnected = false, onConnectCalendar, onRequestNotifications }) {
+function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnected = false, onConnectCalendar, onRequestNotifications, personalUtilisationVisible = false }) {
   const [notificationPermission, setNotificationPermission] = useState(() => {
     if (!("Notification" in window)) return "unsupported";
     return Notification.permission;
@@ -12087,6 +12087,12 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
       body: "This short tour shows the main places you will use to find work, track time, record help and review your own insights.",
       target: null,
     },
+    ...(personalUtilisationVisible ? [{
+      title: "My utilisation",
+      body: "Track your overall and billable utilisation against your assigned targets, where configured. Switch between Today and Week to date to see your progress, target hours and remaining time.",
+      target: '[data-tour="personal-utilisation"]',
+      placement: "below",
+    }] : []),
     {
       title: "Find a client or task quickly",
       body: "Search by client name or task name. Matching tasks stay grouped under their client so you can get to the right timer faster.",
@@ -12176,17 +12182,22 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
       target: null,
     },
   ];
-  const [stepIndex, setStepIndex] = useState(() => {
+  // Keep existing OAuth resume positions independent of the optional utilisation step.
+  const resumeSteps = steps.filter(item => item.target !== '[data-tour="personal-utilisation"]');
+  const [activeStepTitle, setActiveStepTitle] = useState(() => {
     try {
       const saved = Number(sessionStorage.getItem("clockbook_guided_tour_resume_step"));
       sessionStorage.removeItem("clockbook_guided_tour_resume_step");
-      return Number.isInteger(saved) && saved >= 0 ? Math.min(saved, steps.length - 1) : 0;
+      return Number.isInteger(saved) && saved >= 0 ? resumeSteps[Math.min(saved, resumeSteps.length - 1)].title : steps[0].title;
     } catch (err) {
-      return 0;
+      return steps[0].title;
     }
   });
   const [targetRect, setTargetRect] = useState(null);
+  const activeIndex = steps.findIndex(item => item.title === activeStepTitle);
+  const stepIndex = activeIndex >= 0 ? activeIndex : activeStepTitle === "My utilisation" ? steps.findIndex(item => item.title === "Find a client or task quickly") : 0;
   const step = steps[stepIndex];
+  const moveStep = offset => setActiveStepTitle(steps[Math.max(0, Math.min(stepIndex + offset, steps.length - 1))].title);
 
   useEffect(() => {
     if (!onSetNewTaskOpen) return;
@@ -12239,7 +12250,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
   async function runStepAction() {
     if (step.actionKind === "calendar" && onConnectCalendar) {
       try {
-        sessionStorage.setItem("clockbook_guided_tour_resume_step", String(Math.min(stepIndex + 1, steps.length - 1)));
+        sessionStorage.setItem("clockbook_guided_tour_resume_step", String(Math.min(resumeSteps.findIndex(item => item.title === step.title) + 1, resumeSteps.length - 1)));
       } catch (err) {
         // If session storage is unavailable the tour simply restarts after the OAuth redirect.
       }
@@ -12353,7 +12364,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
             {stepIndex > 0 && (
               <button
                 type="button"
-                onClick={() => setStepIndex((i) => i - 1)}
+                onClick={() => moveStep(-1)}
                 style={{
                   minHeight: 36, padding: "8px 13px", borderRadius: 8, border: "1px solid var(--line, #d8ded9)",
                   background: "var(--surface, #fff)", color: "var(--ink, #1f2a24)", font: "inherit", fontSize: 13,
@@ -12365,7 +12376,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
             )}
             <button
               type="button"
-              onClick={() => isLast ? onClose() : setStepIndex((i) => i + 1)}
+              onClick={() => isLast ? onClose() : moveStep(1)}
               style={{
                 minHeight: 36, padding: "8px 14px", borderRadius: 8, border: "1px solid var(--green, #245c43)",
                 background: "var(--green, #245c43)", color: "#fff", font: "inherit", fontSize: 13, fontWeight: 700,
@@ -15051,6 +15062,7 @@ export default function App() {
           onSetNewTaskOpen={setShowNewTask}
           calendarConnected={!!currentUser.google_calendar_connected}
           karbonConnected={!!integrationStatus.karbon_connected}
+          personalUtilisationVisible={!!(personalUtilisation?.enabled && personalUtilisation?.data?.today && personalUtilisation?.data?.week)}
           onConnectCalendar={connectGoogleCalendar}
           onRequestNotifications={requestBrowserNotifications}
         />

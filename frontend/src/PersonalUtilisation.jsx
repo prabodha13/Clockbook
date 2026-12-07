@@ -116,7 +116,7 @@ export default function PersonalUtilisation({ snapshot }) {
   </section>;
   const summary = data[period];
   if (!summary) return null;
-  return <section className="cb-personal-utilisation" aria-label="My utilisation">
+  return <section className="cb-personal-utilisation" aria-label="My utilisation" data-tour="personal-utilisation">
     <div className="cb-personal-heading">
       <strong>My utilisation</strong>
       <div className="cb-personal-period" role="group" aria-label="Utilisation period">
