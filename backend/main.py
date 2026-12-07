@@ -9230,14 +9230,16 @@ def _personal_preference(db, tenant_id, member_id):
 
 def _utilisation_scope(db, actor, demo_admin=False):
     q = db.query(models.Member).filter_by(tenant_id=actor.tenant_id)
-    if actor.role == 'super_admin' and demo_admin:
-        # Read-only target history for the Super Admin's Staff demo, including
-        # cross-pod rows. The Staff directory still controls which rows appear.
+    if actor.role == 'super_admin':
+        if demo_admin:
+            q = q.filter(or_(models.Member.role != 'super_admin', models.Member.id == actor.id))
+        return q
+    if actor.role != 'admin' or not _has_permission(actor, PERMISSION_MANAGE_UTILISATION):
+        return q.filter(models.Member.id.is_(None))
+    if actor.pod_id:
+        return q.filter(models.Member.pod_id == actor.pod_id, models.Member.role == 'member', models.Member.id != actor.id)
+    if not _has_permission(actor, PERMISSION_MANAGE_SUPER_ADMINS):
         q = q.filter(models.Member.role != 'super_admin')
-    elif actor.role != 'super_admin':
-        q = q.filter(models.Member.role != 'super_admin', models.Member.id != actor.id)
-        if actor.pod_id:
-            q = q.filter(models.Member.pod_id == actor.pod_id)
     return q
 
 
@@ -9246,7 +9248,7 @@ def _personal_preference_member(db, actor, member_id):
     member = db.query(models.Member).filter_by(tenant_id=actor.tenant_id, id=member_id).first()
     if member is None:
         raise HTTPException(404, 'Member not found')
-    if not _member_in_admin_scope(actor, member) or (actor.role != 'super_admin' and actor.id == member.id):
+    if not _utilisation_scope(db, actor).filter(models.Member.id == member_id).first():
         raise HTTPException(403, 'You cannot manage that person')
     return member
 
@@ -9350,9 +9352,6 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
 def activity_utilisation_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
     _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_UTILISATION)
     ids = [m.id for m in _utilisation_scope(db, current_member, demo_admin).all()]
-    # Only the authenticated Super Admin may preview their own target in Admin Demo Mode.
-    if demo_admin and current_member.role == 'super_admin':
-        ids.append(current_member.id)
     rows = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.tenant_id == current_member.tenant_id, models.ActivityUtilisationTarget.member_id.in_(ids)).order_by(models.ActivityUtilisationTarget.effective_from).all()
     return [{'member_id': r.member_id, 'effective_from': r.effective_from, 'percentage': r.percentage, 'billable_percentage': r.billable_percentage} for r in rows]
 
