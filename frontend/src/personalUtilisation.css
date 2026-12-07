@@ -41,3 +41,8 @@
 .cb-util-skeleton-meta { width: 26%; height: 15px; }
 .cb-util-skeleton-actual { width: 28%; height: 16px; }
 @media (prefers-reduced-motion: reduce) { .cb-team-utilisation .cb-skeleton-bar { animation: none; } }
+
+/* A compact heading treatment for the personal dashboard only. */
+.cb-personal-heading { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.cb-personal-heading-title { display: inline-flex; align-items: center; gap: 7px; }
+.cb-personal-heading-title svg { color: var(--green); flex-shrink: 0; }

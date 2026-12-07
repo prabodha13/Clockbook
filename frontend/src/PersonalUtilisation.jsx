@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { TrendingUp } from 'lucide-react';
 import { api, getToken } from './api.js';
 import './personalUtilisation.css';
 
@@ -117,14 +118,14 @@ export default function PersonalUtilisation({ snapshot }) {
   if (!snapshot?.enabled) return null;
   const data = snapshot.data;
   if (!data) return <section className="cb-personal-utilisation" aria-label="My utilisation" aria-busy={!snapshot.unavailable}>
-    <div className="cb-personal-heading"><strong>My utilisation</strong></div>
+    <div className="cb-personal-heading"><strong className="cb-personal-heading-title"><TrendingUp size={17} aria-hidden="true"/>My utilisation</strong></div>
     <div className="cb-hint" role="status">{snapshot.unavailable ? 'Utilisation temporarily unavailable' : 'Loading utilisation…'}</div>
   </section>;
   const summary = data[period];
   if (!summary) return null;
   return <section className="cb-personal-utilisation" aria-label="My utilisation" data-tour="personal-utilisation">
     <div className="cb-personal-heading">
-      <strong>My utilisation</strong>
+      <strong className="cb-personal-heading-title"><TrendingUp size={17} aria-hidden="true"/>My utilisation</strong>
       <div className="cb-personal-period" role="group" aria-label="Utilisation period">
         {[['today','Today'],['week','Week to date']].map(([key,label]) => <button key={key} type="button" className={`cb-btn cb-btn-sm${period === key ? ' cb-btn-primary' : ''}`} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}
       </div>
