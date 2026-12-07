@@ -9002,7 +9002,40 @@ function StaffRowMenu({ items, showWhenEmpty = false }) {
   );
 }
 
-function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onAddMember, onManualAddMember, invitationRefreshKey = 0, onChangeRole, onChangeCapacity, onChangeTimezone, onChangeWorkArrangement, onSetCredentials, onDeleteMember, onConnectCalendar, onDisconnectCalendar, pods, onAssignPod, onConnectSlack, onDisconnectSlack, onTestSlack, onChangeNotificationChannel }) {
+// Retain target history across Staff route mounts, only for the authorised
+// authenticated workspace. Refresh on entry, without clearing loaded labels.
+function useStaffUtilisationHistory(memberId, workspaceId, permitted, active) {
+  const token = permitted && memberId && workspaceId ? getToken() : null;
+  const scope = token ? JSON.stringify([token, workspaceId, memberId]) : null;
+  const [snapshot, setSnapshot] = useState(null);
+  const revision = useRef(0);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  useEffect(() => { setSnapshot(null); }, [scope]);
+  useEffect(() => {
+    if (!scope || (!active && snapshot?.scope === scope)) return;
+    let live = true;
+    const started = revision.current;
+    const valid = () => live && scopeRef.current === scope && getToken() === token && revision.current === started;
+    api.getActivityUtilisation().then(rows => {
+      if (valid()) setSnapshot({scope, rows, error: ''});
+    }).catch(err => {
+      if (valid()) setSnapshot({scope, rows: null, error: err.message || 'Unable to load utilisation targets'});
+    });
+    return () => { live = false; };
+  }, [scope, active, token]);
+  const onSaved = row => {
+    if (!scope || scopeRef.current !== scope || getToken() !== token) return;
+    revision.current += 1;
+    setSnapshot(old => old?.scope === scope && old.rows !== null ? {
+      ...old, rows: [...old.rows.filter(x => x.member_id !== row.member_id || x.effective_from !== row.effective_from), ...(row.deleted ? [] : [row])], error: ''
+    } : old);
+  };
+  return {rows: scope && snapshot?.scope === scope ? snapshot.rows : null,
+    error: scope && snapshot?.scope === scope ? snapshot.error : '', onSaved};
+}
+
+function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onAddMember, onManualAddMember, invitationRefreshKey = 0, onChangeRole, onChangeCapacity, onChangeTimezone, onChangeWorkArrangement, onSetCredentials, onDeleteMember, onConnectCalendar, onDisconnectCalendar, pods, onAssignPod, onConnectSlack, onDisconnectSlack, onTestSlack, onChangeNotificationChannel, staffUtilisationHistory }) {
   const [settingUpId, setSettingUpId] = useState(null);
   const [error, setError] = useState("");
   const [showSlackSettings, setShowSlackSettings] = useState(false);
@@ -9010,9 +9043,8 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
   const [invitations, setInvitations] = useState([]);
   const [invitationMessage, setInvitationMessage] = useState("");
   const maySetUtilisation = currentUser?.role === "super_admin" && !isDemoAdminMode;
-  const [utilisationRows, setUtilisationRows] = useState(null);
-  useEffect(() => { let live = true; setUtilisationRows(null); if (maySetUtilisation) api.getActivityUtilisation().then(rows => { if (live) setUtilisationRows(rows); }).catch(err => { if (live) setError(err.message); }); return () => { live = false; }; }, [maySetUtilisation, currentUser?.id]);
-  const onUtilisationSaved = row => setUtilisationRows(old => [...(old || []).filter(x => x.member_id !== row.member_id || x.effective_from !== row.effective_from), ...(row.deleted ? [] : [row])]);
+  const utilisationRows = maySetUtilisation ? staffUtilisationHistory.rows : null;
+  const onUtilisationSaved = staffUtilisationHistory.onSaved;
   const crossPodAssignments = hasAdditionalPermission(currentUser, ACCESS_PERMISSION.ASSIGN_PODS_ACROSS_PODS);
   const canChangeOwnPod = currentUser?.role === "super_admin" || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.CHANGE_OWN_POD);
   const mayAssignPod = currentUser?.role === "super_admin" || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_PODS) || crossPodAssignments;
@@ -9115,6 +9147,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
         )}
       </div>
       {error && <div className="cb-error" style={{ marginBottom: 10 }}>{error}</div>}
+      {maySetUtilisation && staffUtilisationHistory.error && <div className="cb-error" style={{ marginBottom: 10 }}>{staffUtilisationHistory.error}</div>}
       {invitationMessage && <div className="cb-notice" style={{ marginBottom: 10 }}>{invitationMessage}</div>}
       {isAdmin && invitations.length > 0 && (
         <div className="cb-card" style={{ marginBottom: 14 }}>
@@ -13012,6 +13045,7 @@ export default function App() {
   } : null;
   const isAdmin = effectiveCurrentUser ? isAdminRole(effectiveCurrentUser.role) : false;
   const effectiveIsSuperAdmin = effectiveCurrentUser?.role === "super_admin";
+  const staffUtilisationHistory = useStaffUtilisationHistory(currentUser?.id, activeWorkspaceId, authState === "ready" && realIsSuperAdmin && effectiveIsSuperAdmin, view === "staff");
   const allowedReportModes = reportModesForMember(effectiveCurrentUser).filter(mode => mode !== "activity-trends" || !realIsSuperAdmin || effectiveIsSuperAdmin);
   const canViewReports = allowedReportModes.length > 0;
   const canSeeSuperAdmins = hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS);
@@ -14971,6 +15005,7 @@ export default function App() {
               <StaffView
                 members={members} currentUser={effectiveCurrentUser} isAdmin={isAdmin}
                 isDemoAdminMode={realIsSuperAdmin && effectiveRole === "admin"}
+                staffUtilisationHistory={staffUtilisationHistory}
                 onAddMember={() => setShowAddMember(true)} onManualAddMember={() => setShowManualAddMember(true)} invitationRefreshKey={invitationRefreshKey} onChangeRole={changeMemberRole}
                 onChangeCapacity={changeMemberCapacity}
                 onChangeTimezone={changeMemberTimezone}

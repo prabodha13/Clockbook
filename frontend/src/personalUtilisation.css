@@ -4,9 +4,12 @@
 .cb-personal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; }
 .cb-personal-metric { min-width: 0; display: grid; gap: 5px; }
 .cb-personal-metric-line { font-size: 12px; flex-wrap: wrap; }
-.cb-personal-value { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px; color: var(--green); background: var(--paper); font-variant-numeric: tabular-nums; }
-.cb-personal-track { position: relative; height: 22px; border-radius: 6px; background: var(--line); overflow: hidden; }
-.cb-personal-fill { height: 100%; border-radius: inherit; background: var(--green); }
+.cb-personal-grid-single { grid-template-columns: minmax(0, 1fr); max-width: 440px; }
+.cb-personal-value { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); font-size: 13px; line-height: 18px; white-space: nowrap; color: var(--green); font-variant-numeric: tabular-nums; }
+.cb-personal-track { position: relative; height: 26px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.cb-personal-fill { position: relative; container-type: inline-size; height: 100%; border-radius: inherit; background: var(--green); }
+/* Size the label by actual filled pixels, not by a percentage threshold. */
+@container (min-width: 80px) { .cb-personal-value { left: 50%; transform: translate(-50%, -50%); color: #fff; } }
 .cb-personal-visibility { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .cb-personal-visibility label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .cb-personal-visibility input { accent-color: var(--green); }

@@ -45,13 +45,16 @@ function UtilisationBar({ name, metric, partial }) {
   if (!metric) return null;
   const achieved = metric.target_achieved;
   const width = achieved == null ? 0 : Math.max(0, Math.min(100, achieved));
+  const remaining = metric.target_seconds == null || metric.progress_seconds == null ? null : Math.max(0, metric.target_seconds - metric.progress_seconds);
   return <div className="cb-personal-metric">
     <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">Target: {pct(metric.expected_utilisation)}</span></div>
     <div className="cb-personal-track" role="progressbar" aria-label={`${name} target progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} of target achieved`}>
-      <div className="cb-personal-fill" style={{width:`${width}%`}}/>
-      <strong className="cb-personal-value cb-mono">{achieved == null ? 'N/A' : `${pct(achieved)} achieved`}</strong>
+      <div className="cb-personal-fill" style={{width:`${width}%`}}>
+        <strong className="cb-personal-value cb-mono" aria-hidden="true">{pct(achieved)}</strong>
+      </div>
     </div>
-    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span>{metric.utilisation === achieved && achieved != null ? '' : `Actual: ${pct(metric.utilisation)}`}</span></div>
+    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span>{remaining == null ? 'Target unavailable' : remaining === 0 ? 'Target achieved' : `${fmt(remaining)} remaining`}</span></div>
+    {metric.utilisation !== achieved && <div className="cb-hint">Actual utilisation: {pct(metric.utilisation)}</div>}
     {partial && <div className="cb-hint">Configured target days only</div>}
   </div>;
 }
@@ -120,7 +123,7 @@ export default function PersonalUtilisation({ snapshot }) {
         {[['today','Today'],['week','Week to date']].map(([key,label]) => <button key={key} type="button" className={`cb-btn cb-btn-sm${period === key ? ' cb-btn-primary' : ''}`} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}
       </div>
     </div>
-    {summary.has_capacity ? <div className="cb-personal-grid">
+    {summary.has_capacity ? <div className={`cb-personal-grid${summary.billable ? '' : ' cb-personal-grid-single'}`}>
       <UtilisationBar name="Overall utilisation" metric={summary.overall}/>
       <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
