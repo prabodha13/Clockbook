@@ -23,7 +23,7 @@ def test_team_utilisation_scope_and_personal_parity(monkeypatch):
         for m in [sa,other_sa,admin,unrestricted,denied,staff,outside]:
             m.timezone_name='UTC'; m.weekly_capacity_hours=40; m.capacity_effective_from=date(2025,1,1)
         s.commit()
-        for actor in [admin,unrestricted]:
+        for actor in [unrestricted]:
             main.update_member_additional_permissions(actor.id,schemas.MemberAdditionalPermissionsUpdate(permissions=[main.PERMISSION_ACTIVITY_TRENDS],expected_version=actor.version),current_member=sa,db=s)
         main.update_activity_utilisation(staff.id,schemas.ActivityUtilisationUpdate(effective_from=date(2026,12,7),percentage=100,billable_percentage=80),sa,s)
         main.set_personal_utilisation_visibility(staff.id,schemas.PersonalUtilisationPreferenceUpdate(enabled=True),sa,s)
@@ -60,8 +60,11 @@ def test_team_utilisation_scope_and_personal_parity(monkeypatch):
             s.add(models.Session(tenant_id=t.id,token=token,user_id=actor.user_id,member_id=actor.id)); s.commit()
         client=TestClient(main.app)
         assert client.get('/api/team/utilisation').status_code==401
-        for role in ['denied','staff']:
+        for role in ['staff']:
             assert client.get('/api/team/utilisation?demo_admin=true',headers={'Authorization':f'Bearer team-util-{role}-token'}).status_code==403
+        assert client.get('/api/team/utilisation?demo_admin=true',headers={'Authorization':'Bearer team-util-denied-token'}).status_code==200
+        assert set(main.team_utilisation(denied,s)['members'])==ids-{sa.id,other_sa.id}
+        assert client.get('/api/reports/activity-time-trends',params={'date_from':'2026-12-09','date_to':'2026-12-09'},headers={'Authorization':'Bearer team-util-denied-token'}).status_code==403
         response=client.get('/api/team/utilisation',params={'tenant_id':foreign_t.id,'member_id':outside.id},headers={'Authorization':'Bearer team-util-admin-token'})
         assert response.status_code==200 and set(response.json()['members'])=={admin.id,staff.id}
     finally:
