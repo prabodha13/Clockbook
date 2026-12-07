@@ -459,6 +459,11 @@ class TaskOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     can_change_client: Optional[bool] = None
+    handed_over: Optional[bool] = None
+    assigned_to_name: Optional[str] = None
+    assigned_to_id: Optional[str] = None
+    reassigned_from_id: Optional[str] = None
+    reassigned_from_name: Optional[str] = None
     client_id: str
     client_name: str
     name: str

@@ -5591,6 +5591,62 @@ def _can_correct_task_client(task, member):
                 or any(word in description for word in ("bank reconciliation", "bank processing", "dext", "training", "learning", "colleague support")))
 
 
+def _task_handed_over(db: Session, task):
+    return db.query(models.AuditEvent.id).filter(
+        models.AuditEvent.tenant_id == task.tenant_id,
+        models.AuditEvent.entity_type == "TaskInstance",
+        models.AuditEvent.entity_id == task.id,
+        models.AuditEvent.action == "task_reassignment_split",
+    ).first() is not None
+
+
+def _attach_task_handover_labels(db: Session, member, tasks):
+    # Use existing durable audit records, including handovers before this release.
+    # Never expose hidden Super Admin identities in the new response fields.
+    ids = [task.id for task in tasks]
+    if not ids:
+        return
+    audit = models.AuditEvent
+    events = db.query(audit).filter(
+        audit.tenant_id == member.tenant_id,
+        audit.entity_type == "TaskInstance",
+        audit.action.in_(("task_reassignment_split", "task_reassigned")),
+        or_(audit.entity_id.in_(ids), audit.changes["new_task_id"].as_string().in_(ids)),
+    ).order_by(audit.created_at.desc(), audit.id.desc()).all()
+    outgoing, incoming = {}, {}
+    for event in events:
+        changes = event.changes or {}
+        if event.action == "task_reassignment_split":
+            outgoing.setdefault(event.entity_id, changes.get("new_owner_id"))
+        if changes.get("new_task_id"):
+            incoming.setdefault(changes["new_task_id"], changes.get("previous_owner_id"))
+    member_ids = set(outgoing.values()) | set(incoming.values())
+    people = {person.id: person for person in db.query(models.Member).filter(
+        models.Member.tenant_id == member.tenant_id, models.Member.id.in_(member_ids - {None})
+    ).all()} if member_ids - {None} else {}
+
+    def visible_name(person_id):
+        person = people.get(person_id)
+        if not person:
+            return "Another colleague"
+        if person.id == member.id:
+            return person.name
+        if person.role == "super_admin" and not (
+            member.role == "super_admin" or (member.role == "admin" and _has_permission(member, PERMISSION_MANAGE_SUPER_ADMINS))
+        ):
+            return "Another colleague"
+        if member.role == "admin" and member.pod_id and person.pod_id != member.pod_id:
+            return "Another colleague"
+        return person.name
+
+    for task in tasks:
+        task.handed_over = task.id in outgoing
+        task.assigned_to_name = visible_name(outgoing[task.id]) if task.id in outgoing else None
+        task.reassigned_from_name = visible_name(incoming[task.id]) if task.id in incoming else None
+        task.assigned_to_id = outgoing.get(task.id) if task.assigned_to_name not in (None, "Another colleague") else None
+        task.reassigned_from_id = incoming.get(task.id) if task.reassigned_from_name not in (None, "Another colleague") else None
+
+
 @app.get("/api/tasks", response_model=list[schemas.TaskOut])
 def list_tasks(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     # The dashboard only ever needs work that is still active, plus whatever was submitted
@@ -5631,6 +5687,7 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
             models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
             models.KarbonPilotTaskMapping.task_id.in_(candidates),
         ).all()}
+    _attach_task_handover_labels(db, current_member, rows)
     candidate_set = set(candidates)
     for task in rows:
         task.can_change_client = task.id in candidate_set and task.id not in mapped
@@ -6282,6 +6339,9 @@ def start_task(task_id: str, payload: schemas.TaskStart = schemas.TaskStart(), c
     if task.status == "submitted":
         raise HTTPException(400, "This task has already been submitted and cannot be started again")
 
+    if _task_handed_over(db, task):
+        raise HTTPException(409, "This task has been handed over. Complete your recorded work instead.")
+
     if task.tracks_number_label and task.start_count is None:
         if payload.start_count is None:
             raise HTTPException(400, f"Enter the starting {task.tracks_number_label.lower()} before starting the timer")
@@ -6437,6 +6497,8 @@ def reset_task(task_id: str, current_member: models.Member = Depends(get_current
     if not task:
         raise HTTPException(404, "Task not found")
     _require_task_in_scope(current_member, task, db, owner_can_access=True)
+    if _task_handed_over(db, task):
+        raise HTTPException(409, "Recorded time on a handed-over task cannot be reset")
     # A retry after a successful Reset is a no-op rather than a misleading failure.
     if task.status == "todo" and not (task.segments or []) and task.start_count is None and task.end_count is None:
         return task
@@ -6470,6 +6532,7 @@ def submit_task(task_id: str, payload: schemas.TaskSubmit, current_member: model
     # Complete/Submit is idempotent. If a retry or second tab arrives after the first commit,
     # return the already-submitted record without changing its timestamp, metrics or note.
     if task.status == "submitted":
+        _attach_task_handover_labels(db, current_member, [task])
         return task
     submission_task_type = (payload.task_type if payload.task_type is not None else task.task_type or "").strip()
     is_learning_submission = _is_learning_task_type(submission_task_type)
@@ -6592,6 +6655,7 @@ def submit_task(task_id: str, payload: schemas.TaskSubmit, current_member: model
 
     db.commit()
     db.refresh(task)
+    _attach_task_handover_labels(db, current_member, [task])
     return task
 
 
@@ -6847,6 +6911,7 @@ def reassign_task(task_id: str, payload: schemas.TaskReassign, current_member: m
                                       "new_task_id": new_task.id}))
     db.commit()
     db.refresh(new_task)
+    _attach_task_handover_labels(db, current_member, [new_task])
     return new_task
 
 
