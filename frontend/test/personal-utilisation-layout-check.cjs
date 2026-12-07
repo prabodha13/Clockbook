@@ -25,7 +25,9 @@ assert.match(app, /authState === "ready" && realIsSuperAdmin && effectiveIsSuper
 assert.match(app, /staffUtilisationHistory=\{staffUtilisationHistory\}/);
 assert.match(app, /const utilisationRows = maySetUtilisation \? staffUtilisationHistory.rows : null/);
 assert.match(field, /open && history !== null && portalHost.current/);
-assert.match(css, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+assert.match(css, /\.cb-personal-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+assert.doesNotMatch(css, /\.cb-personal-grid-single\s*\{/);
+assert.match(css, /@media \(max-width: 720px\) \{ \.cb-personal-grid \{ grid-template-columns: minmax\(0, 1fr\)/);
 assert.match(css, /\.cb-personal-value \{ position: absolute/);
 assert.doesNotMatch(panel, /(?:localStorage|sessionStorage)\./);
 console.log('Personal utilisation layout and session-scope source checks passed');
