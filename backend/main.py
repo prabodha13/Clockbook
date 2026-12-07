@@ -819,7 +819,7 @@ def _ensure_quick_meeting_idempotency_invariant():
 async def lifespan(app: FastAPI):
     # The additive pilot table is created under the existing startup lock below.
     Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
-                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__)])
+                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__)])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -831,6 +831,7 @@ async def lifespan(app: FastAPI):
             migration_lock_conn.execute(text("SELECT pg_advisory_lock(:key)"), {"key": STARTUP_MIGRATION_LOCK_KEY})
         models.KarbonPilotTaskMapping.__table__.create(bind=engine, checkfirst=True)
         models.ActivityUtilisationTarget.__table__.create(bind=engine, checkfirst=True)
+        models.PersonalUtilisationPreference.__table__.create(bind=engine, checkfirst=True)
         with engine.begin() as conn:
             if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
                 conn.execute(text("ALTER TABLE activity_utilisation_targets ADD COLUMN billable_percentage FLOAT"))
@@ -9054,6 +9055,147 @@ def apply_locked_time_reconciliation(
     db.commit()
     return {"correction_id": ledger.id, "updated_tasks": len(changes), "deducted_seconds": total,
             "warning_count": len(warnings)}
+
+
+# Separate personal view: the existing management report and timer logic are unchanged.
+# Only cache leave adjustments (not tasks, targets or permissions). The cache is bounded,
+# membership/tenant keyed, and never serialises absence details or integration errors.
+from collections import OrderedDict
+from threading import Lock
+_personal_leave_cache = OrderedDict()
+_personal_leave_cache_lock = Lock()
+
+
+def _personal_utilisation_leave(db, member, start, end):
+    key = (member.tenant_id, member.id, member.email, member.weekly_capacity_hours,
+           member.capacity_effective_from, start, end)
+    tick = time.monotonic()
+    with _personal_leave_cache_lock:
+        cached = _personal_leave_cache.get(key)
+        if cached and cached[0] > tick:
+            _personal_leave_cache.move_to_end(key)
+            return cached[1], cached[2]
+    try:
+        unavailable, meta = _calamari_daily_adjustments(db, [member], start, end)
+        adjustments = unavailable.get(member.id, {})
+        incomplete = not meta.get('connected') or bool(meta.get('warnings'))
+    except HTTPException:
+        adjustments, incomplete = {}, True
+    with _personal_leave_cache_lock:
+        _personal_leave_cache[key] = (time.monotonic() + (60 if incomplete else 300), adjustments, incomplete)
+        _personal_leave_cache.move_to_end(key)
+        while len(_personal_leave_cache) > 1024:
+            _personal_leave_cache.popitem(last=False)
+    return adjustments, incomplete
+
+
+def _personal_preference(db, tenant_id, member_id):
+    return db.query(models.PersonalUtilisationPreference).filter_by(
+        tenant_id=tenant_id, member_id=member_id).one_or_none()
+
+
+def _personal_preference_member(db, actor, member_id):
+    if actor.role != 'super_admin':
+        raise HTTPException(403, 'Not authorised to manage utilisation visibility')
+    member = db.query(models.Member).filter_by(tenant_id=actor.tenant_id, id=member_id).first()
+    if member is None:
+        raise HTTPException(404, 'Member not found')
+    return member
+
+
+@app.get('/api/activity-utilisation-visibility/{member_id}')
+def get_personal_utilisation_visibility(member_id: str, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    member = _personal_preference_member(db, current_member, member_id)
+    row = _personal_preference(db, member.tenant_id, member.id)
+    return {'enabled': bool(row and row.enabled)}
+
+
+@app.put('/api/activity-utilisation-visibility/{member_id}')
+def set_personal_utilisation_visibility(member_id: str, payload: schemas.PersonalUtilisationPreferenceUpdate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    member = _personal_preference_member(db, current_member, member_id)
+    row = _personal_preference(db, member.tenant_id, member.id)
+    if row is None:
+        row = models.PersonalUtilisationPreference(tenant_id=member.tenant_id, member_id=member.id)
+        db.add(row)
+    row.enabled = payload.enabled
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, 'Visibility changed concurrently; reopen the settings')
+    return {'enabled': row.enabled}
+
+
+def _personal_utilisation_summary(rows):
+    # Match the management report's scheduled-day partition: weekend, full-day leave,
+    # and other zero-capacity work cannot offset scheduled targets.
+    eligible = [r for r in rows if r['capacity'] > 0]
+    capacity = sum(r['capacity'] for r in eligible)
+    recorded = sum(r['recorded'] for r in eligible)
+    target = sum(r['target'] for r in eligible)
+    billable = sum(r['billable'] for r in eligible)
+    configured = [r for r in eligible if r['billable_target'] is not None]
+    billable_target = sum(r['billable_target'] for r in configured) if configured else None
+    billable_capacity = sum(r['capacity'] for r in configured)
+    billable_progress = sum(r['billable'] for r in configured)
+    def ratio(n, d):
+        return round(100*n/d, 1) if d and d > 0 else None
+    def metric(actual, expected, denom, progress=None, target_denom=None):
+        return {'actual_seconds': actual, 'target_seconds': expected,
+                'utilisation': ratio(actual, denom),
+                'expected_utilisation': ratio(expected, target_denom if target_denom is not None else denom) if expected is not None else None,
+                'target_achieved': ratio(actual if progress is None else progress, expected),
+                'progress_seconds': actual if progress is None else progress}
+    return {'overall': metric(recorded, target, capacity),
+            'billable': metric(billable, billable_target, capacity, billable_progress, billable_capacity) if configured else None,
+            'has_capacity': capacity > 0,
+            'partial_billable_target': bool(configured) and len(configured) != len(eligible)}
+
+
+@app.get('/api/my-utilisation')
+def my_utilisation(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    # No member/tenant parameters: authenticated membership is the only scope.
+    m = current_member
+    preference = _personal_preference(db, m.tenant_id, m.id)
+    if not preference or not preference.enabled:
+        return {'enabled': False}
+    now = datetime.utcnow()
+    zone = trends.zone_for(m)
+    today = trends.local_date(now, zone)
+    start = today - timedelta(days=today.weekday())
+    from collections import defaultdict
+    records = defaultdict(float)
+    billable = defaultdict(float)
+    history = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=m.tenant_id, member_id=m.id).filter(models.ActivityUtilisationTarget.effective_from <= today).all()
+    billing = {r.name: r.is_billable for r in db.query(models.TaskTypeOption).filter_by(tenant_id=m.tenant_id).all()}
+    manual_dates = {}
+    snapshots = db.query(models.TimeIntegrityAuditEntry).filter_by(tenant_id=m.tenant_id, member_id=m.id).filter(models.TimeIntegrityAuditEntry.entry_source.in_(['Raw Manual','Manual Adjustment'])).order_by(models.TimeIntegrityAuditEntry.recorded_at, models.TimeIntegrityAuditEntry.revision).all()
+    for row in snapshots:
+        manual_dates[row.task_id] = row.work_date
+    # Retain complete task segments, including earlier days, for adjustment attribution.
+    for task in db.query(models.TaskInstance).filter_by(tenant_id=m.tenant_id, owner_id=m.id).all():
+        days, _ = trends.task_days(task, zone, now, manual_dates.get(task.id))
+        is_billable = trends.billing_slot(task.task_type, billing) == 0
+        for day, values in days.items():
+            if start <= day <= today:
+                seconds = sum(values)
+                records[day] += seconds
+                if is_billable:
+                    billable[day] += seconds
+    unavailable, incomplete = _personal_utilisation_leave(db, m, start, today)
+    rows = []
+    day = start
+    while day <= today:
+        capacity = _insights_capacity_seconds(m, day, day, unavailable)
+        pct = trends.utilisation_on(history, day)
+        billable_pct = trends.utilisation_on(history, day, field='billable_percentage')
+        rows.append({'capacity': capacity, 'recorded': records[day], 'billable': billable[day],
+                     'target': capacity * (100 if pct is None else pct) / 100,
+                     'billable_target': capacity * billable_pct / 100 if billable_pct is not None else None})
+        day += timedelta(days=1)
+    # Return aggregates only, with no task names, identities, leave reasons or audit metrics.
+    return {'enabled': True, 'today': _personal_utilisation_summary(rows[-1:]),
+            'week': _personal_utilisation_summary(rows), 'capacity_may_be_incomplete': incomplete}
 
 
 @app.get('/api/activity-utilisation')

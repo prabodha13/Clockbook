@@ -139,6 +139,10 @@ class MemberCapacityUpdate(BaseModel):
     expected_version: int = Field(ge=1)
 
 
+class PersonalUtilisationPreferenceUpdate(BaseModel):
+    enabled: bool = Field(strict=True)
+
+
 class ActivityUtilisationUpdate(BaseModel):
     percentage: Optional[float] = Field(ge=0, le=100)
     billable_percentage: Optional[float] = Field(default=None, ge=0, le=100)

@@ -120,6 +120,15 @@ class Member(TenantScopedMixin, VersionedMixin, Base):
         return bool(self.slack_user_id)
 
 
+class PersonalUtilisationPreference(TenantScopedMixin, VersionedMixin, Base):
+    """Independent, opt-in visibility for one workspace membership."""
+    __tablename__ = "personal_utilisation_preferences"
+    __table_args__ = (UniqueConstraint("tenant_id", "member_id", name="uq_personal_utilisation_member"),)
+    id = Column(String, primary_key=True, default=lambda: gen_id("pup"))
+    member_id = Column(String, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True)
+    enabled = Column(Boolean, nullable=False, default=False)
+
+
 class ActivityUtilisationTarget(TenantScopedMixin, Base):
     """Independent effective-dated report targets; no existing member fields modified."""
     __tablename__ = "activity_utilisation_targets"
