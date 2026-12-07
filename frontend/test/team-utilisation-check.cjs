@@ -13,9 +13,11 @@ assert.match(panel,/if \(live && getToken\(\) === token\) setSnapshot\(\{token, 
 assert.match(panel,/clearInterval\(timer\); document.removeEventListener/);
 assert.match(panel,/export function TeamUtilisationBars[\s\S]*?<UtilisationBar name="Overall utilisation"[\s\S]*?<UtilisationBar name="Billable utilisation"/);
 assert.match(api,/getTeamUtilisation: \(demoAdmin = false\) => request\('\/team\/utilisation'/);
-assert.match(panel,/of target`/);
-assert.match(panel,/Target exceeded/);
-assert.match(panel,/Target achieved/);
+assert.match(panel,/of minimum target/);
+assert.match(panel,/of target/);
+assert.match(panel,/Minimum target/);
+assert.match(panel,/targetLabel\} exceeded/);
+assert.match(panel,/targetLabel\} achieved/);
 console.log('Team utilisation layout, permissions and session-scope source checks passed');
 
 assert.match(app,/\[showTeamUtilisation, setShowTeamUtilisation\] = useState\(true\)/);
