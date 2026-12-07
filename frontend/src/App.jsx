@@ -9258,7 +9258,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                     />
                     h/wk
                   </label>
-                  {maySetUtilisation && (currentUser.role === "super_admin" || (isDemoAdminMode && m.__demo_self_entry === true && m.id === currentUser.id) || (!podAssignmentOnly && m.id !== currentUser.id && m.role !== "super_admin")) && <UtilisationField readOnly={isDemoAdminMode} member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
+                  {maySetUtilisation && (currentUser.role === "super_admin" || (isDemoAdminMode && (m.role !== "super_admin" || (m.__demo_self_entry === true && m.id === currentUser.id))) || (!podAssignmentOnly && m.id !== currentUser.id && m.role !== "super_admin")) && <UtilisationField readOnly={isDemoAdminMode} member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
                   <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     From
                     <input
