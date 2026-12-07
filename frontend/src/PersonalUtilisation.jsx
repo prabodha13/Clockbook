@@ -128,5 +128,6 @@ export default function PersonalUtilisation({ snapshot }) {
       <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
+    <div className="cb-hint">Consistent utilisation and accurate time recording are expected. Unexplained gaps in working time may be subject to management review.</div>
   </section>;
 }
