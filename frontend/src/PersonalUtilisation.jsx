@@ -23,10 +23,13 @@ export function PersonalUtilisationVisibility({ memberId }) {
     return () => { live = false; };
   }, [memberId]);
   const toggle = async next => {
+    const token = getToken();
     setBusy(true); setError('');
     try {
       const row = await api.setPersonalUtilisationVisibility(memberId, next);
+      if (getToken() !== token) return;
       setEnabled(row.enabled);
+      window.dispatchEvent(new CustomEvent("clockbook-utilisation-visibility", {detail: {memberId, enabled: row.enabled}}));
     } catch (e) { setError(e.message || 'Unable to save dashboard visibility.'); }
     finally { setBusy(false); }
   };
@@ -43,44 +46,71 @@ function UtilisationBar({ name, metric, partial }) {
   const achieved = metric.target_achieved;
   const width = achieved == null ? 0 : Math.max(0, Math.min(100, achieved));
   return <div className="cb-personal-metric">
-    <div className="cb-personal-metric-line"><strong>{name}</strong><strong className="cb-mono cb-personal-value">{pct(metric.utilisation)}</strong></div>
+    <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">Target: {pct(metric.expected_utilisation)}</span></div>
     <div className="cb-personal-track" role="progressbar" aria-label={`${name} target progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} of target achieved`}>
       <div className="cb-personal-fill" style={{width:`${width}%`}}/>
+      <strong className="cb-personal-value cb-mono">{achieved == null ? 'N/A' : `${pct(achieved)} achieved`}</strong>
     </div>
-    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span>Target: {pct(metric.expected_utilisation)}</span></div>
-    <div className="cb-hint">{achieved == null ? 'No applicable target' : `${pct(achieved)} of target achieved`}{partial ? ' · Configured target days only' : ''}</div>
+    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span>{metric.utilisation === achieved && achieved != null ? '' : `Actual: ${pct(metric.utilisation)}`}</span></div>
+    {partial && <div className="cb-hint">Configured target days only</div>}
   </div>;
 }
 
-// The session selects the membership; no employee selector or team data is used.
-export default function PersonalUtilisation({ activityKey }) {
-  const [data, setData] = useState(null);
-  const [period, setPeriod] = useState('today');
-  const [enabled, setEnabled] = useState(null);
+// Keep the snapshot in App, not in the dashboard route. The authenticated token
+// identifies the workspace session; never persist personal figures in browser storage.
+export function usePersonalUtilisation(memberId, active) {
+  const token = memberId ? getToken() : null;
+  const [snapshot, setSnapshot] = useState(null);
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
+    setSnapshot(null);
+  }, [token, memberId]);
+  useEffect(() => {
+    if (!token || !memberId) return;
+    const changed = event => {
+      if (event.detail?.memberId !== memberId || getToken() !== token) return;
+      setSnapshot({token, memberId, enabled: event.detail.enabled === true, data: null});
+      setRevision(value => value + 1);
+    };
+    window.addEventListener('clockbook-utilisation-visibility', changed);
+    return () => window.removeEventListener('clockbook-utilisation-visibility', changed);
+  }, [token, memberId]);
+  useEffect(() => {
+    if (!token || !memberId || !active) return;
     let live = true, pending = false, interval = null;
-    const token = getToken();
     const refresh = async () => {
       if (!live || pending || getToken() !== token || document.hidden) return;
       pending = true;
       try {
         const next = await api.getMyUtilisation();
         if (!live || getToken() !== token) return;
-        setEnabled(next.enabled === true);
-        setData(next.enabled ? next : null);
+        setSnapshot({token, memberId, enabled: next.enabled === true, data: next.enabled ? next : null});
         if (next.enabled && interval === null) interval = setInterval(refresh, 60000);
         if (!next.enabled && interval !== null) { clearInterval(interval); interval = null; }
-      } catch {
-        // Fail closed: never keep displaying figures after an unsuccessful access check.
-        if (live && getToken() === token) setData(null);
+      } catch (error) {
+        if (!live || getToken() !== token) return;
+        // Fail closed on errors. Reserve the known panel space for transient failures,
+        // but never display old figures following a failed access check.
+        setSnapshot(old => old?.token === token && old?.memberId === memberId && error?.status !== 401 && error?.status !== 403
+          ? {...old, data: null, unavailable: true} : null);
       } finally { pending = false; }
     };
     refresh();
     const onVisible = () => { if (!document.hidden) refresh(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { live = false; if (interval !== null) clearInterval(interval); document.removeEventListener('visibilitychange', onVisible); };
-  }, [activityKey]);
-  if (!enabled || !data) return null;
+  }, [token, memberId, active, revision]);
+  return token && snapshot?.token === token && snapshot?.memberId === memberId ? snapshot : null;
+}
+
+export default function PersonalUtilisation({ snapshot }) {
+  const [period, setPeriod] = useState('today');
+  if (!snapshot?.enabled) return null;
+  const data = snapshot.data;
+  if (!data) return <section className="cb-personal-utilisation" aria-label="My utilisation" aria-busy={!snapshot.unavailable}>
+    <div className="cb-personal-heading"><strong>My utilisation</strong></div>
+    <div className="cb-hint" role="status">{snapshot.unavailable ? 'Utilisation temporarily unavailable' : 'Loading utilisation…'}</div>
+  </section>;
   const summary = data[period];
   if (!summary) return null;
   return <section className="cb-personal-utilisation" aria-label="My utilisation">

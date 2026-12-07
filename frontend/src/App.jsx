@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
-import PersonalUtilisation from "./PersonalUtilisation.jsx";
+import PersonalUtilisation, { usePersonalUtilisation } from "./PersonalUtilisation.jsx";
 import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
@@ -1835,7 +1835,7 @@ function SuggestedTasksSection({ currentUser, clients, templates, roles, taskTyp
   );
 }
 
-function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false }) {
+function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null }) {
   const [viewFilter, setViewFilter] = useState("mine"); // "everyone" | "mine" | "team" | a member id
   const [teamPodFilter, setTeamPodFilter] = useState(""); // Team View only; empty means all accessible pods
   const [teamLeaveStatuses, setTeamLeaveStatuses] = useState({});
@@ -2144,7 +2144,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         )}
       </div>
 
-      <PersonalUtilisation key={`${workspaceId}:${currentUser.id}`} activityKey={`${workspaceId}:${currentUser.id}`} />
+      <PersonalUtilisation key={`${workspaceId}:${currentUser.id}`} snapshot={personalUtilisation} />
 
       <div data-tour="task-search" style={{ margin: "2px 0 18px", maxWidth: 460 }}>
         <div style={{ position: "relative" }}>
@@ -9178,7 +9178,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                     />
                     h/wk
                   </label>
-                  {maySetUtilisation && utilisationRows !== null && <UtilisationField member={m} history={utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
+                  {maySetUtilisation && <UtilisationField member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
                   <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     From
                     <input
@@ -12402,6 +12402,7 @@ export default function App() {
   const [timerActionPending, setTimerActionPending] = useState(null);
   const timerActionPendingRef = useRef(null);
   const [view, setView] = useState("dashboard");
+  const personalUtilisation = usePersonalUtilisation(authState === "ready" ? currentUser?.id : null, view === "dashboard");
   const [superAdminViewMode, setSuperAdminViewMode] = useState(() => {
     try {
       const saved = localStorage.getItem("clockbook_super_admin_view_mode");
@@ -14903,6 +14904,7 @@ export default function App() {
                 workspaceId={activeWorkspaceId}
                 timerActionPending={timerActionPending}
                 calamariConnected={integrationStatus.calamari_connected}
+                personalUtilisation={personalUtilisation}
               />
             )}
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
