@@ -1,0 +1,21 @@
+// Source-level checks; run with node frontend/test/personal-utilisation-layout-check.cjs.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
+const app = read('App.jsx'), field = read('ActivityTimeTrends.jsx'), panel = read('PersonalUtilisation.jsx'), css = read('personalUtilisation.css');
+assert.match(app, /const personalUtilisation = usePersonalUtilisation\(authState === "ready" \? currentUser\?\.id : null, view === "dashboard"\)/);
+assert.match(app, /<PersonalUtilisation[^>]+snapshot=\{personalUtilisation\}/);
+assert.match(app, /maySetUtilisation && <UtilisationField[^>]+history=\{utilisationRows === null \? null/);
+assert.match(field, /width:92,minWidth:92,maxWidth:92,flexShrink:0/);
+assert.match(field, /disabled=\{history === null\}/);
+assert.match(panel, /snapshot\?\.token === token && snapshot\?\.memberId === memberId/);
+assert.match(panel, /!live \|\| getToken\(\) !== token/);
+assert.match(panel, /error\?\.status !== 401 && error\?\.status !== 403/);
+assert.match(panel, /if \(!snapshot\?\.enabled\) return null/);
+assert.match(panel, /setInterval\(refresh, 60000\)/);
+assert.match(panel, /cb-personal-value cb-mono[^>]*>\{achieved == null \? 'N\/A' : `\$\{pct\(achieved\)\} achieved`\}/);
+assert.match(css, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+assert.match(css, /\.cb-personal-value \{ position: absolute/);
+assert.doesNotMatch(panel, /(?:localStorage|sessionStorage)\./);
+console.log('Personal utilisation layout and session-scope source checks passed');
