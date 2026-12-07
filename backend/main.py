@@ -6790,15 +6790,64 @@ def correct_unsubmitted_task_client(task_id: str, payload: schemas.TaskClientCha
 @app.patch("/api/tasks/{task_id}/reassign", response_model=schemas.TaskOut)
 def reassign_task(task_id: str, payload: schemas.TaskReassign, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     require_admin(current_member)
-    task = db.get(models.TaskInstance, task_id)
+    task = _get_task_for_update(db, task_id)
     _require_task_in_scope(current_member, task, db, owner_can_access=True)
-    if task.status == "running":
+    target = _require_member_in_scope(current_member, payload.owner_id, db)
+    if task.status not in ("todo", "paused") or task.submitted_at or task.submitted_by_id or task.pushed_to_karbon:
+        raise HTTPException(400, "Only unsubmitted To Do or paused tasks can be reassigned")
+    if any(not seg.get("end") for seg in (task.segments or [])):
         raise HTTPException(400, "Pause the timer before reassigning this task")
-    _require_member_in_scope(current_member, payload.owner_id, db)
-    task.owner_id = payload.owner_id
+    if task.owner_id == target.id:
+        return task
+    if (task.source_calendar_event_id or task.quick_meeting_request_id or task.calendar_event_deleted_at
+            or task.helped_member_id or _is_builtin_task_type_name(task.task_type)
+            or _insights_is_support(task) or _insights_is_meeting(task)
+            or db.query(models.KarbonPilotTaskMapping.id).filter_by(task_id=task.id).first()
+            or db.query(models.HelpEvent.id).filter_by(task_id=task.id).first()
+            or db.query(models.LearningRecord.id).filter_by(task_id=task.id).first()):
+        raise HTTPException(400, "This linked task cannot be reassigned; create a separate task for the new assignee")
+    client = db.get(models.Client, task.client_id)
+    if not client or not _karbon_pilot_dynamic_client_allowed(target, client):
+        raise HTTPException(403, "The new assignee cannot access this client")
+    previous_owner = task.owner_id
+    # Even zero-duration segments or audit evidence must remain with their original owner.
+    has_history = bool(task.segments or task.adjusted_seconds is not None or task.note
+                       or task.start_count is not None or task.end_count is not None
+                       or db.query(models.ClockStartEvent.id).filter_by(task_id=task.id).first()
+                       or db.query(models.InactivityEvent.id).filter_by(task_id=task.id).first()
+                       or db.query(models.TimeIntegrityAuditEntry.id).filter_by(task_id=task.id).first())
+    if db.query(models.AuditEvent.id).filter_by(entity_id=task.id, action="task_reassignment_split").first():
+        raise HTTPException(409, "This task has already been handed over. Reassign the new task instead.")
+    if has_history:
+        # Metric-based work needs an explicit handover of counts, not a blind copy.
+        if task.bank_account_id or task.tracks_number_label or task.start_count is not None or task.end_count is not None:
+            raise HTTPException(400, "Complete the recorded work before assigning a new metric-based task")
+        # Keep the original record and its evidence untouched. Its owner completes it normally.
+        fields = ("client_id", "client_name", "name", "role", "task_type", "bank_account_id",
+                  "bank_account_name", "tracks_number_label", "pay_period_type", "pay_period_number",
+                  "needs_pay_period", "period_types", "period_required", "period_type", "period_year",
+                  "period_number", "period_start", "period_end", "source_template_task_id",
+                  "source_template_name", "source_template_field", "source_template_category")
+        from copy import deepcopy
+        new_task = models.TaskInstance(tenant_id=task.tenant_id, owner_id=target.id,
+                                      status="todo", segments=[],
+                                      **{field: deepcopy(getattr(task, field)) for field in fields})
+        db.add(new_task)
+        db.flush()
+        action = "task_reassignment_split"
+    else:
+        task.owner_id = target.id
+        task.status = "todo"
+        task.last_heartbeat_at = None
+        new_task = task
+        action = "task_reassigned"
+    db.add(models.AuditEvent(actor_member_id=current_member.id, action=action,
+                             entity_type="TaskInstance", entity_id=task.id,
+                             changes={"previous_owner_id": previous_owner, "new_owner_id": target.id,
+                                      "new_task_id": new_task.id}))
     db.commit()
-    db.refresh(task)
-    return task
+    db.refresh(new_task)
+    return new_task
 
 
 @app.patch("/api/tasks/{task_id}/toggle-pushed", response_model=schemas.TaskOut)
