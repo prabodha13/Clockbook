@@ -77,3 +77,34 @@ def test_pod_and_tenant_scope(setup_correction):
     with pytest.raises(HTTPException) as e:
         main.reassign_task(foreign[1],schemas.TaskReassign(owner_id=staff.id),sa,s)
     assert e.value.status_code==404
+
+
+def test_handover_labels_and_resume_guard(setup_correction):
+    s, staff, admin, sa, old, new, other_pod, shared, internal, foreign = setup_correction
+    t = make_task(s, staff, old)
+    copy = main.reassign_task(t.id, schemas.TaskReassign(owner_id=admin.id), admin, s)
+    assert copy.reassigned_from_name == staff.name and not copy.handed_over
+    original = next(row for row in main.list_tasks(staff, s) if row.id == t.id)
+    assert original.handed_over and original.assigned_to_name == admin.name
+    for call in (lambda: main.start_task(t.id, schemas.TaskStart(), staff, s), lambda: main.reset_task(t.id, staff, s)):
+        with pytest.raises(HTTPException) as err:
+            call()
+        assert err.value.status_code == 409
+    assert t.status == 'paused' and len(t.segments) == 1
+    s.add(models.TaskTypeOption(name=t.task_type, is_billable=True)); s.commit()
+    completed = main.submit_task(t.id, schemas.TaskSubmit(note='Handed over', period_type='year', period_year=2026), staff, s)
+    assert completed.status == 'submitted' and completed.assigned_to_name == admin.name
+    assert next(row for row in main.list_tasks(staff, s) if row.id == t.id).assigned_to_name == admin.name
+
+
+def test_empty_transfer_label_and_hidden_superadmin(setup_correction):
+    s, staff, admin, sa, old, new, other_pod, shared, internal, foreign = setup_correction
+    t = make_task(s, sa, shared, status='todo', segments=[])
+    result = main.reassign_task(t.id, schemas.TaskReassign(owner_id=staff.id), sa, s)
+    assert result.id == t.id
+    row = next(row for row in main.list_tasks(staff, s) if row.id == t.id)
+    assert not row.handed_over and row.reassigned_from_name == 'Another colleague'
+    assert row.reassigned_from_id is None
+    assert row.assigned_to_name is None
+    assert next(row for row in main.list_tasks(admin, s) if row.id == t.id).reassigned_from_name == 'Another colleague'
+    assert next(row for row in main.list_tasks(sa, s) if row.id == t.id).reassigned_from_name == sa.name
