@@ -1324,7 +1324,7 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
   );
 }
 
-function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, hideClient, timerActionPending = null }) {
+function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, onChangeClient, hideClient, timerActionPending = null }) {
   const isMine = task.owner_id === currentUser.id;
   const isAdmin = isAdminRole(currentUser.role);
   const canReset = isMine || isAdmin;
@@ -1414,6 +1414,11 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
         {(task.status === "running" || task.status === "paused") && (
           <button className="cb-btn cb-btn-sm cb-btn-primary cb-btn-complete" disabled={!isMine} onClick={() => onComplete(task)}>
             Complete
+          </button>
+        )}
+        {isMine && task.can_change_client === true && ["todo", "paused", "running"].includes(task.status) && onChangeClient && (
+          <button className="cb-icon-btn" title="Change client" aria-label="Change client" onClick={() => onChangeClient(task)}>
+            <Edit3 size={14} />
           </button>
         )}
         {(isAdmin || (isMine && (task.status !== "submitted" || withinHelpGraceWindow))) && (
@@ -1835,7 +1840,47 @@ function SuggestedTasksSection({ currentUser, clients, templates, roles, taskTyp
   );
 }
 
-function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null }) {
+function ChangeTaskClientModal({ task, clients, currentUser, onSave, onClose }) {
+  const [clientId, setClientId] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const options = clients.filter((client) => client.id !== task.client_id &&
+    !String(client.id).startsWith(UNASSIGNED_CLIENT_ID) &&
+    client.name.trim().toLowerCase() !== "internal support" &&
+    (!client.pod_id || currentUser.role === "super_admin" ||
+      client.pod_id === currentUser.pod_id || (currentUser.role === "admin" && !currentUser.pod_id)));
+  async function save() {
+    if (busy || !options.some((client) => client.id === clientId)) return;
+    setBusy(true); setError("");
+    try { await onSave(task.id, clientId, task.client_id); onClose(); }
+    catch (err) { setError(err.message || "Could not change client"); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="cb-overlay" onMouseDown={(e) => { if (!busy && e.target === e.currentTarget) onClose(); }}>
+      <div className="cb-modal" role="dialog" aria-modal="true" aria-label="Change client">
+        <div className="cb-modal-head"><div className="cb-modal-title">Change client</div>
+          <button className="cb-icon-btn" aria-label="Close" disabled={busy} onClick={onClose}><X size={16} /></button></div>
+        <div className="cb-modal-body">
+          <div className="cb-field"><label className="cb-label">Current client</label><div>{task.client_name}</div></div>
+          <div className="cb-field"><label className="cb-label">Correct client</label>
+            <SearchableSelect options={options} value={clientId} onChange={setClientId} placeholder="Search clients..." getLabel={(c) => c.name} getSecondary={(c) => c.code || ""} />
+          </div>
+          <div style={{ color: "var(--ink-soft)", fontSize: 13 }}>Recorded time, timer status and work period will remain unchanged.</div>
+          {error && <div className="cb-error" role="alert">{error}</div>}
+        </div>
+        <div className="cb-modal-foot"><button className="cb-btn cb-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
+          <button className="cb-btn cb-btn-primary" disabled={busy || !options.some((client) => client.id === clientId)} onClick={save}>{busy ? "Saving..." : "Save changes"}</button></div>
+      </div>
+    </div>
+  );
+}
+
+function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null }) {
+  const [clientCorrection, setClientCorrection] = useState(null);
+  const correctionScope = `${workspaceId}:${currentUser.id}:${currentUser.role}`;
+  const openClientCorrection = (task) => setClientCorrection({ task, scope: correctionScope });
+  useEffect(() => { setClientCorrection(null); }, [correctionScope]);
   const [viewFilter, setViewFilter] = useState("mine"); // "everyone" | "mine" | "team" | a member id
   const [teamPodFilter, setTeamPodFilter] = useState(""); // Team View only; empty means all accessible pods
   const [teamLeaveStatuses, setTeamLeaveStatuses] = useState({});
@@ -1976,7 +2021,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
                   <div className="cb-client-subgroup-head"><Building2 size={12} />{name}</div>
                   {byOwner[name].map((t) => (
                     <TaskRow key={t.id} task={t} now={now} currentUser={currentUser} members={members}
-                      onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} timerActionPending={timerActionPending} />
+                      onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} onChangeClient={openClientCorrection} timerActionPending={timerActionPending} />
                   ))}
                 </Fragment>
               ))
@@ -2000,7 +2045,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
           ) : (
             items.map((t) => (
               <TaskRow key={t.id} task={t} now={now} currentUser={currentUser} members={members}
-                onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} timerActionPending={timerActionPending} />
+                onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} onChangeClient={openClientCorrection} timerActionPending={timerActionPending} />
             ))
           )}
         </div>
@@ -2186,7 +2231,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
                 <div className="cb-client-subgroup-head"><Building2 size={12} />{group.clientName}</div>
                 {group.items.map((t) => (
                   <TaskRow key={t.id} task={t} now={now} currentUser={currentUser} members={members}
-                    onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset}
+                    onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} onChangeClient={openClientCorrection}
                     timerActionPending={timerActionPending} hideClient />
                 ))}
               </Fragment>
@@ -2207,6 +2252,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       <Group title="Submitted today" items={submittedToday} empty="Nothing submitted yet today." />
         </>
       )}
+      {clientCorrection?.scope === correctionScope && <ChangeTaskClientModal key={`${correctionScope}:${clientCorrection.task.id}`} task={clientCorrection.task} clients={clients} currentUser={currentUser} onSave={onCorrectClient} onClose={() => setClientCorrection(null)} />}
     </div>
   );
 }
@@ -14307,6 +14353,18 @@ export default function App() {
     }
   }
 
+  async function correctTaskClient(taskId, clientId, expectedClientId) {
+    const token = getToken();
+    const memberId = currentUserRef.current?.id;
+    const updated = await api.correctTaskClient(taskId, clientId, expectedClientId);
+    if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
+    // Only merge classification metadata. A timer response may have arrived while saving.
+    setTasks((prev) => prev.map((t) => t.id === taskId && t.owner_id === memberId && t.client_id === expectedClientId
+      ? { ...t, client_id: updated.client_id, client_name: updated.client_name, can_change_client: updated.can_change_client }
+      : t));
+    showToast("Client changed");
+  }
+
   async function reassignTask(taskId, ownerId) {
     try {
       const updated = await api.reassignTask(taskId, ownerId);
@@ -14941,7 +14999,7 @@ export default function App() {
                 tasks={tasks} now={now} currentUser={effectiveCurrentUser} members={members} pods={pods} isAdmin={isAdmin}
                 forceSelfOnly={realIsSuperAdmin && superAdminViewMode === "member"}
                 onStart={requestStart} onPause={pauseTask} onComplete={setCompletingTask}
-                onDelete={deleteTask} onReassign={reassignTask} onReset={resetTask} onNewTask={() => setShowNewTask(true)}
+                onDelete={deleteTask} onReassign={reassignTask} onReset={resetTask} onCorrectClient={correctTaskClient} onNewTask={() => setShowNewTask(true)}
                 onAdHocMeeting={() => setShowAdHocMeeting(true)} onManualHelp={() => setShowManualHelp(true)} onLearningDevelopment={() => setShowLearningDevelopmentTask(true)}
                 clients={clients} templates={templates} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts}
                 onCreateTasks={createTasks}

@@ -345,6 +345,8 @@ export const api = {
         tdm_references: learning?.tdmReferences || [], article_references: learning?.articleReferences || [],
       }),
     }),
+  correctTaskClient: (id, clientId, expectedClientId) =>
+    request(`/tasks/${id}/client`, { method: "PATCH", body: JSON.stringify({ client_id: clientId, expected_client_id: expectedClientId }) }),
   reassignTask: (id, ownerId) =>
     request(`/tasks/${id}/reassign`, { method: "PATCH", body: JSON.stringify({ owner_id: ownerId }) }),
   togglePushed: (id) => request(`/tasks/${id}/toggle-pushed`, { method: "PATCH" }),
