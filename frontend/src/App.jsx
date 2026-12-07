@@ -1148,6 +1148,7 @@ const ACCESS_PERMISSION = {
   MANAGE_SUPER_ADMINS: "manage_super_admins",
   VIEW_TRACKED_TIME: "view_tracked_time",
   ACTIVITY_TRENDS: "view_activity_time_trends",
+  MANAGE_UTILISATION: "manage_utilisation_targets",
   TIME_INTEGRITY_AUDIT: "view_time_integrity_audit",
   CONNECTION_DIAGNOSTICS: "view_connection_diagnostics",
 };
@@ -5125,7 +5126,8 @@ function SettingsView({
                   {checkbox(ACCESS_PERMISSION.REPORT_OVERRIDES, "Manual overrides", "View the Manual overrides report for records already visible to that Admin.", true)}
                   {checkbox(ACCESS_PERMISSION.REPORT_AUDIT, "Audit", "View inactivity and login-to-shutdown audit reporting for the Admin's permitted team scope.", true)}
                   {checkbox(ACCESS_PERMISSION.TIME_INTEGRITY_AUDIT, "View Time Integrity Audit", "View the Time Integrity Audit for the Admin's permitted team scope. The calculation and flags remain management-only and are enforced by the backend.", true)}
-                  {!isDemoAdminProfile && checkbox(ACCESS_PERMISSION.ACTIVITY_TRENDS, "View Activity & Time Trends", "Read-only historical activity and recorded-time report within the Admin’s permitted pod and tenant.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_UTILISATION, "Manage Utilisation Targets", "Set overall and billable targets and dashboard visibility for permitted staff, excluding yourself and Super Admins.", true)}
+                  {checkbox(ACCESS_PERMISSION.ACTIVITY_TRENDS, "View Activity & Time Trends", "Read-only historical activity and recorded-time report within the Admin’s permitted pod and tenant.", true)}
                   {checkbox(ACCESS_PERMISSION.CONNECTION_DIAGNOSTICS, "View Connection Diagnostics", "Read-only login, logout, connection and browser permission diagnostic history for the Admin's permitted team scope.", true)}
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Always Super Admin only</div>
                   <div className="cb-hint" style={{ borderTop: "1px solid var(--border)", paddingTop: 10 }}>Additional Admin Permissions, Super Admin promotion/demotion, emergency workspace session revocation, Platform Admin controls, cross-pod Super Admin reporting, and Demo/View Mode cannot be delegated.</div>
@@ -9049,9 +9051,9 @@ function StaffRowMenu({ items, showWhenEmpty = false }) {
 
 // Retain target history across Staff route mounts, only for the authorised
 // authenticated workspace. Refresh on entry, without clearing loaded labels.
-function useStaffUtilisationHistory(memberId, workspaceId, permitted, active) {
+function useStaffUtilisationHistory(memberId, workspaceId, permitted, active, demoAdmin, podId) {
   const token = permitted && memberId && workspaceId ? getToken() : null;
-  const scope = token ? JSON.stringify([token, workspaceId, memberId]) : null;
+  const scope = token ? JSON.stringify([token, workspaceId, memberId, demoAdmin, podId]) : null;
   const [snapshot, setSnapshot] = useState(null);
   const revision = useRef(0);
   const scopeRef = useRef(scope);
@@ -9062,7 +9064,7 @@ function useStaffUtilisationHistory(memberId, workspaceId, permitted, active) {
     let live = true;
     const started = revision.current;
     const valid = () => live && scopeRef.current === scope && getToken() === token && revision.current === started;
-    api.getActivityUtilisation().then(rows => {
+    api.getActivityUtilisation(demoAdmin).then(rows => {
       if (valid()) setSnapshot({scope, rows, error: ''});
     }).catch(err => {
       if (valid()) setSnapshot({scope, rows: null, error: err.message || 'Unable to load utilisation targets'});
@@ -9087,7 +9089,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
   const [birthdayMemberId, setBirthdayMemberId] = useState(null);
   const [invitations, setInvitations] = useState([]);
   const [invitationMessage, setInvitationMessage] = useState("");
-  const maySetUtilisation = currentUser?.role === "super_admin" && !isDemoAdminMode;
+  const maySetUtilisation = isAdmin && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_UTILISATION);
   const utilisationRows = maySetUtilisation ? staffUtilisationHistory.rows : null;
   const onUtilisationSaved = staffUtilisationHistory.onSaved;
   const crossPodAssignments = hasAdditionalPermission(currentUser, ACCESS_PERMISSION.ASSIGN_PODS_ACROSS_PODS);
@@ -9256,7 +9258,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                     />
                     h/wk
                   </label>
-                  {maySetUtilisation && <UtilisationField member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
+                  {maySetUtilisation && (currentUser.role === "super_admin" || (!podAssignmentOnly && m.id !== currentUser.id && m.role !== "super_admin")) && <UtilisationField readOnly={isDemoAdminMode} member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
                   <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     From
                     <input
@@ -11021,7 +11023,7 @@ function ConnectionDiagnosticsView() {
   </div>;
 }
 
-function SuperAdminReportsView({ members, pods = [], clients = [], realIsSuperAdmin = false, allowedModes = ["help", "overrides", "inactivity", "integrity"] }) {
+function SuperAdminReportsView({ members, pods = [], clients = [], realIsSuperAdmin = false, demoAdmin = false, allowedModes = ["help", "overrides", "inactivity", "integrity"] }) {
   const available = [
     { value: "help", label: "Help activity" },
     { value: "overrides", label: "Manual overrides" },
@@ -11035,13 +11037,13 @@ function SuperAdminReportsView({ members, pods = [], clients = [], realIsSuperAd
   useEffect(() => {
     if (!available.some((item) => item.value === mode)) setMode(available[0]?.value || "");
   }, [allowedModes.join("|"), mode]);
-  if (!available.length) return null;
+  if (!available.length || !available.some(item => item.value === mode)) return null;
   return (
     <div>
       {available.length > 1 && <div style={{ marginBottom: 16 }}>
         <StableSaaSTabs value={mode} onChange={setMode} ariaLabel="Reports view" options={available} />
       </div>}
-      {mode === "help" ? <HelpReportView /> : mode === "overrides" ? <ManualOverridesReportView /> : mode === "inactivity" ? <InactivityAuditView members={members} /> : mode === "integrity" ? <TimeIntegrityAuditView members={members} pods={pods} clients={clients} canRepairLockedTime={realIsSuperAdmin} /> : mode === "workload" ? <ClientWorkloadReportView pods={pods} /> : mode === "activity-trends" && allowedModes.includes(mode) ? <ActivityTimeTrends pods={pods} /> : <ConnectionDiagnosticsView />}
+      {mode === "help" ? <HelpReportView /> : mode === "overrides" ? <ManualOverridesReportView /> : mode === "inactivity" ? <InactivityAuditView members={members} /> : mode === "integrity" ? <TimeIntegrityAuditView members={members} pods={pods} clients={clients} canRepairLockedTime={realIsSuperAdmin} /> : mode === "workload" ? <ClientWorkloadReportView pods={pods} /> : mode === "activity-trends" && allowedModes.includes(mode) ? <ActivityTimeTrends key={String(demoAdmin)} pods={pods} demoAdmin={demoAdmin} /> : <ConnectionDiagnosticsView />}
     </div>
   );
 }
@@ -13101,8 +13103,8 @@ export default function App() {
   } : null;
   const isAdmin = effectiveCurrentUser ? isAdminRole(effectiveCurrentUser.role) : false;
   const effectiveIsSuperAdmin = effectiveCurrentUser?.role === "super_admin";
-  const staffUtilisationHistory = useStaffUtilisationHistory(currentUser?.id, activeWorkspaceId, authState === "ready" && realIsSuperAdmin && effectiveIsSuperAdmin, view === "staff");
-  const allowedReportModes = reportModesForMember(effectiveCurrentUser).filter(mode => mode !== "activity-trends" || !realIsSuperAdmin || effectiveIsSuperAdmin);
+  const staffUtilisationHistory = useStaffUtilisationHistory(currentUser?.id, activeWorkspaceId, authState === "ready" && isAdmin && hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_UTILISATION), view === "staff", realIsSuperAdmin && effectiveRole === "admin", effectiveCurrentUser?.pod_id);
+  const allowedReportModes = reportModesForMember(effectiveCurrentUser);
   const canViewReports = allowedReportModes.length > 0;
   const canSeeSuperAdmins = hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS);
   const reportMembers = effectiveCurrentUser?.role === "admin"
@@ -15083,7 +15085,7 @@ export default function App() {
                 onChangeNotificationChannel={updateNotificationChannel}
               />
             )}
-            {view === "reports" && canViewReports && <SuperAdminReportsView members={reportMembers} pods={pods} clients={clients} realIsSuperAdmin={realIsSuperAdmin && superAdminViewMode === "super_admin"} allowedModes={allowedReportModes} />}
+            {view === "reports" && canViewReports && <SuperAdminReportsView demoAdmin={realIsSuperAdmin && effectiveRole === "admin"} members={reportMembers} pods={pods} clients={clients} realIsSuperAdmin={realIsSuperAdmin && superAdminViewMode === "super_admin"} allowedModes={allowedReportModes} />}
             {view === "settings" && (isAdmin || realIsSuperAdmin) && (
               <SettingsView
                 templates={templates} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics} learningCategories={learningCategories}
