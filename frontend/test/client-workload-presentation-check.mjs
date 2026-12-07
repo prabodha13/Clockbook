@@ -38,3 +38,7 @@ console.log('Client comparison toolbar alignment contract checks passed');
 
 assert.match(css,/\.cb-workload-report \.cb-trends-metric-group > h3\{[^}]*margin:0 0 12px[^}]*font-size:13px/);
 console.log("Metric group heading spacing contract passed");
+
+assert.ok(src.includes("['Review',[['AP review'"));
+assert.ok(!src.includes('Review workload'));
+console.log('Review heading contract passed');
