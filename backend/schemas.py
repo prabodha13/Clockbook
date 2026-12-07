@@ -587,6 +587,20 @@ class TaskClientChange(BaseModel):
     expected_client_id: str = Field(min_length=1, max_length=128)
 
 
+class TaskEditValues(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=240)
+    role: str = Field(max_length=160)
+    task_type: str = Field(max_length=160)
+
+
+class TaskEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected: TaskEditValues
+    values: TaskEditValues
+
+
 class TaskReassign(BaseModel):
     owner_id: str = Field(min_length=1, max_length=128)
 

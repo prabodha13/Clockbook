@@ -5586,7 +5586,7 @@ def _can_correct_task_client(task, member):
                                          task.source_template_category])).casefold()
     return not (_is_builtin_task_type_name(kind) or _insights_is_support(task)
                 or _insights_is_meeting(task) or kind == "helping"
-                or any(word in description for word in ("internal", "bank reconciliation", "bank processing", "dext", "training", "learning", "colleague support")))
+                or any(word in description for word in ("bank reconciliation", "bank processing", "dext", "training", "learning", "colleague support")))
 
 
 @app.get("/api/tasks", response_model=list[schemas.TaskOut])
@@ -6682,6 +6682,69 @@ def admin_update_submitted_task_period(
     return task
 
 
+@app.patch("/api/tasks/{task_id}/edit", response_model=schemas.TaskOut)
+def edit_unsubmitted_task(task_id: str, payload: schemas.TaskEdit,
+                          current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    task = _get_task_for_update(db, task_id)
+    if not task or task.tenant_id != current_member.tenant_id:
+        raise HTTPException(404, "Task not found")
+    if task.owner_id != current_member.id:
+        raise HTTPException(403, "You can only edit your own tasks")
+    if not _can_correct_task_client(task, current_member) or db.query(models.KarbonPilotTaskMapping.id).filter(
+        models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
+        models.KarbonPilotTaskMapping.task_id == task.id).first():
+        raise HTTPException(400, "This task cannot be edited")
+    fields = ("client_id", "name", "role", "task_type")
+    old = {key: getattr(task, key) or "" for key in fields}
+    if old != payload.expected.model_dump():
+        raise HTTPException(409, "Task already changed. Refresh and try again")
+    new = {key: value.strip() for key, value in payload.values.model_dump().items()}
+    client = db.get(models.Client, new["client_id"])
+    if not client or client.tenant_id != current_member.tenant_id:
+        raise HTTPException(404, "Client not found")
+    if client.id == _unassigned_client_id(current_member.tenant_id) or client.name.strip().casefold() == "internal support" or not _karbon_pilot_dynamic_client_allowed(current_member, client):
+        raise HTTPException(403, "Select an authorised client")
+    if not new["name"]:
+        raise HTTPException(400, "Enter a task name")
+    _validate_configured_role_and_task_type(db, new["role"], new["task_type"])
+    from types import SimpleNamespace
+    candidate = SimpleNamespace(**{c.name: getattr(task, c.name) for c in models.TaskInstance.__table__.columns})
+    for key, value in new.items():
+        setattr(candidate, key, value)
+    candidate.client_name = client.name
+    if not _can_correct_task_client(candidate, current_member):
+        raise HTTPException(400, "Cannot convert an ordinary task to a system or special task")
+    configured = db.query(models.TaskTypeOption).filter(models.TaskTypeOption.name == new["task_type"]).first()
+    billable = bool(configured.is_billable) if configured else new["task_type"].lower().startswith("billable:")
+    if billable and client.name.strip().casefold().startswith("internal admin"):
+        raise HTTPException(400, "Select a non-billable type for Internal Admin")
+    if task.source_template_task_id or task.source_template_name:
+        if new["name"] != old["name"]:
+            raise HTTPException(400, "Template task names cannot be changed")
+    elif new["task_type"] != old["task_type"]:
+        periods = _normalise_period_types(configured.period_types) if configured and billable else []
+        required = bool(configured and billable and configured.period_required and periods)
+        if set(periods) != set(task.period_types or []) or required != bool(task.period_required):
+            raise HTTPException(400, "Select a task type with the same work-period requirements")
+    if task.period_type == "weekly" and is_bookkeeping_task(task) != is_bookkeeping_task(candidate):
+        raise HTTPException(400, "Cannot change the meaning of an existing weekly work period")
+    if task.period_type:
+        _validate_period_selection(task.period_type, task.period_year, task.period_number, task.period_start,
+                                   task.period_end, task.period_types or [task.period_type], required=False,
+                                   bookkeeping=is_bookkeeping_task(candidate))
+    if old != new:
+        old["client_name"] = task.client_name
+        for key, value in new.items():
+            setattr(task, key, value)
+        task.client_name = client.name
+        db.add(models.AuditEvent(actor_member_id=current_member.id, action="unsubmitted_task_edited",
+            entity_type="TaskInstance", entity_id=task.id, changes={"old": old, "new": {**new, "client_name": client.name}}))
+    db.commit()
+    db.refresh(task)
+    task.can_change_client = True
+    return task
+
+
 @app.patch("/api/tasks/{task_id}/client", response_model=schemas.TaskOut)
 def correct_unsubmitted_task_client(task_id: str, payload: schemas.TaskClientChange,
                                     current_member: models.Member = Depends(get_current_member),
@@ -6697,6 +6760,8 @@ def correct_unsubmitted_task_client(task_id: str, payload: schemas.TaskClientCha
         models.KarbonPilotTaskMapping.task_id == task.id,
     ).first():
         raise HTTPException(400, "This task cannot change client")
+    if "internal" in " ".join(filter(None, [task.name, task.task_type, task.source_template_name, task.source_template_category])).casefold():
+        raise HTTPException(400, "Use Edit task for internal tasks")
     if task.client_id != payload.expected_client_id:
         raise HTTPException(409, "Client already changed. Refresh and try again")
     client = db.get(models.Client, payload.client_id)
@@ -6704,6 +6769,7 @@ def correct_unsubmitted_task_client(task_id: str, payload: schemas.TaskClientCha
         raise HTTPException(404, "Client not found")
     if (client.id == _unassigned_client_id(current_member.tenant_id)
             or client.name.strip().casefold() == "internal support"
+            or (client.name.strip().casefold().startswith("internal admin") and _insights_is_billable(task, {row.name: row.is_billable for row in db.query(models.TaskTypeOption).all()}))
             or not _karbon_pilot_dynamic_client_allowed(current_member, client)):
         raise HTTPException(403, "Select an authorised client")
     if task.client_id != client.id:
