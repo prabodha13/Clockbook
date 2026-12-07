@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
+import PersonalUtilisation from "./PersonalUtilisation.jsx";
 import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
@@ -2142,6 +2143,8 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
           </div>
         )}
       </div>
+
+      <PersonalUtilisation key={`${workspaceId}:${currentUser.id}`} activityKey={`${workspaceId}:${currentUser.id}`} />
 
       <div data-tour="task-search" style={{ margin: "2px 0 18px", maxWidth: 460 }}>
         <div style={{ position: "relative" }}>
