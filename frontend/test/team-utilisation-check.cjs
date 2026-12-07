@@ -24,3 +24,10 @@ assert.match(panel,/Variance: 0m/);
 assert.match(panel,/Variance: \+/);
 assert.match(panel,/dayClosed \? 'cb-utilisation-shortfall' : 'cb-utilisation-pending'/);
 assert.equal((panel.match(/dayClosed=\{data.day_closed === true\}/g)||[]).length,4);
+
+const controls = app.slice(app.indexOf('{canViewTeamUtilisation && <div className="cb-team-utilisation-controls">'), app.indexOf('<table className="cb-table">', app.indexOf('{canViewTeamUtilisation && <div className="cb-team-utilisation-controls">')));
+assert.doesNotMatch(controls,/Loading utilisation|temporarily unavailable/);
+assert.match(app,/!teamUtilisation \? <TeamUtilisationSkeleton\/>/);
+assert.match(panel,/export function TeamUtilisationSkeleton[\s\S]*cb-skeleton-bar cb-util-skeleton-track/);
+assert.match(app,/teamUtilisation.unavailable \? <div className="cb-team-utilisation" role="status">/);
+console.log('Team utilisation skeleton source checks passed');
