@@ -1062,12 +1062,14 @@ PERMISSION_MANAGE_SUPER_ADMINS = "manage_super_admins"
 PERMISSION_VIEW_TRACKED_TIME = "view_tracked_time"
 PERMISSION_TIME_INTEGRITY_AUDIT = "view_time_integrity_audit"
 PERMISSION_ACTIVITY_TRENDS = "view_activity_time_trends"
+PERMISSION_MANAGE_UTILISATION = "manage_utilisation_targets"
 PERMISSION_CONNECTION_DIAGNOSTICS = "view_connection_diagnostics"
 PERMISSION_PERSPECTIVES = "manage_daily_perspectives"
 PERMISSION_BIRTHDAY_WISHES = "manage_birthday_wishes"
 PERMISSION_SEASONAL = "manage_seasonal_celebrations"
 DELEGATABLE_ADMIN_PERMISSIONS = {
     PERMISSION_ACTIVITY_TRENDS,
+    PERMISSION_MANAGE_UTILISATION,
     PERMISSION_SEASONAL,
     PERMISSION_BIRTHDAY_WISHES,
     PERMISSION_PERSPECTIVES,
@@ -9226,12 +9228,22 @@ def _personal_preference(db, tenant_id, member_id):
         tenant_id=tenant_id, member_id=member_id).one_or_none()
 
 
+def _utilisation_scope(db, actor, demo_admin=False):
+    q = db.query(models.Member).filter_by(tenant_id=actor.tenant_id)
+    if actor.role != 'super_admin' or demo_admin:
+        q = q.filter(models.Member.role != 'super_admin', models.Member.id != actor.id)
+        if actor.pod_id:
+            q = q.filter(models.Member.pod_id == actor.pod_id)
+    return q
+
+
 def _personal_preference_member(db, actor, member_id):
-    if actor.role != 'super_admin':
-        raise HTTPException(403, 'Not authorised to manage utilisation visibility')
+    _require_delegated_admin_permission(actor, PERMISSION_MANAGE_UTILISATION)
     member = db.query(models.Member).filter_by(tenant_id=actor.tenant_id, id=member_id).first()
     if member is None:
         raise HTTPException(404, 'Member not found')
+    if not _member_in_admin_scope(actor, member) or (actor.role != 'super_admin' and actor.id == member.id):
+        raise HTTPException(403, 'You cannot manage that person')
     return member
 
 
@@ -9331,20 +9343,16 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
 
 
 @app.get('/api/activity-utilisation')
-def activity_utilisation_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    if current_member.role != 'super_admin':
-        raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
-    rows = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.tenant_id == current_member.tenant_id).order_by(models.ActivityUtilisationTarget.effective_from).all()
+def activity_utilisation_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
+    _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_UTILISATION)
+    ids = [m.id for m in _utilisation_scope(db, current_member, demo_admin).all()]
+    rows = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.tenant_id == current_member.tenant_id, models.ActivityUtilisationTarget.member_id.in_(ids)).order_by(models.ActivityUtilisationTarget.effective_from).all()
     return [{'member_id': r.member_id, 'effective_from': r.effective_from, 'percentage': r.percentage, 'billable_percentage': r.billable_percentage} for r in rows]
 
 
 @app.put('/api/activity-utilisation/{member_id}')
 def update_activity_utilisation(member_id: str, payload: schemas.ActivityUtilisationUpdate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    if current_member.role != 'super_admin':
-        raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
-    member = db.query(models.Member).filter(models.Member.id == member_id, models.Member.tenant_id == current_member.tenant_id).first()
-    if member is None:
-        raise HTTPException(404, 'Member not found')
+    member = _personal_preference_member(db, current_member, member_id)
     row = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=payload.effective_from).first()
     billable_pct = payload.billable_percentage
     if "billable_percentage" not in payload.model_fields_set:
@@ -9367,11 +9375,7 @@ def update_activity_utilisation(member_id: str, payload: schemas.ActivityUtilisa
 
 @app.delete('/api/activity-utilisation/{member_id}/{effective_from}')
 def delete_activity_utilisation(member_id: str, effective_from: date, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    if current_member.role != 'super_admin':
-        raise HTTPException(403, 'Only Super Admin can manage utilisation targets')
-    member = db.query(models.Member).filter(models.Member.id == member_id, models.Member.tenant_id == current_member.tenant_id).first()
-    if member is None:
-        raise HTTPException(404, 'Member not found')
+    member = _personal_preference_member(db, current_member, member_id)
     row = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=current_member.tenant_id, member_id=member_id, effective_from=effective_from).first()
     if row is None:
         raise HTTPException(404, 'Utilisation history entry not found')
@@ -9382,13 +9386,13 @@ def delete_activity_utilisation(member_id: str, effective_from: date, current_me
 
 @app.get('/api/reports/activity-time-trends')
 def activity_time_trends(date_from: date, date_to: date, member_id: str = None, pod_id: str = None,
-                         current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+                         current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
     _require_delegated_admin_permission(current_member, PERMISSION_ACTIVITY_TRENDS)
     now = datetime.utcnow()
     if date_to < date_from or (date_to-date_from).days > 365 or date_to > now.date()+timedelta(days=1):
         raise HTTPException(400, 'Select a valid date range of at most 366 days')
     q = db.query(models.Member).filter(models.Member.tenant_id == current_member.tenant_id)
-    if current_member.role != 'super_admin':
+    if current_member.role != 'super_admin' or demo_admin:
         q = q.filter(models.Member.role != 'super_admin')
         if current_member.pod_id:
             q = q.filter(models.Member.pod_id == current_member.pod_id)
