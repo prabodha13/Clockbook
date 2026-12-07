@@ -25,3 +25,16 @@ const src=readFileSync(new URL('../src/ClientWorkloadReport.jsx',import.meta.url
 assert.ok(src.includes("api.getClientWorkload(grouping,'',dateFrom,dateTo)"));assert.ok(src.includes('result?.key===requestKey'));assert.ok(src.includes('unavailableSelection'));assert.ok(src.includes('workloadCsv(reportClients,meta)'));assert.ok(src.includes('data-workload-chart'));assert.ok(src.includes('minutes_per_item:b?.minutes_per_item??null'));
 const print=readFileSync(new URL('../src/clientWorkloadPrint.js',import.meta.url),'utf8');assert.ok(print.includes('printLabelLayout(points,1040,320)'));assert.ok(print.includes('start+=7'));assert.ok(print.includes('textContent'));assert.ok(!print.includes('innerHTML'));
 console.log('Client workload presentation, scoped filtering, weighted averages, dates, CSV and export contract checks passed');
+
+const css=readFileSync(new URL('../src/clientWorkloadReport.css',import.meta.url),'utf8');
+assert.ok(src.includes('cb-workload-comparison-head'));
+assert.equal((src.match(/className="cb-workload-sort-field"/g)||[]).length,2);
+assert.ok(src.includes('className="cb-workload-sort-check"'));
+assert.match(css,/\.cb-workload-sort\{[^}]*align-items:flex-end/);
+assert.match(css,/\.cb-workload-sort-field\{[^}]*flex-direction:column/);
+assert.match(css,/\.cb-workload-sort-check\{[^}]*align-items:center[^}]*min-height:38px/);
+assert.match(css,/\.cb-workload-sort-field > select\{[^}]*height:38px/);
+console.log('Client comparison toolbar alignment contract checks passed');
+
+assert.match(css,/\.cb-workload-report \.cb-trends-metric-group > h3\{[^}]*margin:0 0 12px[^}]*font-size:13px/);
+console.log("Metric group heading spacing contract passed");
