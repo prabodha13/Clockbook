@@ -6339,8 +6339,6 @@ def start_task(task_id: str, payload: schemas.TaskStart = schemas.TaskStart(), c
     if task.status == "submitted":
         raise HTTPException(400, "This task has already been submitted and cannot be started again")
 
-    if _task_handed_over(db, task):
-        raise HTTPException(409, "This task has been handed over. Complete your recorded work instead.")
 
     if task.tracks_number_label and task.start_count is None:
         if payload.start_count is None:
@@ -6497,8 +6495,6 @@ def reset_task(task_id: str, current_member: models.Member = Depends(get_current
     if not task:
         raise HTTPException(404, "Task not found")
     _require_task_in_scope(current_member, task, db, owner_can_access=True)
-    if _task_handed_over(db, task):
-        raise HTTPException(409, "Recorded time on a handed-over task cannot be reset")
     # A retry after a successful Reset is a no-op rather than a misleading failure.
     if task.status == "todo" and not (task.segments or []) and task.start_count is None and task.end_count is None:
         return task
