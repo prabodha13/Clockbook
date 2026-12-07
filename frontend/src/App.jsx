@@ -1337,7 +1337,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
     if (!person || (person.role === "super_admin" && !(isAdmin && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS))) || (isAdmin && currentUser.pod_id && person.pod_id !== currentUser.pod_id)) return "Another colleague";
     return name;
   };
-  const canReset = !handedOver && (isMine || isAdmin);
+  const canReset = isMine || isAdmin;
   const elapsed = elapsedSeconds(task, now);
   const owner = members.find((m) => m.id === task.owner_id);
   // A task created from logging help given or received can still be deleted by whoever
@@ -1390,7 +1390,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
       <StatusBadge status={task.status} />
       <div className="cb-row-time cb-mono">{elapsed > 0 ? formatHM(elapsed) : "0m"}</div>
       <div className="cb-row-actions">
-        {!handedOver && (task.status === "todo" || task.status === "paused") && (
+        {(task.status === "todo" || task.status === "paused") && (
           <button
             className="cb-icon-btn"
             title={timerActionPending ? (timerActionPending.taskId === task.id && timerActionPending.action === "start" ? "Starting…" : "Timer update in progress…") : (isMine ? "Start" : `Owned by ${owner ? owner.name : "someone else"}`)}
@@ -13091,7 +13091,7 @@ export default function App() {
 
   const myMostRecentPaused = (() => {
     if (!currentUser) return null;
-    const paused = tasks.filter((t) => t.owner_id === currentUser.id && t.status === "paused" && !t.handed_over);
+    const paused = tasks.filter((t) => t.owner_id === currentUser.id && t.status === "paused");
     if (paused.length === 0) return null;
     return paused.reduce((a, b) => (lastActivityTime(a) > lastActivityTime(b) ? a : b));
   })();
@@ -14261,7 +14261,6 @@ export default function App() {
   // A task that tracks a number needs that starting figure once, the first time it is
   // started. Once start_count is set, resuming after a pause skips straight to starting.
   function requestStart(task) {
-    if (task.handed_over) { showToast("This task has been handed over. Complete your recorded work instead.", true); return; }
     if (sleepAlertRef.current) {
       showToast("Resolve the time-away check before starting or resuming a timer.", true);
       return;
@@ -14385,7 +14384,7 @@ export default function App() {
       if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
       if (updated.id !== taskId) {
         setTasks(prev => [...prev.filter(t => t.id !== updated.id), updated]);
-        showToast("Task handed over. Recorded time stays with the original owner, who can complete their entry.");
+        showToast("Task handed over. Both owners can work on their own independent tasks.");
       } else {
         mergeTask(updated);
         showToast("Task reassigned");
