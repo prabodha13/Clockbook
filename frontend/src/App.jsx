@@ -1919,7 +1919,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const [showTeamUtilisation, setShowTeamUtilisation] = useState(true);
   const [teamUtilisationPeriod, setTeamUtilisationPeriod] = useState("today");
   const teamUtilisationScope = JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, currentUser.additional_permissions, demoAdmin]);
-  const teamUtilisation = useTeamUtilisation(teamUtilisationScope, canViewTeamUtilisation && viewFilter === "team" && showTeamUtilisation && !showActiveOnly, demoAdmin);
+
 
   // The selector uses only members from the active workspace and the Admin's authorised pod.
   // Super Admins retain workspace-wide visibility regardless of their own pod assignment.
@@ -1931,6 +1931,10 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
     ))
   );
   const viewedMember = pickableMembers.find((m) => m.id === viewFilter);
+  const selectedUtilisationMember = canViewTeamUtilisation && viewedMember ? viewedMember : null;
+  const teamUtilisation = useTeamUtilisation(teamUtilisationScope, canViewTeamUtilisation && !showActiveOnly && ((viewFilter === "team" && showTeamUtilisation) || !!selectedUtilisationMember), demoAdmin);
+  const selectedUtilisationData = selectedUtilisationMember ? teamUtilisation?.members?.[selectedUtilisationMember.id] : null;
+  const selectedUtilisationSnapshot = selectedUtilisationMember ? { enabled: true, data: selectedUtilisationData, unavailable: !!teamUtilisation && (!selectedUtilisationData || teamUtilisation.unavailable) } : null;
   useEffect(() => {
     if (!["everyone", "mine", "team"].includes(viewFilter) && !viewedMember) {
       setViewFilter("mine");
@@ -2215,7 +2219,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         )}
       </div>
 
-      <PersonalUtilisation key={`${workspaceId}:${currentUser.id}`} snapshot={personalUtilisation} />
+      <PersonalUtilisation key={`${workspaceId}:${selectedUtilisationMember?.id || currentUser.id}`} snapshot={selectedUtilisationMember ? selectedUtilisationSnapshot : personalUtilisation} memberName={selectedUtilisationMember?.name} />
 
       <div data-tour="task-search" style={{ margin: "2px 0 18px", maxWidth: 460 }}>
         <div style={{ position: "relative" }}>

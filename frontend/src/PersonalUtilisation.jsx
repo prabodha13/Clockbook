@@ -113,19 +113,20 @@ export function usePersonalUtilisation(memberId, active) {
   return token && snapshot?.token === token && snapshot?.memberId === memberId ? snapshot : null;
 }
 
-export default function PersonalUtilisation({ snapshot }) {
+export default function PersonalUtilisation({ snapshot, memberName }) {
   const [period, setPeriod] = useState('today');
+  const heading = memberName ? `${memberName.split(/\s+/)[0]}'s utilisation` : 'My utilisation';
   if (!snapshot?.enabled) return null;
   const data = snapshot.data;
-  if (!data) return <section className="cb-personal-utilisation" aria-label="My utilisation" aria-busy={!snapshot.unavailable}>
-    <div className="cb-personal-heading"><strong className="cb-personal-heading-title"><TrendingUp size={17} aria-hidden="true"/>My utilisation</strong></div>
-    <div className="cb-hint" role="status">{snapshot.unavailable ? 'Utilisation temporarily unavailable' : 'Loading utilisation…'}</div>
+  if (!data) return <section className="cb-personal-utilisation" aria-label={heading} aria-busy={!snapshot.unavailable}>
+    <div className="cb-personal-heading"><strong className="cb-personal-heading-title"><TrendingUp size={17} aria-hidden="true"/>{heading}</strong></div>
+    {snapshot.unavailable ? <div className="cb-hint" role="status">Utilisation temporarily unavailable</div> : memberName ? <TeamUtilisationSkeleton/> : <div className="cb-hint" role="status">Loading utilisation…</div>}
   </section>;
   const summary = data[period];
   if (!summary) return null;
-  return <section className="cb-personal-utilisation" aria-label="My utilisation" data-tour="personal-utilisation">
+  return <section className="cb-personal-utilisation" aria-label={heading} data-tour="personal-utilisation">
     <div className="cb-personal-heading">
-      <strong className="cb-personal-heading-title"><TrendingUp size={17} aria-hidden="true"/>My utilisation</strong>
+      <strong className="cb-personal-heading-title"><TrendingUp size={17} aria-hidden="true"/>{heading}</strong>
       <div className="cb-personal-period" role="group" aria-label="Utilisation period">
         {[['today','Today'],['week','Week to date']].map(([key,label]) => <button key={key} type="button" className={`cb-btn cb-btn-sm${period === key ? ' cb-btn-primary' : ''}`} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}
       </div>
@@ -135,7 +136,7 @@ export default function PersonalUtilisation({ snapshot }) {
       <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
-    <div className="cb-hint">Consistent utilisation and accurate time recording are expected. Unexplained gaps in working time may be subject to management review.</div>
+    {!memberName && <div className="cb-hint">Consistent utilisation and accurate time recording are expected. Unexplained gaps in working time may be subject to management review.</div>}
   </section>;
 }
 
