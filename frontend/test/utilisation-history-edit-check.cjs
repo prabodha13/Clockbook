@@ -1,0 +1,15 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
+const app = read('App.jsx'), field = read('ActivityTimeTrends.jsx');
+assert.match(app, /const maySetUtilisation = isAdmin && hasAdditionalPermission\(currentUser, ACCESS_PERMISSION.MANAGE_UTILISATION\)/);
+assert.match(app, /maySetUtilisation && .*<UtilisationField member=\{m\}/);
+assert.doesNotMatch(app, /<UtilisationField readOnly=\{isDemoAdminMode\}/);
+assert.match(field, /setEditingDate\(row.effective_from\); setDate\(row.effective_from\)/);
+assert.match(field, /overallInput.current\?\.focus/);
+assert.match(field, /Editing target effective \{editingDate\}/);
+assert.match(field, /disabled=\{!!editingDate \|\| busy\}/);
+assert.match(field, /onClick=\{\(\)=>editHistory\(r\)\}/);
+assert.match(field, /api.saveActivityUtilisation\(member.id,value===''\?null:Number\(value\),date,billable===''\?null:Number\(billable\)\)/);
+console.log('Utilisation history edit and demo permission source checks passed');
