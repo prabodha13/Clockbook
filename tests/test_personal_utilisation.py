@@ -77,7 +77,7 @@ def test_personal_current_day_week_and_existing_report(monkeypatch):
         task(peer,'2026-12-09T01:00:00','2026-12-09T11:00:00','Chargeable')
         s.commit()
         result = main.my_utilisation(staff,s)
-        assert set(result) == {'enabled','today','week','capacity_may_be_incomplete'}
+        assert set(result) == {'enabled','today','week','capacity_may_be_incomplete','day_closed'}
         assert result['enabled'] and not result['capacity_may_be_incomplete']
         today = result['today']; week = result['week']
         assert today['overall']['actual_seconds'] == 10800

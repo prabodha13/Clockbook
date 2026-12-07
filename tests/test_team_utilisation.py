@@ -69,3 +69,17 @@ def test_team_utilisation_scope_and_personal_parity(monkeypatch):
         assert response.status_code==200 and set(response.json()['members'])=={admin.id,staff.id}
     finally:
         main._personal_leave_cache.clear(); s.close()
+
+
+def test_variance_day_closed_conservative():
+    from types import SimpleNamespace
+    member = SimpleNamespace(timezone_name='Asia/Colombo', work_arrangement='office')
+    assert not main._utilisation_day_closed(member, datetime(2026,12,7,12,29), 28800, False)
+    assert main._utilisation_day_closed(member, datetime(2026,12,7,12,30), 28800, False)
+    assert not main._utilisation_day_closed(member, datetime(2026,12,7,12,30), 14400, False)
+    assert not main._utilisation_day_closed(member, datetime(2026,12,7,12,30), 28800, True)
+    assert not main._utilisation_day_closed(member, datetime(2026,12,12,12,30), 28800, False)
+    member.work_arrangement='remote'
+    assert not main._utilisation_day_closed(member, datetime(2026,12,7,12,30), 28800, False)
+    member.work_arrangement='office'; member.timezone_name='Europe/Dublin'
+    assert not main._utilisation_day_closed(member, datetime(2026,12,7,20), 28800, False)
