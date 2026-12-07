@@ -1417,7 +1417,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
           </button>
         )}
         {isMine && task.can_change_client === true && ["todo", "paused", "running"].includes(task.status) && onChangeClient && (
-          <button className="cb-icon-btn" title="Change client" aria-label="Change client" onClick={() => onChangeClient(task)}>
+          <button className="cb-icon-btn" title="Edit task" aria-label="Edit task" onClick={() => onChangeClient(task)}>
             <Edit3 size={14} />
           </button>
         )}
@@ -1840,37 +1840,36 @@ function SuggestedTasksSection({ currentUser, clients, templates, roles, taskTyp
   );
 }
 
-function ChangeTaskClientModal({ task, clients, currentUser, onSave, onClose }) {
-  const [clientId, setClientId] = useState("");
+function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, onSave, onClose }) {
+  const expected = { client_id: task.client_id, name: task.name, role: task.role || "", task_type: task.task_type || "" };
+  const [values, setValues] = useState(expected);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const options = clients.filter((client) => client.id !== task.client_id &&
-    !String(client.id).startsWith(UNASSIGNED_CLIENT_ID) &&
+  const set = (key, value) => setValues(prev => ({ ...prev, [key]: value }));
+  const options = clients.filter(client => !String(client.id).startsWith(UNASSIGNED_CLIENT_ID) &&
     client.name.trim().toLowerCase() !== "internal support" &&
-    (!client.pod_id || currentUser.role === "super_admin" ||
-      client.pod_id === currentUser.pod_id || (currentUser.role === "admin" && !currentUser.pod_id)));
+    (!client.pod_id || currentUser.role === "super_admin" || client.pod_id === currentUser.pod_id || (currentUser.role === "admin" && !currentUser.pod_id)));
+  const valid = values.name.trim() && options.some(c => c.id === values.client_id);
   async function save() {
-    if (busy || !options.some((client) => client.id === clientId)) return;
+    if (busy || !valid) return;
     setBusy(true); setError("");
-    try { await onSave(task.id, clientId, task.client_id); onClose(); }
-    catch (err) { setError(err.message || "Could not change client"); }
+    try { await onSave(task.id, { expected, values }); onClose(); }
+    catch (err) { setError(err.message || "Could not edit task"); }
     finally { setBusy(false); }
   }
   return (
-    <div className="cb-overlay" onMouseDown={(e) => { if (!busy && e.target === e.currentTarget) onClose(); }}>
-      <div className="cb-modal" role="dialog" aria-modal="true" aria-label="Change client">
-        <div className="cb-modal-head"><div className="cb-modal-title">Change client</div>
-          <button className="cb-icon-btn" aria-label="Close" disabled={busy} onClick={onClose}><X size={16} /></button></div>
+    <div className="cb-overlay" onMouseDown={e => { if (!busy && e.target === e.currentTarget) onClose(); }}>
+      <div className="cb-modal" role="dialog" aria-modal="true" aria-label="Edit task">
+        <div className="cb-modal-head"><div className="cb-modal-title">Edit task</div><button className="cb-icon-btn" aria-label="Close" disabled={busy} onClick={onClose}><X size={16}/></button></div>
         <div className="cb-modal-body">
-          <div className="cb-field"><label className="cb-label">Current client</label><div>{task.client_name}</div></div>
-          <div className="cb-field"><label className="cb-label">Correct client</label>
-            <SearchableSelect options={options} value={clientId} onChange={setClientId} placeholder="Search clients..." getLabel={(c) => c.name} getSecondary={(c) => c.code || ""} />
-          </div>
-          <div style={{ color: "var(--ink-soft)", fontSize: 13 }}>Recorded time, timer status and work period will remain unchanged.</div>
+          <div className="cb-field"><label className="cb-label">Client</label><SearchableSelect options={options} value={values.client_id} onChange={v => set("client_id", v)} placeholder="Search clients..." getLabel={c => c.name} getSecondary={c => c.code || ""}/></div>
+          <div className="cb-field"><label className="cb-label">Task name</label><input className="cb-input" value={values.name} maxLength={240} disabled={busy || !!(task.source_template_task_id || task.source_template_name)} onChange={e => set("name", e.target.value)}/></div>
+          <div className="cb-field"><label className="cb-label">Role</label><select className="cb-input" value={values.role} disabled={busy} onChange={e => set("role", e.target.value)}><option value="">Select role</option>{roles.map(r => <option key={r.id} value={r.name}>{r.name}</option>)}</select></div>
+          <div className="cb-field"><label className="cb-label">Task type</label><select className="cb-input" value={values.task_type} disabled={busy} onChange={e => set("task_type", e.target.value)}><option value="">Select task type</option>{taskTypes.filter(t => !/helping|learning|meeting|training|colleague support|dext|bank reconciliation|bank processing/i.test(t.name)).map(t => <option key={t.id} value={t.name}>{t.name}</option>)}</select></div>
+          <div style={{color:"var(--ink-soft)",fontSize:13}}>Recorded time, timer status and work period remain unchanged. Template names and incompatible work-period changes are protected.</div>
           {error && <div className="cb-error" role="alert">{error}</div>}
         </div>
-        <div className="cb-modal-foot"><button className="cb-btn cb-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
-          <button className="cb-btn cb-btn-primary" disabled={busy || !options.some((client) => client.id === clientId)} onClick={save}>{busy ? "Saving..." : "Save changes"}</button></div>
+        <div className="cb-modal-foot"><button className="cb-btn cb-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button><button className="cb-btn cb-btn-primary" disabled={busy || !valid} onClick={save}>{busy ? "Saving..." : "Save changes"}</button></div>
       </div>
     </div>
   );
@@ -2252,7 +2251,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       <Group title="Submitted today" items={submittedToday} empty="Nothing submitted yet today." />
         </>
       )}
-      {clientCorrection?.scope === correctionScope && <ChangeTaskClientModal key={`${correctionScope}:${clientCorrection.task.id}`} task={clientCorrection.task} clients={clients} currentUser={currentUser} onSave={onCorrectClient} onClose={() => setClientCorrection(null)} />}
+      {clientCorrection?.scope === correctionScope && <ChangeTaskClientModal key={`${correctionScope}:${clientCorrection.task.id}`} task={clientCorrection.task} clients={clients} roles={roles} taskTypes={taskTypes} currentUser={currentUser} onSave={onCorrectClient} onClose={() => setClientCorrection(null)} />}
     </div>
   );
 }
@@ -14353,16 +14352,14 @@ export default function App() {
     }
   }
 
-  async function correctTaskClient(taskId, clientId, expectedClientId) {
+  async function correctTaskClient(taskId, payload) {
     const token = getToken();
     const memberId = currentUserRef.current?.id;
-    const updated = await api.correctTaskClient(taskId, clientId, expectedClientId);
+    const updated = await api.editTask(taskId, payload);
     if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
-    // Only merge classification metadata. A timer response may have arrived while saving.
-    setTasks((prev) => prev.map((t) => t.id === taskId && t.owner_id === memberId && t.client_id === expectedClientId
-      ? { ...t, client_id: updated.client_id, client_name: updated.client_name, can_change_client: updated.can_change_client }
-      : t));
-    showToast("Client changed");
+    setTasks(prev => prev.map(t => t.id === taskId && t.owner_id === memberId && t.status !== "submitted" && Object.entries(payload.expected).every(([k,v]) => (t[k] || "") === v)
+      ? {...t, client_id: updated.client_id, client_name: updated.client_name, name: updated.name, role: updated.role, task_type: updated.task_type, can_change_client: updated.can_change_client} : t));
+    showToast("Task updated");
   }
 
   async function reassignTask(taskId, ownerId) {
