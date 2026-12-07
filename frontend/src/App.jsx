@@ -1366,7 +1366,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
                 className="cb-owner-select"
                 value={task.owner_id || ""}
                 onChange={(e) => onReassign(task.id, e.target.value)}
-                disabled={task.status === "running"}
+                disabled={task.status !== "todo" && task.status !== "paused"}
               >
                 {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
@@ -14367,8 +14367,17 @@ export default function App() {
 
   async function reassignTask(taskId, ownerId) {
     try {
+      const token = getToken();
+      const memberId = currentUserRef.current?.id;
       const updated = await api.reassignTask(taskId, ownerId);
-      mergeTask(updated);
+      if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
+      if (updated.id !== taskId) {
+        setTasks(prev => [...prev.filter(t => t.id !== updated.id), updated]);
+        showToast("Task handed over. Recorded time stays with the original owner, who can complete their entry.");
+      } else {
+        mergeTask(updated);
+        showToast("Task reassigned");
+      }
     } catch (err) {
       showToast(err.message, true);
     }
