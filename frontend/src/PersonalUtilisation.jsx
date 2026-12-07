@@ -41,7 +41,7 @@ export function PersonalUtilisationVisibility({ memberId }) {
   </div>;
 }
 
-export function UtilisationBar({ name, metric, partial }) {
+export function UtilisationBar({ name, metric, partial, dayClosed = false }) {
   if (!metric) return null;
   const achieved = metric.target_achieved;
   const width = achieved == null ? 0 : Math.max(0, Math.min(100, achieved));
@@ -49,6 +49,9 @@ export function UtilisationBar({ name, metric, partial }) {
   const remaining = applicable ? Math.max(0, metric.target_seconds - metric.progress_seconds) : null;
   const excess = applicable ? Math.max(0, metric.progress_seconds - metric.target_seconds) : 0;
   const met = applicable && remaining === 0;
+  const varianceClass = !applicable ? undefined : met ? 'cb-utilisation-met' : dayClosed ? 'cb-utilisation-shortfall' : 'cb-utilisation-pending';
+  const varianceTime = seconds => seconds < 30 && seconds > 0 ? '<1m' : fmt(seconds);
+  const varianceLabel = !applicable ? 'No applicable target' : excess > 0 ? `Variance: +${varianceTime(excess)} · Target exceeded` : met ? 'Variance: 0m · Target achieved' : `Variance: −${varianceTime(remaining)}`;
   return <div className="cb-personal-metric">
     <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">Target: {pct(metric.expected_utilisation)}</span></div>
     <div className="cb-personal-track" role="progressbar" aria-label={`${name} target progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} of target achieved`}>
@@ -56,7 +59,7 @@ export function UtilisationBar({ name, metric, partial }) {
         <strong className="cb-personal-value cb-mono" aria-hidden="true">{achieved == null ? 'N/A' : `${pct(achieved)} of target`}</strong>
       </div>
     </div>
-    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span className={met ? 'cb-utilisation-met' : undefined}>{remaining == null ? 'No applicable target' : excess > 0 ? `Target exceeded by ${fmt(excess)}` : met ? 'Target achieved' : `${fmt(remaining)} remaining`}</span></div>
+    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span className={varianceClass}>{varianceLabel}</span></div>
     {(name === 'Billable utilisation' || metric.utilisation !== achieved) && <div className="cb-hint">Actual utilisation: {pct(metric.utilisation)}</div>}
     {partial && <div className="cb-hint">Configured target days only</div>}
   </div>;
@@ -127,8 +130,8 @@ export default function PersonalUtilisation({ snapshot }) {
       </div>
     </div>
     {summary.has_capacity ? <div className={`cb-personal-grid${summary.billable ? '' : ' cb-personal-grid-single'}`}>
-      <UtilisationBar name="Overall utilisation" metric={summary.overall}/>
-      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target}/>
+      <UtilisationBar name="Overall utilisation" metric={summary.overall} dayClosed={data.day_closed === true}/>
+      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
     <div className="cb-hint">Consistent utilisation and accurate time recording are expected. Unexplained gaps in working time may be subject to management review.</div>
@@ -167,8 +170,8 @@ export function TeamUtilisationBars({ data, period }) {
   if (!summary) return null;
   return <div className="cb-team-utilisation">
     {summary.has_capacity ? <div className="cb-personal-grid">
-      <UtilisationBar name="Overall utilisation" metric={summary.overall}/>
-      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target}/>
+      <UtilisationBar name="Overall utilisation" metric={summary.overall} dayClosed={data.day_closed === true}/>
+      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
   </div>;
