@@ -41,7 +41,7 @@ export function PersonalUtilisationVisibility({ memberId }) {
   </div>;
 }
 
-function UtilisationBar({ name, metric, partial }) {
+export function UtilisationBar({ name, metric, partial }) {
   if (!metric) return null;
   const achieved = metric.target_achieved;
   const width = achieved == null ? 0 : Math.max(0, Math.min(100, achieved));
@@ -130,4 +130,43 @@ export default function PersonalUtilisation({ snapshot }) {
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
     <div className="cb-hint">Consistent utilisation and accurate time recording are expected. Unexplained gaps in working time may be subject to management review.</div>
   </section>;
+}
+
+
+// Scoped, read-only team aggregates; never retain results across sessions or demo scopes.
+export function useTeamUtilisation(scope, active, demoAdmin) {
+  const token = active ? getToken() : null;
+  const [snapshot, setSnapshot] = useState(null);
+  useEffect(() => {
+    setSnapshot(null);
+    if (!active || !token) return;
+    let live = true, pending = false;
+    const refresh = async () => {
+      if (!live || pending || document.hidden || getToken() !== token) return;
+      pending = true;
+      try {
+        const data = await api.getTeamUtilisation(demoAdmin);
+        if (live && getToken() === token) setSnapshot({token, scope, members: data.members || {}});
+      } catch {
+        if (live && getToken() === token) setSnapshot({token, scope, unavailable: true});
+      } finally { pending = false; }
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { live = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [scope, active, demoAdmin, token]);
+  return active && token && snapshot?.scope === scope && snapshot?.token === token ? snapshot : null;
+}
+
+export function TeamUtilisationBars({ data, period }) {
+  const summary = data?.[period];
+  if (!summary) return null;
+  return <div className="cb-team-utilisation">
+    {summary.has_capacity ? <div className="cb-personal-grid">
+      <UtilisationBar name="Overall utilisation" metric={summary.overall}/>
+      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target}/>
+    </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
+    {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
+  </div>;
 }

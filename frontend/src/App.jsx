@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
-import PersonalUtilisation, { usePersonalUtilisation } from "./PersonalUtilisation.jsx";
+import PersonalUtilisation, { usePersonalUtilisation, useTeamUtilisation, TeamUtilisationBars } from "./PersonalUtilisation.jsx";
 import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
@@ -1887,7 +1887,7 @@ function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, o
   );
 }
 
-function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null }) {
+function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false }) {
   const [clientCorrection, setClientCorrection] = useState(null);
   const correctionScope = `${workspaceId}:${currentUser.id}:${currentUser.role}`;
   const openClientCorrection = (task) => setClientCorrection({ task, scope: correctionScope });
@@ -1915,6 +1915,12 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const isSuperAdmin = currentUser.role === "super_admin";
   const canSeeSuperAdmins = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS);
   const canUseTeamView = isAdmin || currentUser.role === "admin" || currentUser.role === "super_admin";
+  const canViewTeamUtilisation = canUseTeamView && !forceSelfOnly && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.ACTIVITY_TRENDS);
+  const [showTeamUtilisation, setShowTeamUtilisation] = useState(true);
+  const [teamUtilisationPeriod, setTeamUtilisationPeriod] = useState("today");
+  const teamUtilisationScope = JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, currentUser.additional_permissions, demoAdmin]);
+  const teamUtilisation = useTeamUtilisation(teamUtilisationScope, canViewTeamUtilisation && viewFilter === "team" && showTeamUtilisation && !showActiveOnly, demoAdmin);
+
   // The selector uses only members from the active workspace and the Admin's authorised pod.
   // Super Admins retain workspace-wide visibility regardless of their own pod assignment.
   const pickableMembers = members.filter((m) =>
@@ -2121,6 +2127,13 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
               </select>
             </div>
           )}
+          {canViewTeamUtilisation && <div className="cb-team-utilisation-controls">
+            <label><input type="checkbox" checked={showTeamUtilisation} onChange={e => setShowTeamUtilisation(e.target.checked)}/> Show utilisation</label>
+            {showTeamUtilisation && <div className="cb-personal-period" role="group" aria-label="Team utilisation period">
+              {[["today", "Today"], ["week", "Week to date"]].map(([key,label]) => <button key={key} type="button" className={`cb-btn cb-btn-sm${teamUtilisationPeriod === key ? " cb-btn-primary" : ""}`} aria-pressed={teamUtilisationPeriod === key} onClick={() => setTeamUtilisationPeriod(key)}>{label}</button>)}
+            </div>}
+            {showTeamUtilisation && (!teamUtilisation || teamUtilisation.unavailable) && <span className="cb-hint" role="status">{teamUtilisation?.unavailable ? "Utilisation temporarily unavailable" : "Loading utilisation…"}</span>}
+          </div>}
           <table className="cb-table">
             <thead>
               <tr>
@@ -2135,8 +2148,8 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
             <tbody>
               {teamRows.map(({ member, trackedToday, inProgressCount, submittedTodayCount, runningTask, pausedTask }) => {
                 return (
+                  <Fragment key={member.id}>
                   <tr
-                    key={member.id}
                     style={{ cursor: "pointer" }}
                     title={`Open ${member.name}'s dashboard`}
                     onClick={() => setViewFilter(member.id === currentUser.id ? "mine" : member.id)}
@@ -2163,6 +2176,8 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
                         : <span style={{ color: "var(--ink-faint)" }}>Unavailable</span>}
                     </td>}
                   </tr>
+                  {canViewTeamUtilisation && showTeamUtilisation && teamUtilisation?.members?.[member.id] && <tr className="cb-team-utilisation-row"><td colSpan={calamariConnected ? 6 : 5}><TeamUtilisationBars data={teamUtilisation.members[member.id]} period={teamUtilisationPeriod}/></td></tr>}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -15034,6 +15049,7 @@ export default function App() {
                 timerActionPending={timerActionPending}
                 calamariConnected={integrationStatus.calamari_connected}
                 personalUtilisation={personalUtilisation}
+                demoAdmin={realIsSuperAdmin && effectiveRole === "admin"}
               />
             )}
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}

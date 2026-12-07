@@ -16,3 +16,10 @@
 @media (max-width: 480px) { .cb-personal-heading { align-items: flex-start; flex-direction: column; } }
 
 @media (max-width: 720px) { .cb-personal-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.cb-team-utilisation-controls { display:flex; align-items:center; justify-content:flex-end; gap:10px; flex-wrap:wrap; padding:8px 12px; border-bottom:1px solid var(--line); }
+.cb-team-utilisation-controls label { display:flex; align-items:center; gap:6px; font-size:12px; }
+.cb-team-utilisation-row > td { padding: 4px 12px 10px !important; }
+.cb-team-utilisation { background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:8px 12px; display:grid; gap:5px; }
+.cb-team-utilisation .cb-personal-track { height:20px; }
+.cb-team-utilisation .cb-personal-value { font-size:11px; }

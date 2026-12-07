@@ -68,6 +68,7 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
+  getTeamUtilisation: (demoAdmin = false) => request('/team/utilisation' + (demoAdmin ? '?demo_admin=true' : ''), {cache:'no-store'}, 90000),
   getMyUtilisation: () => request('/my-utilisation', {cache:'no-store'}, 90000),
   getPersonalUtilisationVisibility: id => request(`/activity-utilisation-visibility/${encodeURIComponent(id)}`, {cache:'no-store'}),
   setPersonalUtilisationVisibility: (id, enabled) => request(`/activity-utilisation-visibility/${encodeURIComponent(id)}`, {method:'PUT', body:JSON.stringify({enabled})}),
