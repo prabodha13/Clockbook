@@ -9419,21 +9419,24 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
     preference = _personal_preference(db, m.tenant_id, m.id)
     if not preference or not preference.enabled:
         return {'enabled': False}
-    now = datetime.utcnow()
+    return _utilisation_for_member(m, datetime.utcnow(),
+        db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=m.tenant_id, member_id=m.id).all(),
+        {r.name: r.is_billable for r in db.query(models.TaskTypeOption).filter_by(tenant_id=m.tenant_id).all()},
+        db.query(models.TimeIntegrityAuditEntry).filter_by(tenant_id=m.tenant_id, member_id=m.id).filter(models.TimeIntegrityAuditEntry.entry_source.in_(['Raw Manual','Manual Adjustment'])).order_by(models.TimeIntegrityAuditEntry.recorded_at, models.TimeIntegrityAuditEntry.revision).all(),
+        db.query(models.TaskInstance).filter_by(tenant_id=m.tenant_id, owner_id=m.id).all(),
+        lambda start, end: _personal_utilisation_leave(db, m, start, end))
+
+
+def _utilisation_for_member(m, now, history, billing, snapshots, tasks, leave):
     zone = trends.zone_for(m)
     today = trends.local_date(now, zone)
     start = today - timedelta(days=today.weekday())
     from collections import defaultdict
     records = defaultdict(float)
     billable = defaultdict(float)
-    history = db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=m.tenant_id, member_id=m.id).filter(models.ActivityUtilisationTarget.effective_from <= today).all()
-    billing = {r.name: r.is_billable for r in db.query(models.TaskTypeOption).filter_by(tenant_id=m.tenant_id).all()}
-    manual_dates = {}
-    snapshots = db.query(models.TimeIntegrityAuditEntry).filter_by(tenant_id=m.tenant_id, member_id=m.id).filter(models.TimeIntegrityAuditEntry.entry_source.in_(['Raw Manual','Manual Adjustment'])).order_by(models.TimeIntegrityAuditEntry.recorded_at, models.TimeIntegrityAuditEntry.revision).all()
-    for row in snapshots:
-        manual_dates[row.task_id] = row.work_date
-    # Retain complete task segments, including earlier days, for adjustment attribution.
-    for task in db.query(models.TaskInstance).filter_by(tenant_id=m.tenant_id, owner_id=m.id).all():
+    history = [r for r in history if r.effective_from <= today]
+    manual_dates = {row.task_id: row.work_date for row in snapshots}
+    for task in tasks:
         days, _ = trends.task_days(task, zone, now, manual_dates.get(task.id))
         is_billable = trends.billing_slot(task.task_type, billing) == 0
         for day, values in days.items():
@@ -9442,7 +9445,7 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
                 records[day] += seconds
                 if is_billable:
                     billable[day] += seconds
-    unavailable, incomplete = _personal_utilisation_leave(db, m, start, today)
+    unavailable, incomplete = leave(start, today)
     rows = []
     day = start
     while day <= today:
@@ -9453,9 +9456,80 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
                      'target': capacity * (100 if pct is None else pct) / 100,
                      'billable_target': capacity * billable_pct / 100 if billable_pct is not None else None})
         day += timedelta(days=1)
-    # Return aggregates only, with no task names, identities, leave reasons or audit metrics.
     return {'enabled': True, 'today': _personal_utilisation_summary(rows[-1:]),
             'week': _personal_utilisation_summary(rows), 'capacity_may_be_incomplete': incomplete}
+
+
+@app.get('/api/team/utilisation')
+def team_utilisation(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
+    _require_delegated_admin_permission(current_member, PERMISSION_ACTIVITY_TRENDS)
+    actor = current_member
+    q = db.query(models.Member).filter_by(tenant_id=actor.tenant_id)
+    # Demo can only narrow the real super admin's scope; it never grants access to regular admins.
+    restricted = actor.role != 'super_admin' or demo_admin
+    if restricted:
+        if demo_admin and actor.role == 'super_admin':
+            q = q.filter(or_(models.Member.role != 'super_admin', models.Member.id == actor.id))
+        elif not _has_permission(actor, PERMISSION_MANAGE_SUPER_ADMINS):
+            q = q.filter(models.Member.role != 'super_admin')
+        if actor.pod_id:
+            q = q.filter(models.Member.pod_id == actor.pod_id)
+    members = q.all()
+    if not members:
+        return {'members': {}}
+    ids = [m.id for m in members]
+    now = datetime.utcnow()
+    from collections import defaultdict
+    histories, snapshots, tasks, groups = (defaultdict(list) for _ in range(4))
+    for r in db.query(models.ActivityUtilisationTarget).filter_by(tenant_id=actor.tenant_id).filter(models.ActivityUtilisationTarget.member_id.in_(ids)).all():
+        histories[r.member_id].append(r)
+    for r in db.query(models.TimeIntegrityAuditEntry).filter_by(tenant_id=actor.tenant_id).filter(models.TimeIntegrityAuditEntry.member_id.in_(ids), models.TimeIntegrityAuditEntry.entry_source.in_(['Raw Manual','Manual Adjustment'])).order_by(models.TimeIntegrityAuditEntry.recorded_at, models.TimeIntegrityAuditEntry.revision).all():
+        snapshots[r.member_id].append(r)
+    for task in db.query(models.TaskInstance).filter_by(tenant_id=actor.tenant_id).filter(models.TaskInstance.owner_id.in_(ids)).all():
+        if restricted and actor.pod_id and task.submitted_pod_id and task.submitted_pod_id != actor.pod_id:
+            continue
+        tasks[task.owner_id].append(task)
+    billing = {r.name: r.is_billable for r in db.query(models.TaskTypeOption).filter_by(tenant_id=actor.tenant_id).all()}
+    for m in members:
+        today = trends.local_date(now, trends.zone_for(m))
+        groups[(today-timedelta(days=today.weekday()), today)].append(m)
+    result = {}
+    for (start, end), group in groups.items():
+        # Reuse the bounded per-member leave cache; batch only missing entries by local date range.
+        adjustments = {}
+        missing = []
+        keys = {m.id: (m.tenant_id, m.id, m.email, m.weekly_capacity_hours, m.capacity_effective_from, start, end) for m in group}
+        with _personal_leave_cache_lock:
+            for m in group:
+                cache_key = keys[m.id]
+                cached = _personal_leave_cache.get(cache_key)
+                if not cached or cached[0] <= time.monotonic():
+                    cache_key = ("team",) + keys[m.id]
+                    cached = _personal_leave_cache.get(cache_key)
+                if cached and cached[0] > time.monotonic():
+                    adjustments[m.id] = (cached[1], cached[2])
+                    _personal_leave_cache.move_to_end(cache_key)
+                else:
+                    missing.append(m)
+        if missing:
+            try:
+                unavailable, meta = _calamari_daily_adjustments(db, missing, start, end)
+                incomplete = not meta.get('connected') or bool(meta.get('warnings'))
+            except HTTPException:
+                unavailable, incomplete = {}, True
+            with _personal_leave_cache_lock:
+                for m in missing:
+                    value = unavailable.get(m.id, {})
+                    adjustments[m.id] = (value, incomplete)
+                    # A warning for another employee must not pollute the personal panel.
+                    cache_key = ("team",) + keys[m.id] if incomplete else keys[m.id]
+                    _personal_leave_cache[cache_key] = (time.monotonic() + (60 if incomplete else 300), value, incomplete)
+                    _personal_leave_cache.move_to_end(cache_key)
+                while len(_personal_leave_cache) > 1024:
+                    _personal_leave_cache.popitem(last=False)
+        for m in group:
+            result[m.id] = _utilisation_for_member(m, now, histories[m.id], billing, snapshots[m.id], tasks[m.id], lambda a,b: adjustments[m.id])
+    return {'members': result}
 
 
 @app.get('/api/activity-utilisation')
