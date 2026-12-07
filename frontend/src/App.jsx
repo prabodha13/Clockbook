@@ -5105,7 +5105,7 @@ function SettingsView({
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Team & Staff</div>
                   {selected.role !== "admin" && <div className="cb-hint" style={{ marginBottom: 6 }}>Elevated administration permissions can only be granted to Admins.</div>}
                   {checkbox(ACCESS_PERMISSION.MANAGE_PODS, "Manage pods", "Create/delete pods and reassign people only within existing Admin pod scope.", true)}
-                  {checkbox(ACCESS_PERMISSION.MANAGE_UTILISATION, "Manage Utilisation Targets", "Set overall and billable targets and dashboard visibility for permitted staff, excluding yourself and Super Admins.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_UTILISATION, "Manage Utilisation Targets", "Manage targets and dashboard visibility. Pod-restricted admins can manage ordinary staff in their pod only. Unrestricted admins can also manage admins, including themselves; Super Admin targets additionally require Manage Super Admins.", true)}
                   {checkbox(ACCESS_PERMISSION.ASSIGN_PODS_ACROSS_PODS, "Assign pods across workspace", "Change other non-Super-Admin employees’ pods across the workspace. Does not allow changing your own pod or grant access to other staff settings or reports.", true)}
                   {checkbox(ACCESS_PERMISSION.CHANGE_OWN_POD, "Change own pod", "Change only your own pod assignment. Does not grant permission to reassign anyone else.", true)}
                   {checkbox(ACCESS_PERMISSION.ADD_STAFF_MANUALLY, "Add staff manually", "Create a new staff login directly from the Staff page.", true)}
@@ -9099,7 +9099,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
   // the current Admin pod scope. Never broaden Super Admin or unassigned Admin access.
   const staffDirectoryMembers = useMemo(() => {
     const scoped = currentUser?.role === "admin"
-      ? members.filter((m) => m.role !== "super_admin" && (crossPodAssignments || !currentUser.pod_id || m.pod_id === currentUser.pod_id))
+      ? members.filter((m) => m.role === "super_admin" ? (!isDemoAdminMode && !currentUser.pod_id && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS)) : (crossPodAssignments || !currentUser.pod_id || m.pod_id === currentUser.pod_id))
       : members;
     // In Super Admin's simulated Admin view only, show a self entry for
     // personal preferences and ordinary staff settings without exposing other Super Admins.
@@ -9222,7 +9222,8 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
       )}
       <div className="cb-card-list">
         {staffDirectoryMembers.map((m) => {
-          const podAssignmentOnly = currentUser?.role === "admin" && !!currentUser.pod_id && m.pod_id !== currentUser.pod_id && m.id !== currentUser.id;
+          const protectedSuperAdmin = currentUser?.role === "admin" && m.role === "super_admin";
+          const podAssignmentOnly = protectedSuperAdmin || (currentUser?.role === "admin" && !!currentUser.pod_id && m.pod_id !== currentUser.pod_id && m.id !== currentUser.id);
           // Cross-pod assignment visibility does not confer permission to edit staff settings.
           return <div className="cb-row" key={m.id}>
             <div className="cb-row-main" style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -9258,7 +9259,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                     />
                     h/wk
                   </label>
-                  {maySetUtilisation && (currentUser.role === "super_admin" || (isDemoAdminMode && (m.role !== "super_admin" || (m.__demo_self_entry === true && m.id === currentUser.id))) || (!podAssignmentOnly && m.id !== currentUser.id && m.role !== "super_admin")) && <UtilisationField member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
+                  {maySetUtilisation && (currentUser.role === "super_admin" || (isDemoAdminMode && (m.role !== "super_admin" || (m.__demo_self_entry === true && m.id === currentUser.id))) || (currentUser.role === "admin" && (currentUser.pod_id ? (m.role === "member" && m.id !== currentUser.id && m.pod_id === currentUser.pod_id) : (m.role !== "super_admin" || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS))))) && <UtilisationField member={m} history={utilisationRows === null ? null : utilisationRows.filter(r => r.member_id === m.id)} onSaved={onUtilisationSaved} /> }
                   <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     From
                     <input
@@ -9312,7 +9313,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                   )}
                 </div>
               )}
-              {((m.id === currentUser.id ? canChangeOwnPod : mayAssignPod) && pods.length > 0) && (
+              {(!protectedSuperAdmin && (m.id === currentUser.id ? canChangeOwnPod : mayAssignPod) && pods.length > 0) && (
                 <select
                   className="cb-select"
                   style={{ width: 150, padding: "6px 24px 6px 10px", fontSize: 12.5 }}
