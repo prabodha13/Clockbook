@@ -6,7 +6,7 @@ const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8
 const app = read('App.jsx'), field = read('ActivityTimeTrends.jsx'), panel = read('PersonalUtilisation.jsx'), css = read('personalUtilisation.css');
 assert.match(app, /const personalUtilisation = usePersonalUtilisation\(authState === "ready" \? currentUser\?\.id : null, view === "dashboard"\)/);
 assert.match(app, /<PersonalUtilisation[^>]+snapshot=\{personalUtilisation\}/);
-assert.match(app, /maySetUtilisation && <UtilisationField[^>]+history=\{utilisationRows === null \? null/);
+assert.match(app, /maySetUtilisation && .*<UtilisationField[^>]+history=\{utilisationRows === null \? null/);
 assert.match(field, /width:92,minWidth:92,maxWidth:92,flexShrink:0/);
 assert.match(field, /disabled=\{history === null\}/);
 assert.match(panel, /snapshot\?\.token === token && snapshot\?\.memberId === memberId/);
@@ -19,9 +19,9 @@ assert.match(panel, /Math.max\(0, metric.target_seconds - metric.progress_second
 assert.match(panel, /cb-personal-grid-single/);
 assert.match(css, /@container \(min-width: 80px\)/);
 assert.match(css, /container-type: inline-size/);
-assert.match(app, /JSON.stringify\(\[token, workspaceId, memberId\]\)/);
+assert.match(app, /JSON.stringify\(\[token, workspaceId, memberId, demoAdmin, podId\]\)/);
 assert.match(app, /scopeRef.current === scope && getToken\(\) === token && revision.current === started/);
-assert.match(app, /authState === "ready" && realIsSuperAdmin && effectiveIsSuperAdmin, view === "staff"/);
+assert.match(app, /authState === "ready" && isAdmin && hasAdditionalPermission\(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_UTILISATION\), view === "staff"/);
 assert.match(app, /staffUtilisationHistory=\{staffUtilisationHistory\}/);
 assert.match(app, /const utilisationRows = maySetUtilisation \? staffUtilisationHistory.rows : null/);
 assert.match(field, /open && history !== null && portalHost.current/);
