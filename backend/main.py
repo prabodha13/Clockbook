@@ -5570,6 +5570,25 @@ def delete_template_task(template_id: str, task_id: str, current_member: models.
 # Tasks
 # ---------------------------------------------------------------
 
+def _can_correct_task_client(task, member):
+    if (task.tenant_id != member.tenant_id or task.owner_id != member.id
+            or task.status not in ("todo", "paused", "running")
+            or task.submitted_at or task.submitted_by_id or task.pushed_to_karbon
+            or task.bank_account_id or task.bank_account_name or task.tracks_number_label
+            or task.start_count is not None or task.end_count is not None
+            or task.source_calendar_event_id or task.quick_meeting_request_id
+            or task.calendar_event_deleted_at or task.helped_member_id
+            or task.client_id == _unassigned_client_id(member.tenant_id)
+            or (task.client_name or "").strip().casefold() == "internal support"):
+        return False
+    kind = (task.task_type or "").strip().casefold()
+    description = " ".join(filter(None, [task.name, task.task_type, task.source_template_name,
+                                         task.source_template_category])).casefold()
+    return not (_is_builtin_task_type_name(kind) or _insights_is_support(task)
+                or _insights_is_meeting(task) or kind == "helping"
+                or any(word in description for word in ("internal", "bank reconciliation", "bank processing", "dext", "training", "learning", "colleague support")))
+
+
 @app.get("/api/tasks", response_model=list[schemas.TaskOut])
 def list_tasks(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     # The dashboard only ever needs work that is still active, plus whatever was submitted
@@ -5603,6 +5622,16 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
             task for task in rows
             if task.status != "submitted" or getattr(task, "submitted_pod_id", None) == current_member.pod_id
         ]
+    candidates = [task.id for task in rows if _can_correct_task_client(task, current_member)]
+    mapped = set()
+    if candidates:
+        mapped = {row[0] for row in db.query(models.KarbonPilotTaskMapping.task_id).filter(
+            models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
+            models.KarbonPilotTaskMapping.task_id.in_(candidates),
+        ).all()}
+    candidate_set = set(candidates)
+    for task in rows:
+        task.can_change_client = task.id in candidate_set and task.id not in mapped
     return rows
 
 
@@ -6650,6 +6679,43 @@ def admin_update_submitted_task_period(
         ))
     db.commit()
     db.refresh(task)
+    return task
+
+
+@app.patch("/api/tasks/{task_id}/client", response_model=schemas.TaskOut)
+def correct_unsubmitted_task_client(task_id: str, payload: schemas.TaskClientChange,
+                                    current_member: models.Member = Depends(get_current_member),
+                                    db: Session = Depends(get_db)):
+    # Same row lock as timer transitions and submission. Only two task fields change.
+    task = _get_task_for_update(db, task_id)
+    if not task or task.tenant_id != current_member.tenant_id:
+        raise HTTPException(404, "Task not found")
+    if task.owner_id != current_member.id:
+        raise HTTPException(403, "You can only correct your own tasks")
+    if not _can_correct_task_client(task, current_member) or db.query(models.KarbonPilotTaskMapping.id).filter(
+        models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
+        models.KarbonPilotTaskMapping.task_id == task.id,
+    ).first():
+        raise HTTPException(400, "This task cannot change client")
+    if task.client_id != payload.expected_client_id:
+        raise HTTPException(409, "Client already changed. Refresh and try again")
+    client = db.get(models.Client, payload.client_id)
+    if not client or client.tenant_id != current_member.tenant_id:
+        raise HTTPException(404, "Client not found")
+    if (client.id == _unassigned_client_id(current_member.tenant_id)
+            or client.name.strip().casefold() == "internal support"
+            or not _karbon_pilot_dynamic_client_allowed(current_member, client)):
+        raise HTTPException(403, "Select an authorised client")
+    if task.client_id != client.id:
+        old = {"client_id": task.client_id, "client_name": task.client_name}
+        task.client_id = client.id
+        task.client_name = client.name
+        db.add(models.AuditEvent(actor_member_id=current_member.id,
+            action="unsubmitted_task_client_corrected", entity_type="TaskInstance", entity_id=task.id,
+            changes={"old": old, "new": {"client_id": client.id, "client_name": client.name}}))
+    db.commit()
+    db.refresh(task)
+    task.can_change_client = True
     return task
 
 

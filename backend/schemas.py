@@ -458,6 +458,7 @@ class TemplateCreate(BaseModel):
 class TaskOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
+    can_change_client: Optional[bool] = None
     client_id: str
     client_name: str
     name: str
@@ -578,6 +579,12 @@ class TaskStart(BaseModel):
 class TaskRecoverTime(BaseModel):
     seconds: float = Field(gt=0, le=28800)
     window_end_at: Optional[datetime] = None
+
+
+class TaskClientChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(min_length=1, max_length=128)
+    expected_client_id: str = Field(min_length=1, max_length=128)
 
 
 class TaskReassign(BaseModel):
