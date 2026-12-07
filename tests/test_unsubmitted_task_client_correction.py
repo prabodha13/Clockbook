@@ -90,7 +90,7 @@ def test_exclusions_and_scope(setup_correction):
         with pytest.raises(HTTPException) as err: request_change(s,staff,t,new)
         assert err.value.status_code==400, fields
         listed=next((x for x in main.list_tasks(staff,s) if x.id==t.id),None)
-        assert listed is None or not listed.can_change_client
+        assert listed is None or (listed.can_change_client == (fields.get('task_type') == 'Non-billable: Internal Admin'))
     mapped=make_task(s,staff,old)
     s.add(models.KarbonPilotTaskMapping(member_id=staff.id,work_key='work',slot='slot',task_id=mapped.id,client_id=old.id)); s.commit()
     assert not next(t for t in main.list_tasks(staff,s) if t.id==mapped.id).can_change_client
@@ -122,3 +122,37 @@ def test_http_owner_and_tenant_guards(setup_correction):
     result=http.patch(url,json=payload,headers=staff_headers)
     assert result.status_code == 200 and result.json()['client_id']==new.id
     assert http.patch(url,json=payload,headers=staff_headers).status_code == 409
+
+
+def test_edit_ordinary_task(setup_correction):
+    s, staff, admin, sa, old, new, other_pod, shared, internal, foreign = setup_correction
+    s.add_all([models.TaskTypeOption(name='Non-billable: Internal Admin', is_billable=False), models.TaskTypeOption(name='Billable: General', is_billable=True), models.Role(name='Bookkeeper')]); s.commit()
+    task=make_task(s,staff,old,task_type='Non-billable: Internal Admin',period_type=None,period_year=None,period_types=[])
+    expected=dict(client_id=old.id,name=task.name,role='',task_type=task.task_type)
+    values=dict(client_id=new.id,name='Corrected',role='Bookkeeper',task_type='Billable: General')
+    payload=schemas.TaskEdit(expected=expected,values=values)
+    before={c.name:deepcopy(getattr(task,c.name)) for c in models.TaskInstance.__table__.columns if c.name not in ('client_id','client_name','name','role','task_type')}
+    assert next(t for t in main.list_tasks(staff,s) if t.id==task.id).can_change_client
+    result=main.edit_unsubmitted_task(task.id,payload,staff,s)
+    assert result.name=='Corrected' and result.task_type=='Billable: General' and result.client_id==new.id
+    assert before=={k:getattr(result,k) for k in before}
+    assert s.query(models.AuditEvent).filter_by(entity_id=task.id,action='unsubmitted_task_edited').count()==1
+    with pytest.raises(HTTPException) as err: main.edit_unsubmitted_task(task.id,payload,staff,s)
+    assert err.value.status_code==409
+
+
+def test_edit_rejects_invalid_changes(setup_correction):
+    s, staff, admin, sa, old, new, other_pod, shared, internal, foreign = setup_correction
+    admin_client=models.Client(name='Internal Admin (2026)'); s.add(admin_client)
+    s.add_all([models.TaskTypeOption(name='Billable: General', is_billable=True), models.TaskTypeOption(name='Billable: Annual',is_billable=True,period_types=['year'],period_required=True)]); s.commit()
+    task=make_task(s,staff,old,task_type='Billable: General',period_type=None,period_year=None,period_types=[])
+    expected=dict(client_id=old.id,name=task.name,role='',task_type=task.task_type)
+    for changes,code in [({'client_id':other_pod.id},403),({'client_id':internal.id},403),({'client_id':admin_client.id},400),({'task_type':'Billable: Annual'},400),({'name':'Dext processing'},400),({'role':'Unknown role'},400)]:
+        with pytest.raises(HTTPException) as err:
+            main.edit_unsubmitted_task(task.id,schemas.TaskEdit(expected=expected,values={**expected,**changes}),staff,s)
+        assert err.value.status_code==code
+    assert task.client_id==old.id and task.name==expected['name']
+    task.status='submitted'; s.commit()
+    with pytest.raises(HTTPException) as err:
+        main.edit_unsubmitted_task(task.id,schemas.TaskEdit(expected=expected,values={**expected,'name':'New name'}),staff,s)
+    assert err.value.status_code==400
