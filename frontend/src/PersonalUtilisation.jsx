@@ -44,6 +44,9 @@ export function PersonalUtilisationVisibility({ memberId }) {
 
 export function UtilisationBar({ name, metric, partial, dayClosed = false }) {
   if (!metric) return null;
+  const billable = name === 'Billable utilisation';
+  const targetLabel = billable ? 'Minimum target' : 'Target';
+  const progressLabel = billable ? 'of minimum target' : 'of target';
   const achieved = metric.target_achieved;
   const width = achieved == null ? 0 : Math.max(0, Math.min(100, achieved));
   const applicable = metric.target_seconds > 0 && metric.progress_seconds != null;
@@ -52,12 +55,12 @@ export function UtilisationBar({ name, metric, partial, dayClosed = false }) {
   const met = applicable && remaining === 0;
   const varianceClass = !applicable ? undefined : met ? 'cb-utilisation-met' : dayClosed ? 'cb-utilisation-shortfall' : 'cb-utilisation-pending';
   const varianceTime = seconds => seconds < 30 && seconds > 0 ? '<1m' : fmt(seconds);
-  const varianceLabel = !applicable ? 'No applicable target' : excess > 0 ? `Variance: +${varianceTime(excess)} · Target exceeded` : met ? 'Variance: 0m · Target achieved' : `Variance: −${varianceTime(remaining)}`;
+  const varianceLabel = !applicable ? 'No applicable target' : excess > 0 ? `Variance: +${varianceTime(excess)} · ${targetLabel} exceeded` : met ? `Variance: 0m · ${targetLabel} achieved` : `Variance: −${varianceTime(remaining)}`;
   return <div className="cb-personal-metric">
-    <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">Target: {pct(metric.expected_utilisation)}</span></div>
-    <div className="cb-personal-track" role="progressbar" aria-label={`${name} target progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} of target achieved`}>
+    <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">{targetLabel}: {pct(metric.expected_utilisation)}</span></div>
+    <div className="cb-personal-track" role="progressbar" aria-label={`${name} ${progressLabel === 'of target' ? 'target' : 'minimum target'} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} ${progressLabel} achieved`}>
       <div className="cb-personal-fill" style={{width:`${width}%`}}>
-        <strong className="cb-personal-value cb-mono" aria-hidden="true">{achieved == null ? 'N/A' : `${pct(achieved)} of target`}</strong>
+        <strong className="cb-personal-value cb-mono" aria-hidden="true">{achieved == null ? 'N/A' : `${pct(achieved)} ${progressLabel}`}</strong>
       </div>
     </div>
     <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span className={varianceClass}>{varianceLabel}</span></div>
