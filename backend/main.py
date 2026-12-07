@@ -9163,7 +9163,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
     if not meta.get('connected') or meta.get('warnings'):
         result['warnings'].append('Approved leave/holiday data is unavailable or incomplete; expected hours may be overstated.')
     if not inactivity_audit_enabled(db): result['warnings'].append('Inactivity recording is currently disabled; historical coverage may be incomplete.')
-    result['warnings'].append('Inactivity measures recorded events within the observed daily session, including extended hours, and is not proof of underworking. A flexible 60-minute allowance applies on full days and short-leave days with more than half of normal capacity remaining, not on half-day or shorter schedules. Approved leave intervals are excluded when verified; otherwise partial-day inactivity is not assessed. The allowance is applied against observed inactivity (not a verified lunch record), first to non-lock time. Locked time is included in net inactivity. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Active presence uses existing full-day audit totals, not just scheduled hours. Missing recorded activity is not proof of absence.')
+    result['warnings'].append('Inactivity measures recorded events within the observed daily session, including extended hours, and is not proof of underworking. A flexible 60-minute allowance applies on full days and short-leave days with more than half of normal capacity remaining, not on half-day or shorter schedules. Approved leave intervals are excluded when verified; otherwise partial-day inactivity is not assessed. The allowance is applied against observed inactivity (not a verified lunch record), first to non-lock time. Locked time is included in net inactivity. Historical capacity uses existing capacity settings (not historical capacity versions); untimed help is prorated. Net working presence uses Audit net login to shutdown without a separate lunch adjustment, and is unavailable if the session has no verified login or inferred shutdown. Unallocated time retains the existing conservative Integrity Audit calculation. Missing recorded activity is not proof of absence.')
     # Use the observed daily session span, including extended hours. Do not
     # infer inactivity before login/presence or after the last observed presence.
     session_spans = {}
@@ -9182,6 +9182,10 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
         if span and r.created_at < span[0]:
             session_spans[key] = (r.created_at,span[1])
     presence_days = set(session_spans)
+    audit_presence = {
+        (row['member_id'], date.fromisoformat(row['date'])): row['net_first_login_to_shutdown_seconds']
+        for row in _audit_daily_activity_rows(db, members, date_from, date_to, now_utc=now)
+    }
     for m in members:
         zone = trends.zone_for(m)
         today = trends.local_date(now, zone)
@@ -9195,7 +9199,8 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
             recorded = automatic+recovered+manual
             billable, non_billable, unclassified = billing_records[(m.id,day)]
             observed = (m.id,day) in presence_days
-            active = _time_integrity_presence_seconds(db,m,day,now) if observed else None
+            integrity_active = _time_integrity_presence_seconds(db,m,day,now) if observed else None
+            active = audit_presence.get((m.id,day))
             partial_leave = bool(capacity and unavailable.get(m.id,{}).get(day.isoformat(),0))
             inactive = locked = None
             session = session_spans.get((m.id,day))
@@ -9213,7 +9218,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
                 else:
                     inactive, locked = trends.inactivity_day(events[m.id], linked, day, zone, windows=session_scope)
             if capacity or recorded or observed:
-                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'billable_utilisation_target':billable_pct,'billable_target_seconds':capacity * billable_pct / 100 if billable_pct is not None else None,'recorded_seconds':recorded,'billable_seconds':billable,'non_billable_seconds':non_billable,'unclassified_seconds':unclassified,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(active-recorded,0) if active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
+                result['rows'].append({'member_id':m.id,'date':day,'capacity_seconds':capacity,'target_seconds':target,'utilisation':pct,'billable_utilisation_target':billable_pct,'billable_target_seconds':capacity * billable_pct / 100 if billable_pct is not None else None,'recorded_seconds':recorded,'billable_seconds':billable,'non_billable_seconds':non_billable,'unclassified_seconds':unclassified,'automatic_seconds':automatic,'recovered_seconds':recovered,'manual_seconds':manual,'active_seconds':active,'unallocated_seconds':max(integrity_active-recorded,0) if integrity_active is not None else None,'inactivity_seconds':inactive,'locked_seconds':locked,'observed':observed,'partial_leave':partial_leave})
             day += timedelta(days=1)
     return result
 
@@ -9628,6 +9633,14 @@ def audit_activity_summary(date_from: str = None, date_to: str = None, current_m
 
     allowed_ids = _insights_allowed_member_ids(current_member, db)
     members = db.query(models.Member).filter(models.Member.id.in_(allowed_ids)).order_by(models.Member.name).all()
+    return _audit_daily_activity_rows(db, members, start_date, end_date)
+
+
+def _audit_daily_activity_rows(db: Session, members, start_date: date, end_date: date, now_utc=None):
+    """Shared Audit calculation; callers must supply their already-authorised members."""
+    allowed_ids = [member.id for member in members]
+    if not allowed_ids:
+        return []
     # Pull a generous UTC envelope; grouping is done in each user's configured local zone.
     utc_start = datetime.combine(start_date - timedelta(days=1), datetime.min.time())
     utc_end = datetime.combine(end_date + timedelta(days=2), datetime.min.time())
@@ -9646,6 +9659,7 @@ def audit_activity_summary(date_from: str = None, date_to: str = None, current_m
     # subtracting recorded unexplained inactivity. Help already classified from a
     # sleep/lock prompt is treated as explained time and is not deducted again.
     inactivity_rows = db.query(models.InactivityEvent).filter(
+        models.InactivityEvent.member_id.in_(allowed_ids),
         models.InactivityEvent.started_at < utc_end,
         models.InactivityEvent.ended_at >= utc_start,
     ).all()
@@ -9678,7 +9692,7 @@ def audit_activity_summary(date_from: str = None, date_to: str = None, current_m
         presence_by_member.setdefault(event.member_id, []).append(event)
 
     rows = []
-    now_utc = datetime.utcnow()
+    now_utc = now_utc if now_utc is not None else datetime.utcnow()
     shutdown_gap = timedelta(hours=3)
     for member in members:
         per_day = {}
