@@ -14,6 +14,13 @@ assert.match(panel,/clearInterval\(timer\); document.removeEventListener/);
 assert.match(panel,/export function TeamUtilisationBars[\s\S]*?<UtilisationBar name="Overall utilisation"[\s\S]*?<UtilisationBar name="Billable utilisation"/);
 assert.match(api,/getTeamUtilisation: \(demoAdmin = false\) => request\('\/team\/utilisation'/);
 assert.match(panel,/of target`/);
-assert.match(panel,/Target exceeded by/);
+assert.match(panel,/Target exceeded/);
 assert.match(panel,/Target achieved/);
 console.log('Team utilisation layout, permissions and session-scope source checks passed');
+
+assert.match(app,/\[showTeamUtilisation, setShowTeamUtilisation\] = useState\(true\)/);
+assert.match(panel,/Variance: −/);
+assert.match(panel,/Variance: 0m/);
+assert.match(panel,/Variance: \+/);
+assert.match(panel,/dayClosed \? 'cb-utilisation-shortfall' : 'cb-utilisation-pending'/);
+assert.equal((panel.match(/dayClosed=\{data.day_closed === true\}/g)||[]).length,4);
