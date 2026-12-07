@@ -33,3 +33,11 @@
 .cb-personal-grid { align-items: start; }
 .cb-personal-metric { align-content: start; }
 .cb-utilisation-actual { min-height: 16px; }
+
+/* Keep the controls stationary when the team utilisation request is pending. */
+.cb-util-skeleton-title { width: 30%; height: 15px; }
+.cb-util-skeleton-target { width: 18%; height: 15px; }
+.cb-util-skeleton-track { width: 100%; height: 20px; border-radius: 6px; }
+.cb-util-skeleton-meta { width: 26%; height: 15px; }
+.cb-util-skeleton-actual { width: 28%; height: 16px; }
+@media (prefers-reduced-motion: reduce) { .cb-team-utilisation .cb-skeleton-bar { animation: none; } }

@@ -176,3 +176,17 @@ export function TeamUtilisationBars({ data, period }) {
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
   </div>;
 }
+
+// Match the existing shimmer treatment while keeping loading content below the staff row.
+export function TeamUtilisationSkeleton() {
+  return <div className="cb-team-utilisation" role="status" aria-label="Loading team utilisation" aria-busy="true">
+    <div className="cb-personal-grid" aria-hidden="true">
+      {[0, 1].map(key => <div className="cb-personal-metric" key={key}>
+        <div className="cb-personal-metric-line"><div className="cb-skeleton-bar cb-util-skeleton-title"/><div className="cb-skeleton-bar cb-util-skeleton-target"/></div>
+        <div className="cb-skeleton-bar cb-util-skeleton-track"/>
+        <div className="cb-personal-metric-line"><div className="cb-skeleton-bar cb-util-skeleton-meta"/><div className="cb-skeleton-bar cb-util-skeleton-meta"/></div>
+        <div className="cb-skeleton-bar cb-util-skeleton-actual"/>
+      </div>)}
+    </div>
+  </div>;
+}

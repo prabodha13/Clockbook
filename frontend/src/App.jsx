@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
-import PersonalUtilisation, { usePersonalUtilisation, useTeamUtilisation, TeamUtilisationBars } from "./PersonalUtilisation.jsx";
+import PersonalUtilisation, { usePersonalUtilisation, useTeamUtilisation, TeamUtilisationBars, TeamUtilisationSkeleton } from "./PersonalUtilisation.jsx";
 import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
@@ -2132,7 +2132,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
             {showTeamUtilisation && <div className="cb-personal-period" role="group" aria-label="Team utilisation period">
               {[["today", "Today"], ["week", "Week to date"]].map(([key,label]) => <button key={key} type="button" className={`cb-btn cb-btn-sm${teamUtilisationPeriod === key ? " cb-btn-primary" : ""}`} aria-pressed={teamUtilisationPeriod === key} onClick={() => setTeamUtilisationPeriod(key)}>{label}</button>)}
             </div>}
-            {showTeamUtilisation && (!teamUtilisation || teamUtilisation.unavailable) && <span className="cb-hint" role="status">{teamUtilisation?.unavailable ? "Utilisation temporarily unavailable" : "Loading utilisation…"}</span>}
+
           </div>}
           <table className="cb-table">
             <thead>
@@ -2176,7 +2176,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
                         : <span style={{ color: "var(--ink-faint)" }}>Unavailable</span>}
                     </td>}
                   </tr>
-                  {canViewTeamUtilisation && showTeamUtilisation && teamUtilisation?.members?.[member.id] && <tr className="cb-team-utilisation-row"><td colSpan={calamariConnected ? 6 : 5}><TeamUtilisationBars data={teamUtilisation.members[member.id]} period={teamUtilisationPeriod}/></td></tr>}
+                  {canViewTeamUtilisation && showTeamUtilisation && (!teamUtilisation || teamUtilisation.unavailable || teamUtilisation.members?.[member.id]) && <tr className="cb-team-utilisation-row"><td colSpan={calamariConnected ? 6 : 5}>{!teamUtilisation ? <TeamUtilisationSkeleton/> : teamUtilisation.unavailable ? <div className="cb-team-utilisation" role="status"><div className="cb-hint">Utilisation temporarily unavailable</div></div> : <TeamUtilisationBars data={teamUtilisation.members[member.id]} period={teamUtilisationPeriod}/>}</td></tr>}
                   </Fragment>
                 );
               })}
