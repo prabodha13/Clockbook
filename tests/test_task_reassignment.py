@@ -79,18 +79,24 @@ def test_pod_and_tenant_scope(setup_correction):
     assert e.value.status_code==404
 
 
-def test_handover_labels_and_resume_guard(setup_correction):
+def test_handover_labels_and_independent_resume_reset(setup_correction):
     s, staff, admin, sa, old, new, other_pod, shared, internal, foreign = setup_correction
     t = make_task(s, staff, old)
     copy = main.reassign_task(t.id, schemas.TaskReassign(owner_id=admin.id), admin, s)
     assert copy.reassigned_from_name == staff.name and not copy.handed_over
     original = next(row for row in main.list_tasks(staff, s) if row.id == t.id)
     assert original.handed_over and original.assigned_to_name == admin.name
-    for call in (lambda: main.start_task(t.id, schemas.TaskStart(), staff, s), lambda: main.reset_task(t.id, staff, s)):
-        with pytest.raises(HTTPException) as err:
-            call()
-        assert err.value.status_code == 409
-    assert t.status == 'paused' and len(t.segments) == 1
+    recipient_before = {c.name: deepcopy(getattr(copy, c.name)) for c in models.TaskInstance.__table__.columns}
+    assert main.start_task(t.id, schemas.TaskStart(), staff, s).status == 'running'
+    assert main.reset_task(t.id, staff, s).status == 'todo'
+    assert t.segments == []
+    assert recipient_before == {k: getattr(copy, k) for k in recipient_before}
+    original = next(row for row in main.list_tasks(staff, s) if row.id == t.id)
+    assert original.handed_over and original.assigned_to_name == admin.name
+    with pytest.raises(HTTPException) as err:
+        main.reassign_task(t.id, schemas.TaskReassign(owner_id=admin.id), admin, s)
+    assert err.value.status_code == 409
+    assert main.start_task(t.id, schemas.TaskStart(), staff, s).status == 'running'
     s.add(models.TaskTypeOption(name=t.task_type, is_billable=True)); s.commit()
     completed = main.submit_task(t.id, schemas.TaskSubmit(note='Handed over', period_type='year', period_year=2026), staff, s)
     assert completed.status == 'submitted' and completed.assigned_to_name == admin.name
