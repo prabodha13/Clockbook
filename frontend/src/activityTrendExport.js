@@ -2,7 +2,7 @@ const columns = [
   ['capacity_seconds','Working capacity (hours)'],['target_seconds','Recorded target (hours)'],
   ['recorded_seconds','Recorded (hours)'],['automatic_seconds','Automatic (hours)'],
   ['recovered_seconds','Recovered (hours)'],['manual_seconds','Manual (hours)'],
-  ['active_seconds','Active presence (hours)'],['unallocated_seconds','Unallocated (hours)'],
+  ['active_seconds','Net working presence (hours)'],['unallocated_seconds','Unallocated (hours)'],
   ['inactivity_seconds','Inactivity (hours)'],['locked_seconds','Locked (hours)'],
   ['billable_seconds','Billable (hours)'],['non_billable_seconds','Non-billable (hours)'],['unclassified_seconds','Unclassified (hours)'],
 ];
