@@ -1328,7 +1328,16 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
 function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, onChangeClient, hideClient, timerActionPending = null }) {
   const isMine = task.owner_id === currentUser.id;
   const isAdmin = isAdminRole(currentUser.role);
-  const canReset = isMine || isAdmin;
+  const handedOver = task.handed_over === true;
+  // The authenticated Super Admin can simulate a restricted role. Apply that view's
+  // visibility to the counterpart as well, without revealing hidden names in the UI.
+  const handoverName = (id, name) => {
+    if (!id || id === currentUser.id || currentUser.role === "super_admin") return name;
+    const person = members.find(m => m.id === id);
+    if (!person || (person.role === "super_admin" && !(isAdmin && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS))) || (isAdmin && currentUser.pod_id && person.pod_id !== currentUser.pod_id)) return "Another colleague";
+    return name;
+  };
+  const canReset = !handedOver && (isMine || isAdmin);
   const elapsed = elapsedSeconds(task, now);
   const owner = members.find((m) => m.id === task.owner_id);
   // A task created from logging help given or received can still be deleted by whoever
@@ -1366,7 +1375,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
                 className="cb-owner-select"
                 value={task.owner_id || ""}
                 onChange={(e) => onReassign(task.id, e.target.value)}
-                disabled={task.status !== "todo" && task.status !== "paused"}
+                disabled={handedOver || (task.status !== "todo" && task.status !== "paused")}
               >
                 {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
@@ -1374,12 +1383,14 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
               owner ? owner.name : "unassigned"
             )}
           </span>
+          {task.assigned_to_name && <span style={{ fontWeight: 600 }} title="Original recorded time remains with the owner">Assigned to: {handoverName(task.assigned_to_id, task.assigned_to_name)}</span>}
+          {task.reassigned_from_name && <span style={{ fontWeight: 600 }} title="Reassignment history">Reassigned from: {handoverName(task.reassigned_from_id, task.reassigned_from_name)}</span>}
         </div>
       </div>
       <StatusBadge status={task.status} />
       <div className="cb-row-time cb-mono">{elapsed > 0 ? formatHM(elapsed) : "0m"}</div>
       <div className="cb-row-actions">
-        {(task.status === "todo" || task.status === "paused") && (
+        {!handedOver && (task.status === "todo" || task.status === "paused") && (
           <button
             className="cb-icon-btn"
             title={timerActionPending ? (timerActionPending.taskId === task.id && timerActionPending.action === "start" ? "Starting…" : "Timer update in progress…") : (isMine ? "Start" : `Owned by ${owner ? owner.name : "someone else"}`)}
@@ -13080,7 +13091,7 @@ export default function App() {
 
   const myMostRecentPaused = (() => {
     if (!currentUser) return null;
-    const paused = tasks.filter((t) => t.owner_id === currentUser.id && t.status === "paused");
+    const paused = tasks.filter((t) => t.owner_id === currentUser.id && t.status === "paused" && !t.handed_over);
     if (paused.length === 0) return null;
     return paused.reduce((a, b) => (lastActivityTime(a) > lastActivityTime(b) ? a : b));
   })();
@@ -14182,7 +14193,7 @@ export default function App() {
   }
 
   function mergeTask(updated) {
-    setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    setTasks((prev) => prev.map((t) => (t.id === updated.id ? { ...updated, handed_over: updated.handed_over ?? t.handed_over, assigned_to_name: updated.handed_over == null ? t.assigned_to_name : updated.assigned_to_name, reassigned_from_name: updated.handed_over == null ? t.reassigned_from_name : updated.reassigned_from_name, assigned_to_id: updated.handed_over == null ? t.assigned_to_id : updated.assigned_to_id, reassigned_from_id: updated.handed_over == null ? t.reassigned_from_id : updated.reassigned_from_id } : t)));
   }
 
   async function reconcileTimerAfterUncertainRequest(originalError) {
@@ -14250,6 +14261,7 @@ export default function App() {
   // A task that tracks a number needs that starting figure once, the first time it is
   // started. Once start_count is set, resuming after a pause skips straight to starting.
   function requestStart(task) {
+    if (task.handed_over) { showToast("This task has been handed over. Complete your recorded work instead.", true); return; }
     if (sleepAlertRef.current) {
       showToast("Resolve the time-away check before starting or resuming a timer.", true);
       return;
@@ -14377,6 +14389,12 @@ export default function App() {
       } else {
         mergeTask(updated);
         showToast("Task reassigned");
+      }
+      try {
+        const fresh = await api.getTasks();
+        if (getToken() === token && currentUserRef.current?.id === memberId) setTasks(fresh);
+      } catch {
+        showToast("Task reassigned. Refresh the dashboard to see handover details.");
       }
     } catch (err) {
       showToast(err.message, true);
