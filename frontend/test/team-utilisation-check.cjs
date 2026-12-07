@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const read = name => fs.readFileSync(path.join(__dirname,'../src',name),'utf8');
 const app=read('App.jsx'), panel=read('PersonalUtilisation.jsx'), api=read('api.js');
-assert.match(app,/canViewTeamUtilisation = canUseTeamView && !forceSelfOnly && hasAdditionalPermission\(currentUser, ACCESS_PERMISSION.ACTIVITY_TRENDS\)/);
+assert.match(app,/canViewTeamUtilisation = canUseTeamView && !forceSelfOnly;/);
 assert.match(app,/useTeamUtilisation\(teamUtilisationScope, canViewTeamUtilisation && viewFilter === "team" && showTeamUtilisation && !showActiveOnly, demoAdmin\)/);
 assert.match(app,/<Fragment key=\{member.id\}>[\s\S]*?<tr className="cb-team-utilisation-row"><td colSpan=\{calamariConnected \? 6 : 5\}>/);
 assert.match(app,/teamUtilisation\.members\[member.id\].*period=\{teamUtilisationPeriod\}/);
@@ -13,4 +13,7 @@ assert.match(panel,/if \(live && getToken\(\) === token\) setSnapshot\(\{token, 
 assert.match(panel,/clearInterval\(timer\); document.removeEventListener/);
 assert.match(panel,/export function TeamUtilisationBars[\s\S]*?<UtilisationBar name="Overall utilisation"[\s\S]*?<UtilisationBar name="Billable utilisation"/);
 assert.match(api,/getTeamUtilisation: \(demoAdmin = false\) => request\('\/team\/utilisation'/);
+assert.match(panel,/of target`/);
+assert.match(panel,/Target exceeded by/);
+assert.match(panel,/Target achieved/);
 console.log('Team utilisation layout, permissions and session-scope source checks passed');
