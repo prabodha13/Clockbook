@@ -28,3 +28,8 @@
 
 .cb-utilisation-pending { color: #946000; font-weight: 600; }
 .cb-utilisation-shortfall { color: #ad3636; font-weight: 600; }
+
+
+.cb-personal-grid { align-items: start; }
+.cb-personal-metric { align-content: start; }
+.cb-utilisation-actual { min-height: 16px; }

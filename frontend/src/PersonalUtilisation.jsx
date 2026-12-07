@@ -60,7 +60,7 @@ export function UtilisationBar({ name, metric, partial, dayClosed = false }) {
       </div>
     </div>
     <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span className={varianceClass}>{varianceLabel}</span></div>
-    {(name === 'Billable utilisation' || metric.utilisation !== achieved) && <div className="cb-hint">Actual utilisation: {pct(metric.utilisation)}</div>}
+    <div className="cb-hint cb-utilisation-actual">Actual utilisation: {pct(metric.utilisation)}</div>
     {partial && <div className="cb-hint">Configured target days only</div>}
   </div>;
 }
