@@ -4,7 +4,7 @@
 .cb-personal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; }
 .cb-personal-metric { min-width: 0; display: grid; gap: 5px; }
 .cb-personal-metric-line { font-size: 12px; flex-wrap: wrap; }
-.cb-personal-grid-single { grid-template-columns: minmax(0, 1fr); max-width: 440px; }
+/* Keep the same two-column grid even when only overall utilisation is configured. */
 .cb-personal-value { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); font-size: 13px; line-height: 18px; white-space: nowrap; color: var(--green); font-variant-numeric: tabular-nums; }
 .cb-personal-track { position: relative; height: 26px; border-radius: 6px; background: var(--line); overflow: hidden; }
 .cb-personal-fill { position: relative; container-type: inline-size; height: 100%; border-radius: inherit; background: var(--green); }
