@@ -25,7 +25,8 @@ def test_delegated_targets_scope_and_demo(monkeypatch):
         main.update_member_additional_permissions(admin.id,schemas.MemberAdditionalPermissionsUpdate(permissions=[main.PERMISSION_MANAGE_UTILISATION],expected_version=admin.version),current_member=sa,db=s)
         s.info['actor_member_id']=admin.id
         assert {r['member_id'] for r in main.activity_utilisation_settings(current_member=admin,db=s)}=={staff.id}
-        assert {r['member_id'] for r in main.activity_utilisation_settings(current_member=sa,db=s,demo_admin=True)}=={admin.id,staff.id}
+        assert {r['member_id'] for r in main.activity_utilisation_settings(current_member=admin,db=s,demo_admin=True)}=={staff.id}
+        assert {r['member_id'] for r in main.activity_utilisation_settings(current_member=sa,db=s,demo_admin=True)}=={sa.id,admin.id,staff.id}
         for m in [sa,admin,outside,foreign]:
             for fn in [lambda: main.update_activity_utilisation(m.id,payload,current_member=admin,db=s),lambda: main.delete_activity_utilisation(m.id,day,current_member=admin,db=s),lambda: main.get_personal_utilisation_visibility(m.id,current_member=admin,db=s),lambda: main.set_personal_utilisation_visibility(m.id,schemas.PersonalUtilisationPreferenceUpdate(enabled=True),current_member=admin,db=s)]:
                 with pytest.raises(HTTPException) as e: fn()
