@@ -9346,6 +9346,9 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
 def activity_utilisation_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
     _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_UTILISATION)
     ids = [m.id for m in _utilisation_scope(db, current_member, demo_admin).all()]
+    # Only the authenticated Super Admin may preview their own target in Admin Demo Mode.
+    if demo_admin and current_member.role == 'super_admin':
+        ids.append(current_member.id)
     rows = db.query(models.ActivityUtilisationTarget).filter(models.ActivityUtilisationTarget.tenant_id == current_member.tenant_id, models.ActivityUtilisationTarget.member_id.in_(ids)).order_by(models.ActivityUtilisationTarget.effective_from).all()
     return [{'member_id': r.member_id, 'effective_from': r.effective_from, 'percentage': r.percentage, 'billable_percentage': r.billable_percentage} for r in rows]
 
