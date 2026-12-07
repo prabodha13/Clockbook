@@ -45,16 +45,19 @@ export function UtilisationBar({ name, metric, partial }) {
   if (!metric) return null;
   const achieved = metric.target_achieved;
   const width = achieved == null ? 0 : Math.max(0, Math.min(100, achieved));
-  const remaining = metric.target_seconds == null || metric.progress_seconds == null ? null : Math.max(0, metric.target_seconds - metric.progress_seconds);
+  const applicable = metric.target_seconds > 0 && metric.progress_seconds != null;
+  const remaining = applicable ? Math.max(0, metric.target_seconds - metric.progress_seconds) : null;
+  const excess = applicable ? Math.max(0, metric.progress_seconds - metric.target_seconds) : 0;
+  const met = applicable && remaining === 0;
   return <div className="cb-personal-metric">
     <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">Target: {pct(metric.expected_utilisation)}</span></div>
     <div className="cb-personal-track" role="progressbar" aria-label={`${name} target progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} of target achieved`}>
       <div className="cb-personal-fill" style={{width:`${width}%`}}>
-        <strong className="cb-personal-value cb-mono" aria-hidden="true">{pct(achieved)}</strong>
+        <strong className="cb-personal-value cb-mono" aria-hidden="true">{achieved == null ? 'N/A' : `${pct(achieved)} of target`}</strong>
       </div>
     </div>
-    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span>{remaining == null ? 'Target unavailable' : remaining === 0 ? 'Target achieved' : `${fmt(remaining)} remaining`}</span></div>
-    {metric.utilisation !== achieved && <div className="cb-hint">Actual utilisation: {pct(metric.utilisation)}</div>}
+    <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span className={met ? 'cb-utilisation-met' : undefined}>{remaining == null ? 'No applicable target' : excess > 0 ? `Target exceeded by ${fmt(excess)}` : met ? 'Target achieved' : `${fmt(remaining)} remaining`}</span></div>
+    {(name === 'Billable utilisation' || metric.utilisation !== achieved) && <div className="cb-hint">Actual utilisation: {pct(metric.utilisation)}</div>}
     {partial && <div className="cb-hint">Configured target days only</div>}
   </div>;
 }

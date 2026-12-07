@@ -9,7 +9,7 @@
 .cb-personal-track { position: relative; height: 26px; border-radius: 6px; background: var(--line); overflow: hidden; }
 .cb-personal-fill { position: relative; container-type: inline-size; height: 100%; border-radius: inherit; background: var(--green); }
 /* Size the label by actual filled pixels, not by a percentage threshold. */
-@container (min-width: 80px) { .cb-personal-value { left: 50%; transform: translate(-50%, -50%); color: #fff; } }
+@container (min-width: 160px) { .cb-personal-value { left: 50%; transform: translate(-50%, -50%); color: #fff; } }
 .cb-personal-visibility { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .cb-personal-visibility label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .cb-personal-visibility input { accent-color: var(--green); }
@@ -23,3 +23,5 @@
 .cb-team-utilisation { background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:8px 12px; display:grid; gap:5px; }
 .cb-team-utilisation .cb-personal-track { height:20px; }
 .cb-team-utilisation .cb-personal-value { font-size:11px; }
+
+.cb-utilisation-met { color: var(--green); font-weight: 600; }

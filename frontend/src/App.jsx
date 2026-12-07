@@ -1915,7 +1915,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const isSuperAdmin = currentUser.role === "super_admin";
   const canSeeSuperAdmins = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS);
   const canUseTeamView = isAdmin || currentUser.role === "admin" || currentUser.role === "super_admin";
-  const canViewTeamUtilisation = canUseTeamView && !forceSelfOnly && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.ACTIVITY_TRENDS);
+  const canViewTeamUtilisation = canUseTeamView && !forceSelfOnly;
   const [showTeamUtilisation, setShowTeamUtilisation] = useState(true);
   const [teamUtilisationPeriod, setTeamUtilisationPeriod] = useState("today");
   const teamUtilisationScope = JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, currentUser.additional_permissions, demoAdmin]);
