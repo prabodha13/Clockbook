@@ -9427,6 +9427,17 @@ def my_utilisation(current_member: models.Member = Depends(get_current_member), 
         lambda start, end: _personal_utilisation_leave(db, m, start, end))
 
 
+def _utilisation_day_closed(member, now, capacity, incomplete):
+    # Only the established Sri Lanka office schedule is known. Do not infer
+    # a shift end from weekly capacity, remote presence or partial leave.
+    if (incomplete or getattr(member, 'timezone_name', None) != 'Asia/Colombo'
+            or getattr(member, 'work_arrangement', None) != 'office'
+            or capacity != 8 * 3600):
+        return False
+    local = _utc_naive_to_local(now, member)
+    return local.weekday() < 5 and local.hour >= 18
+
+
 def _utilisation_for_member(m, now, history, billing, snapshots, tasks, leave):
     zone = trends.zone_for(m)
     today = trends.local_date(now, zone)
@@ -9457,7 +9468,8 @@ def _utilisation_for_member(m, now, history, billing, snapshots, tasks, leave):
                      'billable_target': capacity * billable_pct / 100 if billable_pct is not None else None})
         day += timedelta(days=1)
     return {'enabled': True, 'today': _personal_utilisation_summary(rows[-1:]),
-            'week': _personal_utilisation_summary(rows), 'capacity_may_be_incomplete': incomplete}
+            'week': _personal_utilisation_summary(rows), 'capacity_may_be_incomplete': incomplete,
+            'day_closed': _utilisation_day_closed(m, now, rows[-1]['capacity'], incomplete)}
 
 
 @app.get('/api/team/utilisation')
