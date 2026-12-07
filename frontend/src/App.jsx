@@ -5105,6 +5105,7 @@ function SettingsView({
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Team & Staff</div>
                   {selected.role !== "admin" && <div className="cb-hint" style={{ marginBottom: 6 }}>Elevated administration permissions can only be granted to Admins.</div>}
                   {checkbox(ACCESS_PERMISSION.MANAGE_PODS, "Manage pods", "Create/delete pods and reassign people only within existing Admin pod scope.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_UTILISATION, "Manage Utilisation Targets", "Set overall and billable targets and dashboard visibility for permitted staff, excluding yourself and Super Admins.", true)}
                   {checkbox(ACCESS_PERMISSION.ASSIGN_PODS_ACROSS_PODS, "Assign pods across workspace", "Change other non-Super-Admin employees’ pods across the workspace. Does not allow changing your own pod or grant access to other staff settings or reports.", true)}
                   {checkbox(ACCESS_PERMISSION.CHANGE_OWN_POD, "Change own pod", "Change only your own pod assignment. Does not grant permission to reassign anyone else.", true)}
                   {checkbox(ACCESS_PERMISSION.ADD_STAFF_MANUALLY, "Add staff manually", "Create a new staff login directly from the Staff page.", true)}
@@ -5126,7 +5127,6 @@ function SettingsView({
                   {checkbox(ACCESS_PERMISSION.REPORT_OVERRIDES, "Manual overrides", "View the Manual overrides report for records already visible to that Admin.", true)}
                   {checkbox(ACCESS_PERMISSION.REPORT_AUDIT, "Audit", "View inactivity and login-to-shutdown audit reporting for the Admin's permitted team scope.", true)}
                   {checkbox(ACCESS_PERMISSION.TIME_INTEGRITY_AUDIT, "View Time Integrity Audit", "View the Time Integrity Audit for the Admin's permitted team scope. The calculation and flags remain management-only and are enforced by the backend.", true)}
-                  {checkbox(ACCESS_PERMISSION.MANAGE_UTILISATION, "Manage Utilisation Targets", "Set overall and billable targets and dashboard visibility for permitted staff, excluding yourself and Super Admins.", true)}
                   {checkbox(ACCESS_PERMISSION.ACTIVITY_TRENDS, "View Activity & Time Trends", "Read-only historical activity and recorded-time report within the Admin’s permitted pod and tenant.", true)}
                   {checkbox(ACCESS_PERMISSION.CONNECTION_DIAGNOSTICS, "View Connection Diagnostics", "Read-only login, logout, connection and browser permission diagnostic history for the Admin's permitted team scope.", true)}
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Always Super Admin only</div>
