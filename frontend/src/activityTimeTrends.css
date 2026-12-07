@@ -117,8 +117,8 @@
 .cb-trends-bar-header > :last-child { text-align:right; }
 .cb-trends-bar-date { font-variant-numeric:tabular-nums; }
 .cb-trends-bar-date small { display:block; color:var(--ink-soft); font-size:11px; }
-.cb-trends-bar-hours { width:62px; flex-shrink:0; text-align:right; font-size:11px; font-variant-numeric:tabular-nums; }
-@media(max-width:650px) { .cb-trends-bar-row { grid-template-columns:76px minmax(0,1fr) 74px; gap:5px; } .cb-trends-bar-hours { width:45px; } }
+.cb-trends-bar-hours { width:76px; flex-shrink:0; text-align:right; font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+@media(max-width:650px) { .cb-trends-bar-row { grid-template-columns:76px minmax(0,1fr) 74px; gap:5px; } .cb-trends-bar-hours { width:76px; } }
 /* Report dashboard only: preserve existing table and chart styles. */
 .cb-trends-title-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:5px; }
 .cb-trends-export { position:relative; flex-shrink:0; }
