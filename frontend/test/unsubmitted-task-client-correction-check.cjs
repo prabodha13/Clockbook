@@ -1,0 +1,17 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const app = fs.readFileSync(path.join(__dirname, '../src/App.jsx'), 'utf8');
+const api = fs.readFileSync(path.join(__dirname, '../src/api.js'), 'utf8');
+assert.match(app, /isMine && task\.can_change_client === true && \["todo", "paused", "running"\]\.includes\(task\.status\)/);
+assert.equal((app.match(/onChangeClient=\{openClientCorrection\}/g) || []).length, 3);
+assert.match(app, /clientCorrection\?\.scope === correctionScope/);
+assert.match(app, /useEffect\(\(\) => \{ setClientCorrection\(null\); \}, \[correctionScope\]\)/);
+assert.match(app, /client\.pod_id === currentUser\.pod_id/);
+const save = app.slice(app.indexOf('  async function correctTaskClient('), app.indexOf('  async function reassignTask('));
+assert.match(save, /getToken\(\) !== token/);
+assert.match(save, /t\.client_id === expectedClientId/);
+assert.match(save, /\{ \.\.\.t, client_id: updated\.client_id, client_name: updated\.client_name/);
+assert.doesNotMatch(save, /mergeTask\(|startTask\(|pauseTask\(|segments:/);
+assert.match(api, /request\(`\/tasks\/\$\{id\}\/client`, \{ method: "PATCH", body: JSON\.stringify\(\{ client_id: clientId, expected_client_id: expectedClientId \}\)/);
+console.log('Client correction frontend source checks passed');
