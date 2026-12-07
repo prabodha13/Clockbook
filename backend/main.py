@@ -9462,7 +9462,8 @@ def _utilisation_for_member(m, now, history, billing, snapshots, tasks, leave):
 
 @app.get('/api/team/utilisation')
 def team_utilisation(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
-    _require_delegated_admin_permission(current_member, PERMISSION_ACTIVITY_TRENDS)
+    if current_member.role not in ('admin', 'super_admin'):
+        raise HTTPException(403, 'Admin access required')
     actor = current_member
     q = db.query(models.Member).filter_by(tenant_id=actor.tenant_id)
     # Demo can only narrow the real super admin's scope; it never grants access to regular admins.
