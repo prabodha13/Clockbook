@@ -10,8 +10,11 @@ assert.match(app, /useEffect\(\(\) => \{ setClientCorrection\(null\); \}, \[corr
 assert.match(app, /client\.pod_id === currentUser\.pod_id/);
 const save = app.slice(app.indexOf('  async function correctTaskClient('), app.indexOf('  async function reassignTask('));
 assert.match(save, /getToken\(\) !== token/);
-assert.match(save, /t\.client_id === expectedClientId/);
-assert.match(save, /\{ \.\.\.t, client_id: updated\.client_id, client_name: updated\.client_name/);
+assert.match(save, /Object\.entries\(payload\.expected\)/);
+assert.match(save, /\{\.\.\.t, client_id: updated\.client_id, client_name: updated\.client_name/);
 assert.doesNotMatch(save, /mergeTask\(|startTask\(|pauseTask\(|segments:/);
 assert.match(api, /request\(`\/tasks\/\$\{id\}\/client`, \{ method: "PATCH", body: JSON\.stringify\(\{ client_id: clientId, expected_client_id: expectedClientId \}\)/);
-console.log('Client correction frontend source checks passed');
+assert.match(app, /aria-label="Edit task"/);
+assert.match(api, /request\(`\/tasks\/\$\{id\}\/edit`/);
+assert.match(save, /task_type: updated\.task_type/);
+console.log('Task edit frontend source checks passed');
