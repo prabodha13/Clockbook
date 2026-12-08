@@ -1895,15 +1895,17 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const [viewFilter, setViewFilter] = useState("mine"); // "everyone" | "mine" | "team" | a member id
   const [teamPodFilter, setTeamPodFilter] = useState(""); // Team View only; empty means all accessible pods
   const [teamLeaveStatuses, setTeamLeaveStatuses] = useState({});
+  const [teamLeaveDetails, setTeamLeaveDetails] = useState({});
   const localClock = userLocalClock(new Date(now), currentUser.timezone_name);
   useEffect(() => {
     if (!calamariConnected || viewFilter !== "team" || !(isAdmin || currentUser.role === "admin" || currentUser.role === "super_admin") || forceSelfOnly) return;
     let cancelled = false;
     setTeamLeaveStatuses({});
+    setTeamLeaveDetails({});
     api.getTeamLeaveToday().then((response) => {
-      if (!cancelled) setTeamLeaveStatuses(response?.statuses || {});
+      if (!cancelled) { setTeamLeaveStatuses(response?.statuses || {}); setTeamLeaveDetails(response?.details || {}); }
     }).catch(() => {
-      if (!cancelled) setTeamLeaveStatuses({});
+      if (!cancelled) { setTeamLeaveStatuses({}); setTeamLeaveDetails({}); }
     });
     return () => { cancelled = true; };
   }, [viewFilter, currentUser.id, currentUser.role, currentUser.pod_id, workspaceId, forceSelfOnly, isAdmin, calamariConnected, localClock.year, localClock.month, localClock.day]);
@@ -2175,7 +2177,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
                       )}
                     </td>
                     {calamariConnected && <td>
-                      {teamLeaveStatuses[member.id] === "on_leave" ? <span style={{ color: "var(--green)", fontWeight: 600 }}>On leave</span>
+                      {teamLeaveStatuses[member.id] === "on_leave" ? <span style={{ color: teamLeaveDetails[member.id]?.full_day === false ? "#946000" : "var(--green)", fontWeight: 600 }}>{teamLeaveDetails[member.id]?.label || "On leave"}</span>
                         : teamLeaveStatuses[member.id] === "not_on_leave" ? <span style={{ color: "var(--ink-soft)" }}>Not on leave</span>
                         : <span style={{ color: "var(--ink-faint)" }}>Unavailable</span>}
                     </td>}
