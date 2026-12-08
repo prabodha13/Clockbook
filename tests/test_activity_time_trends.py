@@ -182,17 +182,34 @@ def test_billable_report_reconciles_adjusted_time(monkeypatch):
         staff.weekly_capacity_hours=40; staff.timezone_name='Asia/Colombo'; staff.capacity_effective_from=date(2025,1,1)
         c=models.Client(name='Test client'); s.add(c); s.flush()
         s.add_all([models.TaskTypeOption(name='Client work',is_billable=True),models.TaskTypeOption(name='Billable: internal',is_billable=False)])
-        for name,adjusted in [('Client work',4200),('Billable: internal',6000),('Unknown',5400),('Billable: legacy',5400)]:
+        for name,adjusted in [('Client work',4200),('Billable: internal',6000),('Unknown',5400),('Billable: legacy',5400),('Non-billable: Colleague Support',5400)]:
             s.add(models.TaskInstance(client_id=c.id,client_name=c.name,name=name,task_type=name,owner_id=staff.id,segments=[{'start':'2025-11-24T04:00:00Z','end':'2025-11-24T05:00:00Z'},{'start':'2025-11-24T05:00:00Z','end':'2025-11-24T05:30:00Z','source':'forgotten_time_recovery'}],adjusted_seconds=adjusted,reduction_work_date=date(2025,11,24)))
         s.commit()
         monkeypatch.setattr(main,'_calamari_daily_adjustments',lambda *a,**k: ({},{'connected':True,'warnings':[]}))
         d=date(2025,11,24)
         r=main.activity_time_trends(d,d,member_id=staff.id,current_member=sa,db=s)['rows'][0]
         assert r['billable_seconds']==9600
-        assert r['non_billable_seconds']==6000
+        assert r['non_billable_seconds']==11400
         assert r['unclassified_seconds']==5400
-        assert r['recorded_seconds']==21000
+        assert r['recorded_seconds']==26400
         assert r['recorded_seconds']==r['billable_seconds']+r['non_billable_seconds']+r['unclassified_seconds']
-        assert r['manual_seconds']==600 and r['recovered_seconds']==7200
+        assert r['manual_seconds']==600 and r['recovered_seconds']==9000
         assert r['target_seconds']==28800
     finally: s.close()
+
+
+@pytest.mark.parametrize("name", ["Non-billable: Colleague Support", " Helping/Training ", "Helping", "Learning & Development", "Non-billable: Colleague Meeting"])
+def test_builtin_non_billable_classification(name):
+    from activity_trends import billing_slot
+    assert billing_slot(name, {}) == 1
+    assert billing_slot(name, {name.strip(): True}) == 1
+    assert not main._insights_is_billable(SimpleNamespace(task_type=name), {})
+
+
+def test_unknown_billing_remains_unclassified():
+    from activity_trends import billing_slot
+    assert billing_slot('Unknown', {}) == 2
+    assert billing_slot(None, {}) == 2
+    assert billing_slot('Billable: legacy', {}) == 0
+    assert billing_slot('Billable: legacy', {'Billable: legacy': False}) == 1
+    assert billing_slot('Custom', {'Custom': True}) == 0
