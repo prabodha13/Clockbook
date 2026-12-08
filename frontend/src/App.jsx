@@ -1346,7 +1346,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
   const isHelpEntry = task.task_type === "Non-billable: Colleague Support";
   const withinHelpGraceWindow = isHelpEntry && task.submitted_at && (now - new Date(task.submitted_at).getTime()) <= 30 * 60 * 1000;
   return (
-    <div className="cb-row">
+    <div className="cb-row cb-task-row">
       <div className="cb-row-main">
         {!hideClient && <div className="cb-row-client"><Building2 size={11} />{taskClientLabel(task)}</div>}
         <div className="cb-row-task" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -1392,7 +1392,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
       <div className="cb-row-actions">
         {(task.status === "todo" || task.status === "paused") && (
           <button
-            className="cb-icon-btn"
+            className="cb-icon-btn cb-task-action-timer"
             title={timerActionPending ? (timerActionPending.taskId === task.id && timerActionPending.action === "start" ? "Starting…" : "Timer update in progress…") : (isMine ? "Start" : `Owned by ${owner ? owner.name : "someone else"}`)}
             disabled={!isMine || Boolean(timerActionPending)}
             onClick={() => onStart(task)}
@@ -1402,7 +1402,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
         )}
         {task.status === "running" && (
           <button
-            className="cb-icon-btn"
+            className="cb-icon-btn cb-task-action-timer"
             title={timerActionPending ? (timerActionPending.taskId === task.id && timerActionPending.action === "pause" ? "Pausing…" : "Timer update in progress…") : "Pause"}
             disabled={!isMine || Boolean(timerActionPending)}
             onClick={() => onPause(task.id)}
@@ -1412,7 +1412,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
         )}
         {(task.status === "running" || task.status === "paused") && canReset && (
           <button
-            className="cb-icon-btn"
+            className="cb-icon-btn cb-task-action-reset"
             title="Reset time"
             onClick={() => {
               if (window.confirm(`Reset "${task.client_name}: ${task.name}"? This clears ${formatHM(elapsed)} of tracked time back to zero and moves it back to To do.`)) {
@@ -1424,18 +1424,18 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
           </button>
         )}
         {(task.status === "running" || task.status === "paused") && (
-          <button className="cb-btn cb-btn-sm cb-btn-primary cb-btn-complete" disabled={!isMine} onClick={() => onComplete(task)}>
+          <button className="cb-btn cb-btn-sm cb-btn-primary cb-btn-complete cb-task-action-complete" disabled={!isMine} onClick={() => onComplete(task)}>
             Complete
           </button>
         )}
         {isMine && task.can_change_client === true && ["todo", "paused", "running"].includes(task.status) && onChangeClient && (
-          <button className="cb-icon-btn" title="Edit task" aria-label="Edit task" onClick={() => onChangeClient(task)}>
+          <button className="cb-icon-btn cb-task-action-edit" title="Edit task" aria-label="Edit task" onClick={() => onChangeClient(task)}>
             <Edit3 size={14} />
           </button>
         )}
         {(isAdmin || (isMine && (task.status !== "submitted" || withinHelpGraceWindow))) && (
           <button
-            className="cb-icon-btn cb-btn-danger"
+            className="cb-icon-btn cb-btn-danger cb-task-action-delete"
             title="Delete"
             onClick={() => {
               if (task.status === "todo" || window.confirm(`This task has ${formatHM(elapsed)} tracked on it. Delete it anyway?`)) {
