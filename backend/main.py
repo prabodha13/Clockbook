@@ -3690,11 +3690,7 @@ def _insights_is_meeting(task: models.TaskInstance):
 
 def _insights_is_billable(task: models.TaskInstance, billing_by_type=None):
     task_type = (task.task_type or "").strip()
-    if billing_by_type is not None and task_type in billing_by_type:
-        return bool(billing_by_type[task_type])
-    # Backwards-compatible fallback for historical/special task types that are not present
-    # in Settings. Configured task types use the explicit Settings toggle above.
-    return task_type.lower().startswith("billable:")
+    return trends.billing_slot(task_type, billing_by_type or {}) == 0
 
 
 def _insights_client_work_type(task: models.TaskInstance):
@@ -9715,7 +9711,7 @@ def activity_time_trends(date_from: date, date_to: date, member_id: str = None, 
             if date_from <= day <= date_to:
                 for i,value in enumerate(values): records[(m.id,day)][i] += value
                 billing_records[(m.id,day)][billing_slot] += sum(values)
-    result['warnings'].append('Billing breakdown uses current task-type settings and legacy Billable: labels; unknown types are unclassified. Historical billing classification changes are not versioned.')
+    result['warnings'].append('Billing breakdown recognises built-in non-billable activities, current task-type settings and legacy Billable: labels; unknown types are unclassified. Historical billing classification changes are not versioned.')
     if ambiguous: result['warnings'].append('Some legacy multi-day adjustments lack precise work-date attribution; oldest automatic time is used first.')
     lo = datetime.combine(date_from-timedelta(days=1), datetime.min.time())
     hi = datetime.combine(date_to+timedelta(days=2), datetime.min.time())

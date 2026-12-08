@@ -206,11 +206,19 @@ def utilisation_on(history, day, field="percentage"):
     return getattr(max(valid, key=lambda r:r.effective_from), field, None) if valid else None
 
 
+BUILTIN_NON_BILLABLE_TYPES = frozenset({
+    'non-billable: colleague support', 'helping/training', 'helping',
+    'learning & development', 'non-billable: colleague meeting',
+})
+
+
 def billing_slot(task_type, billing):
-    """Explicit tenant setting wins; retain the existing legacy billable prefix.
-    Unknown types are reported separately, not silently treated as non-billable.
+    """Recognise reserved non-billable activities, then tenant settings and legacy billable labels.
+    Unknown types remain unclassified.
     """
     name = (task_type or '').strip()
+    if name.lower() in BUILTIN_NON_BILLABLE_TYPES:
+        return 1
     if name in billing and billing[name] is not None:
         return 0 if billing[name] else 1
     if name.lower().startswith('billable:'):
