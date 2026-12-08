@@ -44,3 +44,33 @@ def test_team_leave_disconnected_is_unknown(monkeypatch):
         assert result["statuses"][admin.id] == "unknown"
     finally:
         db.close()
+
+
+@pytest.mark.parametrize('hours,start,end,label', [
+    (2, '09:00', '11:00', 'Short leave · First half (2h)'),
+    (2, '16:00', '18:00', 'Short leave · Second half (2h)'),
+    (4, '09:00', '13:00', 'Half-day leave · First half (4h)'),
+    (4, '14:00', '18:00', 'Half-day leave · Second half (4h)'),
+    (4, '09:00', '14:00', 'Half-day leave · First half (4h)'),
+    (8, None, None, 'Full-day leave (8h)'),
+    (4, None, None, 'Half-day leave (4h)'),
+    (2, '12:30', '14:30', 'Short leave (2h)'),
+])
+def test_team_leave_detail(hours, start, end, label):
+    from datetime import date
+    from types import SimpleNamespace
+    member = SimpleNamespace(weekly_capacity_hours=40, timezone_name='Asia/Colombo', work_arrangement='office')
+    row = dict(entitlementAmount=hours, entitlementAmountUnit='HOURS', **{'from':'2026-12-08','to':'2026-12-08'})
+    if start:
+        row.update(startTime=f'2026-12-08T{start}:00', endTime=f'2026-12-08T{end}:00', timeZone='Asia/Colombo')
+    assert main._team_leave_detail(member, date(2026,12,8), [row])['label'] == label
+
+
+def test_team_leave_fraction_and_unknown_schedule():
+    from datetime import date
+    from types import SimpleNamespace
+    member = SimpleNamespace(weekly_capacity_hours=37, timezone_name='Europe/Dublin', work_arrangement='remote')
+    row = dict(entitlementAmount=1, entitlementAmountUnit='DAYS', **{'from':'2026-12-08','to':'2026-12-08'})
+    assert main._team_leave_detail(member, date(2026,12,8), [row])['label'] == 'Full-day leave (7.4h)'
+    row['entitlementAmount'] = 0.5
+    assert main._team_leave_detail(member, date(2026,12,8), [row])['label'] == 'Half-day leave (3.7h)'
