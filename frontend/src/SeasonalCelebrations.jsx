@@ -124,35 +124,85 @@ export function SeasonalExperience({ user, workspaceId, logo = "", now, birthday
     {activeModal && <SeasonalCelebration occasion={activeModal} name={(user.name || "there").trim().split(/\s+/)[0]} logo={logo} onClose={dismiss}/>}
   </>;
 }
+// Pick the next occurrence independently for each annual celebration.
+export function upcomingCelebrationDate(clock, dates, fallback) {
+  const year = clock.year;
+  const current = dates?.[year] || `${year}-${fallback}`;
+  return current >= clock.dayKey ? current : (dates?.[year + 1] || `${year + 1}-${fallback}`);
+}
 export function SeasonalSettings({ demoReadOnly = false, workspaceId, user }) {
+  // Remount on workspace switches so unsaved dates cannot follow the user into another tenant.
+  return <SeasonalSettingsForm key={JSON.stringify([workspaceId, user?.tenant_id, user?.id, demoReadOnly])} demoReadOnly={demoReadOnly} user={user}/>;
+}
+function SeasonalSettingsForm({ demoReadOnly, user }) {
   const [prefs, setPrefs] = useState(SEASON_DEFAULTS);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [year, setYear] = useState(() => userLocalClock(new Date(), user?.timezone_name).year);
-  useEffect(() => { let live = true; setLoaded(false); setError(""); api.getSeasonalSettings().then(v => { if (live) { setPrefs({ ...SEASON_DEFAULTS, ...v }); setLoaded(true); } }).catch(e => { if (live) setError(e.message); }); return () => { live = false; }; }, [workspaceId]);
-  async function update(field, checked) {
+  const [schedule, setSchedule] = useState(null);
+  const [notice, setNotice] = useState("");
+  const liveRef = useRef(false);
+  useEffect(() => {
+    let live = true; liveRef.current = true;
+    api.getSeasonalSettings().then(v => {
+      if (!live) return;
+      const next = { ...SEASON_DEFAULTS, ...v };
+      const clock = userLocalClock(new Date(), user?.timezone_name);
+      const yearend = upcomingCelebrationDate(clock, next.yearend_dates, "12-31");
+      const newyear = upcomingCelebrationDate(clock, next.newyear_dates, "01-01");
+      setPrefs(next);
+      setSchedule({yearend: {year: yearend.slice(0,4), date: yearend}, newyear: {year: newyear.slice(0,4), date: newyear}});
+      setLoaded(true);
+    }).catch(e => { if (live) setError(e.message); });
+    return () => { live = false; liveRef.current = false; };
+  }, []);
+  async function update(next, message = "") {
     if (demoReadOnly || !loaded || saving) return;
-    const next = { ...prefs, [field]: checked };
-    setSaving(true); setError("");
-    try { const saved = await api.updateSeasonalSettings(next); setPrefs(saved); window.dispatchEvent(new Event("clockbook-seasonal-settings")); }
-    catch (e) { setError(e.message); } finally { setSaving(false); }
+    setSaving(true); setError(""); setNotice("");
+    try {
+      const saved = await api.updateSeasonalSettings(next);
+      if (liveRef.current) { setPrefs({ ...SEASON_DEFAULTS, ...saved }); setNotice(message); window.dispatchEvent(new Event("clockbook-seasonal-settings")); }
+    } catch (e) { if (liveRef.current) setError(e.message); }
+    finally { if (liveRef.current) setSaving(false); }
+  }
+  const fields = [["yearend", "Year End", "12-31"], ["newyear", "New Year", "01-01"]];
+  const disabled = !loaded || saving || demoReadOnly;
+  const savedDate = (id, fallback) => prefs[`${id}_dates`]?.[schedule[id].year] || `${schedule[id].year}-${fallback}`;
+  const dirty = schedule && fields.some(([id, , fallback]) => schedule[id].date !== savedDate(id, fallback));
+  const valid = schedule && fields.every(([id]) => /^\d{4}-\d{2}-\d{2}$/.test(schedule[id].date) && schedule[id].date.startsWith(`${schedule[id].year}-`));
+  const setDate = (id, date) => { setNotice(""); setSchedule(old => ({ ...old, [id]: { ...old[id], date } })); };
+  function saveSchedule() {
+    if (!valid || !dirty || disabled) return;
+    const next = { ...prefs };
+    for (const [id, , fallback] of fields) {
+      const {year, date} = schedule[id];
+      const field = `${id}_dates`;
+      next[field] = { ...prefs[field] };
+      if (date === `${year}-${fallback}`) delete next[field][year];
+      else next[field][year] = date;
+    }
+    update(next, "Celebration schedule saved.");
   }
   return <details className="cb-tmpl-card cb-perspective-manager cb-season-settings">
     <summary className="cb-perspective-manager-toggle">Seasonal celebrations <ChevronDown size={18}/></summary>
-    {demoReadOnly && <p className="cb-hint" role="status">Admin Demo View: read-only preview. Workspace settings cannot be changed here.</p>}
-    <p className="cb-hint">Workspace-wide controls. Staff can individually hide December snowfall on their dashboard.</p>
-    {Object.entries({ halloween: "Halloween", christmas: "Christmas", yearend: "Year End", newyear: "New Year", snow: "December snowfall" }).map(([id, label]) => <label key={id}><input type="checkbox" disabled={!loaded || saving || demoReadOnly} checked={prefs[id]} onChange={e => update(id, e.target.checked)}/> Enable {label}</label>)}
-    <p className="cb-hint">Halloween moves to Monday when October 31 falls on a weekend. Birthday celebrations follow the same weekend rule.</p>
-    <label>Celebration year <select className="cb-select" value={year} onChange={e => setYear(Number(e.target.value))}>{Array.from({length: 7}, (_, i) => userLocalClock(new Date(), user?.timezone_name).year - 1 + i).map(y => <option key={y} value={y}>{y}</option>)}</select></label>
-    {[ ["yearend", "Year End", "12-31"], ["newyear", "New Year", "01-01"] ].map(([id, label, fallback]) => {
-      const field = `${id}_dates`;
-      const custom = prefs[field]?.[year];
-      return <div key={id} style={{display:"grid", gap:6, marginTop:8}}>
-        <label>{label} display date <input className="cb-input" type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={custom || `${year}-${fallback}`} disabled={!loaded || saving || demoReadOnly || !prefs[id]} onChange={e => { const value = e.target.value; if (value && value.startsWith(`${year}-`)) update(field, {...prefs[field], [year]: value}); }}/></label>
-        {custom && <button type="button" className="cb-btn cb-btn-sm" disabled={!loaded || saving || demoReadOnly} onClick={() => { const dates = {...prefs[field]}; delete dates[year]; update(field, dates); }}>Restore default</button>}
-      </div>;
-    })}
-    {error && <div role="alert" className="cb-error">{error}</div>}
+    <div className="cb-season-settings-body">
+      {demoReadOnly && <p className="cb-hint" role="status">Admin Demo View: read-only preview. Workspace settings cannot be changed here.</p>}
+      <p className="cb-hint">Workspace-wide controls. Staff can individually hide December snowfall on their dashboard.</p>
+      <div className="cb-season-options">{Object.entries({ halloween: "Halloween", christmas: "Christmas", yearend: "Year End", newyear: "New Year", snow: "December snowfall" }).map(([id, label]) => <label key={id}><input type="checkbox" disabled={disabled} checked={prefs[id]} onChange={e => update({ ...prefs, [id]: e.target.checked })}/> Enable {label}</label>)}</div>
+      <p className="cb-hint">Halloween moves to Monday when October 31 falls on a weekend. Birthday celebrations follow the same weekend rule.</p>
+      <div className="cb-season-schedule">
+        <strong>Celebration schedule</strong>
+        <p className="cb-hint">Configure the upcoming occasions independently. Dates are saved for the displayed calendar year.</p>
+        {schedule && <><div className="cb-season-schedule-grid">{fields.map(([id, label, fallback]) => {
+          const {year, date} = schedule[id];
+          return <div className="cb-season-date-field" key={id}>
+            <label htmlFor={`cb-season-date-${id}`}>{label} display date</label>
+            <input id={`cb-season-date-${id}`} className="cb-input" type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={date} disabled={disabled || !prefs[id]} onChange={e => setDate(id, e.target.value)}/>
+            <button type="button" className="cb-btn cb-btn-sm" disabled={disabled || !prefs[id] || date === `${year}-${fallback}`} onClick={() => setDate(id, `${year}-${fallback}`)}>Restore default</button>
+          </div>;
+        })}</div><div className="cb-season-schedule-actions"><button type="button" className="cb-btn cb-btn-primary cb-btn-sm" disabled={disabled || !dirty || !valid} onClick={saveSchedule}>Save schedule</button>{notice && <span className="cb-hint" role="status">{notice}</span>}</div></>}
+      </div>
+      {error && <div role="alert" className="cb-error">{error}</div>}
+    </div>
   </details>;
 }
