@@ -11,12 +11,17 @@ for (const filename of ['App.jsx','SeasonalCelebrations.jsx']) {
   assert.equal(ast.parseDiagnostics.length, 0, filename + ': ' + ast.parseDiagnostics.map(x => x.messageText).join(', '));
 }
 const ast = ts.createSourceFile('SeasonalCelebrations.jsx', fs.readFileSync(path.join(dir, 'SeasonalCelebrations.jsx'),'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
-const fn = ast.statements.find(stmt => ts.isFunctionDeclaration(stmt) && stmt.name?.text === 'seasonalOccasion');
+const fn = ast.statements.find(stmt => ts.isFunctionDeclaration(stmt) && stmt.name?.text === 'seasonalOccasions');
 const context = vm.createContext({});
-vm.runInContext(fn.getText(ast).replace(/^export\s+/, '') + ';this.seasonalOccasion=seasonalOccasion;', context);
-for (const [m,d,want] of [[10,24,null],[10,31,'halloween'],[12,1,null],[12,24,'christmas'],[12,26,'christmas'],[12,27,null],[12,31,'yearend'],[1,1,'newyear'],[1,2,null]]) {
-  assert.equal(context.seasonalOccasion({month:m,day:d}), want);
+vm.runInContext(fn.getText(ast).replace(/^export\s+/, '') + ';this.seasonalOccasions=seasonalOccasions;', context);
+for (const [y,m,d,want] of [[2026,10,31,[]],[2026,11,2,['halloween']],[2027,10,31,[]],[2027,11,1,['halloween']],[2028,10,31,['halloween']],[2026,12,1,[]],[2026,12,24,['christmas']],[2026,12,26,['christmas']],[2026,12,27,[]],[2026,12,31,['yearend']],[2027,1,1,['newyear']],[2027,1,2,[]]]) {
+  assert.deepEqual(Array.from(context.seasonalOccasions({year:y,month:m,day:d})), want);
 }
+const prefs = {yearend_dates:{2026:'2026-12-24'},newyear_dates:{2027:'2027-01-04'}};
+assert.deepEqual(Array.from(context.seasonalOccasions({year:2026,month:12,day:24},prefs)), ['christmas','yearend']);
+assert.deepEqual(Array.from(context.seasonalOccasions({year:2026,month:12,day:31},prefs)), []);
+assert.deepEqual(Array.from(context.seasonalOccasions({year:2027,month:1,day:4},prefs)), ['newyear']);
+assert.deepEqual(Array.from(context.seasonalOccasions({year:2028,month:1,day:1},prefs)), ['newyear']);
 console.log('Seasonal JSX syntax and date boundaries passed');
 
 // Execute the actual snowfall components with controlled hooks and a fake clock.
