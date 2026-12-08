@@ -94,3 +94,13 @@ def test_changing_birthday_resets_annual_acknowledgement_without_resetting_on_re
         assert same["acknowledged_year"] == 2026
     finally:
         db.close()
+
+
+def test_birthday_weekend_observation():
+    from datetime import date
+    cases = [(date(2026,10,31),10,31,None), (date(2026,11,2),10,31,2026),
+             (date(2027,11,1),10,31,2027), (date(2023,1,2),12,31,2022),
+             (date(2029,1,1),12,31,2028), (date(2027,3,1),2,29,2027),
+             (date(2028,2,29),2,29,2028)]
+    for today, month, day, expected in cases:
+        assert main._birthday_observed_year(today, month, day) == expected

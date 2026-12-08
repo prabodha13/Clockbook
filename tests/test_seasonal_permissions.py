@@ -25,21 +25,32 @@ def test_workspace_seasonal_settings_are_scoped_and_authorized():
     try:
         admin = setup_member(db, 'seasonal_scope_a', 'admin')
         defaults = main.get_seasonal_settings(current_member=admin, db=db)
-        assert all(defaults.values())
+        assert all(defaults[key] for key in main.SEASONAL_FIELDS)
+        assert defaults["yearend_dates"] == defaults["newyear_dates"] == {}
         with pytest.raises(HTTPException) as denied:
             main.update_seasonal_settings({**defaults, 'snow': False}, current_member=admin, db=db)
         assert denied.value.status_code == 403
         admin.additional_permissions = [main.PERMISSION_SEASONAL]
         db.commit()
-        changed = main.update_seasonal_settings({**defaults, 'snow': False}, current_member=admin, db=db)
+        changed = main.update_seasonal_settings({**defaults, 'snow': False, 'yearend_dates': {'2026': '2026-12-23'}, 'newyear_dates': {'2027': '2027-01-04'}}, current_member=admin, db=db)
         assert changed['snow'] is False
         assert changed['halloween'] is True
+        assert changed['yearend_dates'] == {'2026': '2026-12-23'}
+        assert changed['newyear_dates'] == {'2027': '2027-01-04'}
+        old_client = {key: changed[key] for key in main.SEASONAL_FIELDS}
+        assert main.update_seasonal_settings(old_client, current_member=admin, db=db)['yearend_dates'] == changed['yearend_dates']
+        for bad in ({'2026': '2027-01-04'}, {'2026': '2026-02-30'}, True):
+            with pytest.raises(HTTPException) as invalid_date:
+                main.update_seasonal_settings({**changed, 'yearend_dates': bad}, current_member=admin, db=db)
+            assert invalid_date.value.status_code == 422
         with pytest.raises(HTTPException) as invalid:
             main.update_seasonal_settings({'snow': 'false'}, current_member=admin, db=db)
         assert invalid.value.status_code == 422
         db.info.pop('tenant_id', None)
         other = setup_member(db, 'seasonal_scope_b', 'member')
         assert main.get_seasonal_settings(current_member=other, db=db)['snow'] is True
+        assert main.get_seasonal_settings(current_member=other, db=db)['yearend_dates'] == {}
+        assert main.get_seasonal_settings(current_member=other, db=db)['newyear_dates'] == {}
     finally:
         db.close()
 
