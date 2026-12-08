@@ -8767,6 +8767,85 @@ def disconnect_karbon_integration(expected_version: int | None = None, current_m
 
 
 
+def _team_leave_detail(member, day, rows):
+    """Display-only leave summary; do not infer missing partial-day information."""
+    import math
+    capacity = float(member.weekly_capacity_hours or 0) / 5
+    if not math.isfinite(capacity) or capacity <= 0:
+        return {"label": "On leave"}
+    amounts, halves = [], []
+    for row in rows:
+        try:
+            first = date.fromisoformat(str(row.get("from"))[:10])
+            last = date.fromisoformat(str(row.get("to"))[:10])
+            unit = str(row.get("entitlementAmountUnit") or "DAYS").upper()
+            if unit not in ("HOURS", "DAYS"):
+                raise ValueError("Unknown leave unit")
+            if first == last:
+                keys = ("entitlementAmount", "amountFirstDay", "amountLastDay")
+            elif day == first:
+                keys = ("amountFirstDay",)
+            elif day == last:
+                keys = ("amountLastDay",)
+            else:
+                keys = ()
+            if keys:
+                values = [float(row[k]) for k in keys if row.get(k) is not None and row[k] != ""]
+                if not values or any(not math.isfinite(v) or v < 0 for v in values):
+                    raise ValueError("Missing or invalid leave amount")
+                amount = next((v for v in values if v > 0), 0)
+                if not amount:
+                    raise ValueError("Unknown leave amount")
+                hours = amount * capacity if unit == "DAYS" else amount
+            else:
+                hours = capacity
+            if hours > capacity + 0.001:
+                raise ValueError("Leave exceeds capacity")
+            amounts.append(hours)
+        except (TypeError, ValueError, OverflowError):
+            return {"label": "On leave"}
+        half = None
+        # Only the established Sri Lankan office schedule supports verified halves.
+        if (first == last and member.timezone_name == "Asia/Colombo"
+                and member.work_arrangement == "office" and abs(capacity - 8) < 0.001):
+            try:
+                interval = trends.leave_interval(row)
+            except (ValueError, KeyError, OSError):
+                interval = None
+            if interval:
+                start, end = [_utc_naive_to_local(dt, member) for dt in interval]
+                a = start.hour * 60 + start.minute + start.second / 60
+                b = end.hour * 60 + end.minute + end.second / 60
+                duration = (end - start).total_seconds() / 3600
+                if start.date() == end.date() == day and 540 <= a < b <= 1080:
+                    if abs(hours - 2) < 0.001 and abs(duration - 2) < 0.001:
+                        half = "First half" if b <= 810 else "Second half" if a >= 810 else None
+                    elif abs(hours - 4) < 0.001 and 4 <= duration <= 5:
+                        if a == 540 and b <= 840:
+                            half = "First half"
+                        elif b == 1080 and a >= 780:
+                            half = "Second half"
+        halves.append(half)
+    total = sum(amounts)
+    if not amounts or total > capacity + 0.001:
+        return {"label": "On leave"}
+    duration = f"{total:g}h"
+    if abs(total - capacity) < 0.001:
+        label = f"Full-day leave ({duration})"
+    elif abs(total - capacity / 2) < 0.001:
+        label = "Half-day leave"
+    elif abs(total - 2) < 0.001:
+        label = "Short leave"
+    else:
+        label = "Partial leave"
+    if total < capacity - 0.001:
+        # Multiple requests are not presumed to form one contiguous half-day.
+        if len(halves) == 1 and halves[0]:
+            label += f" · {halves[0]}"
+        label += f" ({duration})"
+    return {"label": label, "full_day": abs(total - capacity) < 0.001}
+
+
 @app.get("/api/team/leave-today")
 def team_leave_today(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Pod-scoped, privacy-minimal approved leave indicator for Team View.
@@ -8789,20 +8868,24 @@ def team_leave_today(current_member: models.Member = Depends(get_current_member)
         credentials = None
     if not credentials:
         return {"statuses": result, "connected": False}
-    zone_name = (current_member.timezone_name or "UTC").strip()
-    try:
-        today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
-    except (ZoneInfoNotFoundError, ValueError):
-        today = datetime.now(timezone.utc).date().isoformat()
+    now = datetime.now(timezone.utc)
+    dates = {m.id: now.astimezone(_member_zone(m)).date() for m in visible}
+    if not dates:
+        return {"statuses": result, "details": {}, "connected": True}
     emails = {(m.email or "").strip().lower(): m.id for m in visible if (m.email or "").strip()}
     for m in visible:
         if (m.email or "").strip():
             result[m.id] = "not_on_leave"
     try:
-        rows = _calamari_post(credentials[0], credentials[1], "leave/request/v1/find-advanced", {"from": today, "to": today}) or []
+        rows = _calamari_post(credentials[0], credentials[1], "leave/request/v1/find-advanced", {
+            "from": min(dates.values()).isoformat(), "to": max(dates.values()).isoformat(),
+        }) or []
     except HTTPException:
         return {"statuses": {key: "unknown" for key in result}, "connected": False}
-    for row in rows if isinstance(rows, list) else []:
+    if not isinstance(rows, list):
+        return {"statuses": {key: "unknown" for key in result}, "connected": False}
+    matched = {}
+    for row in rows:
         if not isinstance(row, dict):
             continue
         if str(row.get("status") or "").upper() not in ("ACCEPTED", "APPROVED"):
@@ -8810,9 +8893,11 @@ def team_leave_today(current_member: models.Member = Depends(get_current_member)
         if str(row.get("absenceCategory") or "").upper() != "TIMEOFF":
             continue
         member_id = emails.get(str(row.get("employeeEmail") or "").strip().lower())
-        if member_id and str(row.get("from") or "")[:10] <= today <= str(row.get("to") or "")[:10]:
+        if member_id and str(row.get("from") or "")[:10] <= dates[member_id].isoformat() <= str(row.get("to") or "")[:10]:
             result[member_id] = "on_leave"
-    return {"statuses": result, "connected": True}
+            matched.setdefault(member_id, []).append(row)
+    details = {m.id: _team_leave_detail(m, dates[m.id], matched[m.id]) for m in visible if m.id in matched}
+    return {"statuses": result, "details": details, "connected": True}
 
 
 @app.get("/api/integrations/calamari")
