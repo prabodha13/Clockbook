@@ -12,12 +12,17 @@ export const SEASONS = {
   newyear: { label: "New Year", title: "Happy New Year", message: "Wishing you a fresh year of opportunity, growth, and shared success.", symbol: "✨" },
 };
 
-export function seasonalOccasion(clock) {
-  if (clock.month === 10 && clock.day === 31) return "halloween";
-  if (clock.month === 12 && clock.day >= 24 && clock.day <= 26) return "christmas";
-  if (clock.month === 12 && clock.day === 31) return "yearend";
-  if (clock.month === 1 && clock.day === 1) return "newyear";
-  return null;
+export function seasonalOccasions(clock, prefs = {}) {
+  const year = clock.year;
+  const today = clock.dayKey || `${year}-${String(clock.month).padStart(2, "0")}-${String(clock.day).padStart(2, "0")}`;
+  const halloween = new Date(Date.UTC(year, 9, 31));
+  while (halloween.getUTCDay() === 0 || halloween.getUTCDay() === 6) halloween.setUTCDate(halloween.getUTCDate() + 1);
+  const result = [];
+  if (today === halloween.toISOString().slice(0, 10)) result.push("halloween");
+  if (clock.month === 12 && clock.day >= 24 && clock.day <= 26) result.push("christmas");
+  if (today === (prefs.yearend_dates?.[year] || `${year}-12-31`)) result.push("yearend");
+  if (today === (prefs.newyear_dates?.[year] || `${year}-01-01`)) result.push("newyear");
+  return result;
 }
 // Decorative only: use the same local December date window as snowfall.
 export function SeasonalLogoHat({ now, timezoneName }) {
@@ -61,7 +66,7 @@ export function SeasonalCelebration({ occasion, name, logo, onClose }) {
     </section>
   </div>, document.body);
 }
-const SEASON_DEFAULTS = { halloween: true, christmas: true, yearend: true, newyear: true, snow: true };
+const SEASON_DEFAULTS = { halloween: true, christmas: true, yearend: true, newyear: true, snow: true, yearend_dates: {}, newyear_dates: {} };
 const snowKey = (user, workspaceId) => storageKey(user, workspaceId, "snow-opt-out");
 function Snowflakes({ subtle = false, preview = false }) {
   const continuous = subtle && !preview;
@@ -87,11 +92,15 @@ export function SnowfallPreview({ onClose }) {
 }
 export function SeasonalExperience({ user, workspaceId, logo = "", now, birthdayIsOpen = false, preview = null, onPreviewClose }) {
   const clock = userLocalClock(new Date(now), user.timezone_name);
-  const occasion = seasonalOccasion(clock);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState({});
   const [prefs, setPrefs] = useState(null);
   const [optOut, setOptOut] = useState(false);
-  const acknowledged = storageKey(user, workspaceId, `ack:${clock.year}:${occasion}`);
+  const keyForOccasion = occasion => storageKey(user, workspaceId, `ack:${clock.year}:${occasion}`);
+  const occasion = prefs && seasonalOccasions(clock, prefs).find(item => {
+    const key = keyForOccasion(item);
+    if (!prefs[item] || dismissed[key]) return false;
+    try { return localStorage.getItem(key) !== "1"; } catch { return true; }
+  });
   useEffect(() => {
     let active = true;
     api.getSeasonalSettings().then(data => { if (active) setPrefs({ ...SEASON_DEFAULTS, ...data }); }).catch(() => { if (active) setPrefs(null); });
@@ -100,12 +109,12 @@ export function SeasonalExperience({ user, workspaceId, logo = "", now, birthday
     return () => { active = false; window.removeEventListener("clockbook-seasonal-settings", refresh); };
   }, [workspaceId, user.tenant_id]);
   useEffect(() => { try { setOptOut(localStorage.getItem(snowKey(user, workspaceId)) === "1"); } catch { setOptOut(false); } }, [workspaceId, user.id]);
-  useEffect(() => { try { setDismissed(localStorage.getItem(acknowledged) === "1"); } catch { setDismissed(false); } }, [acknowledged]);
   const showSnow = clock.month === 12 && prefs?.snow && !optOut;
-  const activeModal = preview || (!birthdayIsOpen && occasion && prefs?.[occasion] && !dismissed ? occasion : null);
+  const activeModal = preview || (!birthdayIsOpen && occasion && prefs?.[occasion] ? occasion : null);
   function dismiss() {
     if (preview) { onPreviewClose?.(); return; }
-    setDismissed(true);
+    const acknowledged = keyForOccasion(occasion);
+    setDismissed(old => ({ ...old, [acknowledged]: true }));
     try { localStorage.setItem(acknowledged, "1"); } catch { /* presentation must not prevent working */ }
   }
   return <>
@@ -115,13 +124,15 @@ export function SeasonalExperience({ user, workspaceId, logo = "", now, birthday
     {activeModal && <SeasonalCelebration occasion={activeModal} name={(user.name || "there").trim().split(/\s+/)[0]} logo={logo} onClose={dismiss}/>}
   </>;
 }
-export function SeasonalSettings({ demoReadOnly = false }) {
+export function SeasonalSettings({ demoReadOnly = false, workspaceId, user }) {
   const [prefs, setPrefs] = useState(SEASON_DEFAULTS);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  useEffect(() => { api.getSeasonalSettings().then(v => setPrefs({ ...SEASON_DEFAULTS, ...v })).catch(e => setError(e.message)); }, []);
+  const [loaded, setLoaded] = useState(false);
+  const [year, setYear] = useState(() => userLocalClock(new Date(), user?.timezone_name).year);
+  useEffect(() => { let live = true; setLoaded(false); setError(""); api.getSeasonalSettings().then(v => { if (live) { setPrefs({ ...SEASON_DEFAULTS, ...v }); setLoaded(true); } }).catch(e => { if (live) setError(e.message); }); return () => { live = false; }; }, [workspaceId]);
   async function update(field, checked) {
-    if (demoReadOnly) return;
+    if (demoReadOnly || !loaded || saving) return;
     const next = { ...prefs, [field]: checked };
     setSaving(true); setError("");
     try { const saved = await api.updateSeasonalSettings(next); setPrefs(saved); window.dispatchEvent(new Event("clockbook-seasonal-settings")); }
@@ -131,7 +142,17 @@ export function SeasonalSettings({ demoReadOnly = false }) {
     <summary className="cb-perspective-manager-toggle">Seasonal celebrations <ChevronDown size={18}/></summary>
     {demoReadOnly && <p className="cb-hint" role="status">Admin Demo View: read-only preview. Workspace settings cannot be changed here.</p>}
     <p className="cb-hint">Workspace-wide controls. Staff can individually hide December snowfall on their dashboard.</p>
-    {Object.entries({ halloween: "Halloween", christmas: "Christmas", yearend: "Year End", newyear: "New Year", snow: "December snowfall" }).map(([id, label]) => <label key={id}><input type="checkbox" disabled={saving || demoReadOnly} checked={prefs[id]} onChange={e => update(id, e.target.checked)}/> Enable {label}</label>)}
+    {Object.entries({ halloween: "Halloween", christmas: "Christmas", yearend: "Year End", newyear: "New Year", snow: "December snowfall" }).map(([id, label]) => <label key={id}><input type="checkbox" disabled={!loaded || saving || demoReadOnly} checked={prefs[id]} onChange={e => update(id, e.target.checked)}/> Enable {label}</label>)}
+    <p className="cb-hint">Halloween moves to Monday when October 31 falls on a weekend. Birthday celebrations follow the same weekend rule.</p>
+    <label>Celebration year <select className="cb-select" value={year} onChange={e => setYear(Number(e.target.value))}>{Array.from({length: 7}, (_, i) => userLocalClock(new Date(), user?.timezone_name).year - 1 + i).map(y => <option key={y} value={y}>{y}</option>)}</select></label>
+    {[ ["yearend", "Year End", "12-31"], ["newyear", "New Year", "01-01"] ].map(([id, label, fallback]) => {
+      const field = `${id}_dates`;
+      const custom = prefs[field]?.[year];
+      return <div key={id} style={{display:"grid", gap:6, marginTop:8}}>
+        <label>{label} display date <input className="cb-input" type="date" min={`${year}-01-01`} max={`${year}-12-31`} value={custom || `${year}-${fallback}`} disabled={!loaded || saving || demoReadOnly || !prefs[id]} onChange={e => { const value = e.target.value; if (value && value.startsWith(`${year}-`)) update(field, {...prefs[field], [year]: value}); }}/></label>
+        {custom && <button type="button" className="cb-btn cb-btn-sm" disabled={!loaded || saving || demoReadOnly} onClick={() => { const dates = {...prefs[field]}; delete dates[year]; update(field, dates); }}>Restore default</button>}
+      </div>;
+    })}
     {error && <div role="alert" className="cb-error">{error}</div>}
   </details>;
 }

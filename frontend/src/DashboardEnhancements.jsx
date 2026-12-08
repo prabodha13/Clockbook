@@ -76,13 +76,23 @@ export function BirthdayCelebration({ firstName, onClose, workspaceLogo = "", wi
     </div>
   </div>, document.body);
 }
+export function birthdayObservedYear(clock, month, day) {
+  if (!month || !day) return null;
+  for (const year of [clock.year, clock.year - 1]) {
+    const observed = new Date(Date.UTC(year, month - 1, day));
+    if (month === 2 && day === 29 && observed.getUTCMonth() !== 1) observed.setUTCDate(0);
+    while (observed.getUTCDay() === 0 || observed.getUTCDay() === 6) observed.setUTCDate(observed.getUTCDate() + 1);
+    if (observed.toISOString().slice(0, 10) === clock.dayKey) return year;
+  }
+  return null;
+}
 export function useBirthday(user, clock) {
   const [details, setDetails] = useState(null);
   const [open, setOpen] = useState(false);
   useEffect(() => { let active = true; setDetails(null); api.getBirthday(user.id).then(v => { if (active) setDetails(v); }).catch(() => {}); return () => { active = false; }; }, [user.id, user.tenant_id]);
-  const leap = clock.year % 4 === 0 && (clock.year % 100 !== 0 || clock.year % 400 === 0);
-  const isBirthday = Boolean(details?.enabled && details.month && details.day && (details.month === clock.month && details.day === clock.day || details.month === 2 && details.day === 29 && !leap && clock.month === 2 && clock.day === 28));
-  useEffect(() => { setOpen(isBirthday && details?.acknowledged_year !== clock.year); }, [isBirthday, details?.acknowledged_year, clock.year]);
+  const observedYear = birthdayObservedYear(clock, details?.month, details?.day);
+  const isBirthday = Boolean(details?.enabled && observedYear !== null);
+  useEffect(() => { setOpen(isBirthday && details?.acknowledged_year !== observedYear); }, [isBirthday, details?.acknowledged_year, observedYear]);
   async function dismiss() { setOpen(false); try { const updated = await api.acknowledgeBirthday(); setDetails(updated); } catch { /* acknowledgement can be retried on next visit */ } }
   return { isBirthday, birthdayOpen: open, dismissBirthday: dismiss, wish: details?.wish || "" };
 }
@@ -90,7 +100,7 @@ export function BirthdayPreferences({ member, onClose }) {
   const [value, setValue] = useState({ month: null, day: null, enabled: true }), [error, setError] = useState(""), [busy, setBusy] = useState(true);
   useEffect(() => { api.getBirthday(member.id).then(v => { setValue(v); setBusy(false); }).catch(e => { setError(e.message); setBusy(false); }); }, [member.id]);
   async function save() { setBusy(true); setError(""); try { await api.saveBirthday(member.id, { month: value.month, day: value.day, enabled: value.enabled }); onClose(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
-  return createPortal(<div className="cb-birthday-settings-backdrop" onMouseDown={e => { if(e.target === e.currentTarget) onClose(); }}><div className="cb-birthday-settings" role="dialog" aria-modal="true" aria-label={`Birthday preferences for ${member.name}`}><strong>Birthday · {member.name}</strong><p className="cb-hint">Optional and private. Only month and day are saved. February 29 is celebrated on February 28 in non-leap years.</p>
+  return createPortal(<div className="cb-birthday-settings-backdrop" onMouseDown={e => { if(e.target === e.currentTarget) onClose(); }}><div className="cb-birthday-settings" role="dialog" aria-modal="true" aria-label={`Birthday preferences for ${member.name}`}><strong>Birthday · {member.name}</strong><p className="cb-hint">Optional and private. Only month and day are saved. February 29 is observed on February 28 in non-leap years. Weekend celebrations move to Monday.</p>
     <div className="cb-birthday-date"><label>Month<select className="cb-select" value={value.month || ""} onChange={e => setValue(v => ({ ...v, month: e.target.value ? +e.target.value : null }))}><option value="">Not set</option>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i+1}>{new Date(2000, i, 1).toLocaleDateString("en", { month: "long" })}</option>)}</select></label><label>Day<select className="cb-select" value={value.day || ""} onChange={e => setValue(v => ({ ...v, day: e.target.value ? +e.target.value : null }))}><option value="">Not set</option>{Array.from({ length: 31 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label></div>
     <label className="cb-birthday-checkbox"><input type="checkbox" checked={value.enabled} onChange={e => setValue(v => ({...v, enabled:e.target.checked}))}/> Show birthday celebrations</label>
     {error && <div className="cb-error">{error}</div>}<div className="cb-birthday-actions"><button type="button" className="cb-birthday-save" onClick={save} disabled={busy}>{busy ? "Loading..." : "Save birthday"}</button><button className="cb-btn" onClick={onClose}>Cancel</button></div></div></div>, document.body);
