@@ -92,3 +92,19 @@ assert.match(appSource, /<Sidebar now=\{now\} timezoneName=\{currentUser.timezon
 assert.equal((appSource.match(/<SeasonalLogoHat\b/g)||[]).length,2);
 assert.match(css, /\.cb-season-logo-hat\{[^}]*pointer-events:none/);
 console.log('Seasonal logo hat local December boundaries, placements and non-interactive overlay passed');
+
+const scheduleContext = vm.createContext({});
+vm.runInContext(astFor(source, 'upcomingCelebrationDate').replace(/^export\s+/, ''), scheduleContext);
+const nextDate = scheduleContext.upcomingCelebrationDate;
+const dec = {year:2026,dayKey:'2026-12-08'};
+assert.equal(nextDate(dec, {}, '12-31'), '2026-12-31');
+assert.equal(nextDate(dec, {}, '01-01'), '2027-01-01');
+assert.equal(nextDate(dec, {2027:'2027-01-04'}, '01-01'), '2027-01-04');
+assert.equal(nextDate(dec, {2026:'2026-12-18'}, '12-31'), '2026-12-18');
+assert.equal(nextDate({year:2027,dayKey:'2027-01-01'}, {}, '01-01'), '2027-01-01');
+assert.equal(nextDate({year:2027,dayKey:'2027-01-02'}, {2027:'2027-01-04'}, '01-01'), '2027-01-04');
+assert.doesNotMatch(source, /Celebration year <select/);
+assert.match(source, /onClick=\{saveSchedule\}/);
+assert.match(source, /next\[field\] = \{ \.\.\.prefs\[field\] \}/);
+assert.match(css, /\.cb-season-schedule-grid\{display:grid;grid-template-columns:repeat\(2,minmax\(0,260px\)\)/);
+console.log('Independent upcoming celebration dates and schedule layout source checks passed');
