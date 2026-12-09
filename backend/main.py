@@ -10628,22 +10628,30 @@ def update_birthday(member_id: str, payload: schemas.BirthdayPreferences, curren
     db.commit()
     return get_birthday(member_id, current_member, db)
 
+def _birthday_observed_year(today, month, day):
+    if month is None or day is None:
+        return None
+    for year in (today.year, today.year - 1):
+        try:
+            observed = date(year, month, day)
+        except ValueError:
+            if (month, day) != (2, 29):
+                continue
+            observed = date(year, 2, 28)
+        while observed.weekday() >= 5:
+            observed += timedelta(days=1)
+        if observed == today:
+            return year
+    return None
+
 @app.post("/api/birthday/acknowledge", response_model=schemas.BirthdayOut)
 def acknowledge_birthday(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    # The client's local date chooses which year to acknowledge; this endpoint
-    # only permits a currently eligible birthday in the member's stored zone.
     zone = ZoneInfo(current_member.timezone_name) if current_member.timezone_name else timezone.utc
     today = datetime.now(zone).date()
-    month, day = current_member.birthday_month, current_member.birthday_day
-    if month is None or day is None or current_member.show_birthday_celebration is False:
-        raise HTTPException(400, "No birthday celebration is available")
-    match = (today.month, today.day) == (month, day)
-    # February 29 is celebrated February 28 in non-leap years.
-    if month == 2 and day == 29:
-        match = today.month == 2 and today.day == (29 if (today.year % 4 == 0 and (today.year % 100 != 0 or today.year % 400 == 0)) else 28)
-    if not match:
+    year = _birthday_observed_year(today, current_member.birthday_month, current_member.birthday_day)
+    if year is None or current_member.show_birthday_celebration is False:
         raise HTTPException(400, "No birthday celebration is due today")
-    current_member.birthday_acknowledged_year = today.year
+    current_member.birthday_acknowledged_year = year
     db.commit()
     return get_birthday(current_member.id, current_member, db)
 
@@ -10679,11 +10687,34 @@ def _birthday_wish_for_member(db, member):
 
 # Seasonal preferences use the existing tenant-scoped settings table; no migration needed.
 SEASONAL_FIELDS = ("halloween", "christmas", "yearend", "newyear", "snow")
+SEASONAL_DATE_FIELDS = ("yearend_dates", "newyear_dates")
+
+def _valid_seasonal_dates(value):
+    if not isinstance(value, dict) or len(value) > 100:
+        return False
+    for year, day in value.items():
+        if not isinstance(year, str) or not isinstance(day, str):
+            return False
+        try:
+            parsed = date.fromisoformat(day)
+            if day != parsed.isoformat() or year != str(parsed.year) or not 1900 <= parsed.year <= 9999:
+                return False
+        except ValueError:
+            return False
+    return True
 
 def _seasonal_settings(db, tenant_id):
-    rows = db.query(models.TenantSetting).filter(models.TenantSetting.tenant_id == tenant_id, models.TenantSetting.key.in_(["seasonal_" + k for k in SEASONAL_FIELDS])).all()
-    values = {r.key.removeprefix("seasonal_"): r.value == "true" for r in rows}
-    return {k: values.get(k, True) for k in SEASONAL_FIELDS}
+    fields = SEASONAL_FIELDS + SEASONAL_DATE_FIELDS
+    rows = db.query(models.TenantSetting).filter(models.TenantSetting.tenant_id == tenant_id, models.TenantSetting.key.in_(["seasonal_" + k for k in fields])).all()
+    values = {r.key.removeprefix("seasonal_"): r.value for r in rows}
+    result = {k: values.get(k, "true") == "true" for k in SEASONAL_FIELDS}
+    for key in SEASONAL_DATE_FIELDS:
+        try:
+            dates = json.loads(values.get(key, "{}"))
+            result[key] = dates if _valid_seasonal_dates(dates) else {}
+        except (ValueError, TypeError):
+            result[key] = {}
+    return result
 
 @app.get("/api/seasonal/settings")
 def get_seasonal_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
@@ -10692,16 +10723,18 @@ def get_seasonal_settings(current_member: models.Member = Depends(get_current_me
 @app.put("/api/seasonal/settings")
 def update_seasonal_settings(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     _require_delegated_admin_permission(current_member, PERMISSION_SEASONAL)
-    if set(payload) != set(SEASONAL_FIELDS) or any(type(value) is not bool for value in payload.values()):
-        raise HTTPException(422, "Expected boolean values for all seasonal preferences")
-    rows = db.query(models.TenantSetting).filter(models.TenantSetting.tenant_id == current_member.tenant_id, models.TenantSetting.key.in_(["seasonal_" + k for k in SEASONAL_FIELDS])).all()
+    fields = SEASONAL_FIELDS + SEASONAL_DATE_FIELDS
+    if not set(SEASONAL_FIELDS) <= set(payload) <= set(fields) or any(type(payload[key]) is not bool for key in SEASONAL_FIELDS) or any(not _valid_seasonal_dates(payload[key]) for key in SEASONAL_DATE_FIELDS if key in payload):
+        raise HTTPException(422, "Expected boolean seasonal preferences and valid annual display dates")
+    rows = db.query(models.TenantSetting).filter(models.TenantSetting.tenant_id == current_member.tenant_id, models.TenantSetting.key.in_(["seasonal_" + k for k in fields])).all()
     existing = {r.key: r for r in rows}
     for k, value in payload.items():
         key = "seasonal_" + k
+        stored = json.dumps(value, sort_keys=True) if k in SEASONAL_DATE_FIELDS else str(value).lower()
         if key in existing:
-            existing[key].value = str(value).lower()
+            existing[key].value = stored
         else:
-            db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=key, value=str(value).lower()))
+            db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=key, value=stored))
     db.commit()
     return _seasonal_settings(db, current_member.tenant_id)
 
