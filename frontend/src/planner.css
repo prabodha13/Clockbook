@@ -19,3 +19,26 @@
  .planner-task-row .planner-remove{margin-top:0;align-self:center}
  .planner-custom-fields{padding-bottom:3px}
 }
+/* Individual/custom tasks use a labelled form; template rows keep shared columns. */
+.planner-task-row.planner-individual-row{grid-template-columns:repeat(3,minmax(0,1fr)) 36px;align-items:start;gap:10px;padding:10px 0}
+.planner-individual-row.planner-has-account{grid-template-columns:repeat(4,minmax(0,1fr)) 36px}
+.planner-individual-row>.planner-task-cell{grid-column:1/-2;grid-row:1}
+.planner-individual-row>.planner-field{grid-column:1;grid-row:2}
+.planner-individual-row>.planner-custom-fields{display:contents}
+.planner-individual-row>.planner-custom-fields>.planner-field:first-child{grid-column:2;grid-row:2}
+.planner-individual-row>.planner-custom-fields>.planner-field:last-child{grid-column:3;grid-row:2}
+.planner-individual-row>.planner-account-cell{display:none}
+.planner-individual-row.planner-has-account>.planner-account-cell{display:block;grid-column:4;grid-row:2}
+.planner-individual-row>.planner-remove{grid-column:-2;grid-row:1;align-self:end;margin:0}
+.planner-individual-row .planner-field>span:first-child{position:static;width:auto;height:auto;padding:0;margin:0;overflow:visible;clip:auto;white-space:normal;border:0}
+@media(max-width:850px){
+ .planner-task-row.planner-individual-row,.planner-task-row.planner-individual-row.planner-has-account{grid-template-columns:repeat(2,minmax(0,1fr)) 36px}
+ .planner-individual-row>.planner-custom-fields>.planner-field:last-child{grid-column:1;grid-row:3}
+ .planner-individual-row.planner-has-account>.planner-account-cell{grid-column:2;grid-row:3}
+}
+@media(max-width:420px){
+ .planner-task-row.planner-individual-row,.planner-task-row.planner-individual-row.planner-has-account{grid-template-columns:minmax(0,1fr) 36px}
+ .planner-individual-row>.planner-custom-fields>.planner-field:first-child{grid-column:1;grid-row:3}
+ .planner-individual-row>.planner-custom-fields>.planner-field:last-child{grid-column:1;grid-row:4}
+ .planner-individual-row.planner-has-account>.planner-account-cell{grid-column:1;grid-row:5}
+}
