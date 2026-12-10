@@ -1,5 +1,5 @@
 import Planner from "./Planner.jsx";
-import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
+import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
@@ -1891,14 +1891,16 @@ function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, o
 }
 
 // Stable component (outside Dashboard) so timer refreshes do not remount the groups.
-function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searching, empty, rowProps, onChangeClient, inProgressMode = false, submittedMode = false }) {
+function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searchQuery, empty, rowProps, onChangeClient, inProgressMode = false, submittedMode = false }) {
   const preferenceKey = `clockbook.${submittedMode ? "submitted-today" : inProgressMode ? "in-progress" : "todo"}.expansion.v1:${scopeKey}`;
   const [expansion, setExpansion] = useState(() => {
     try { return readQueueExpansion(window.localStorage, preferenceKey); } catch (_) { return {}; }
   });
   const [workIndex, setWorkIndex] = useState(() => new Map());
   const loadedSignature = useRef(null);
-  const groups = groupQueuedTasks(items, workIndex, taskClientLabel);
+  const searching = Boolean(searchQuery.trim());
+  const matchedItems = searching ? items.filter(task => matchesDashboardSearch(task, searchQuery, workIndex.get(task.id), [taskClientLabel(task), taskDisplayHeading(task)])) : items;
+  const groups = groupQueuedTasks(matchedItems, workIndex, taskClientLabel);
   if (inProgressMode) groups.sort((a, b) => a.name.localeCompare(b.name));
   const activeClients = new Set((submittedMode ? [] : activeTasks).filter(t => t.status === "running").map(clientGroupKey));
   const isClientOpen = group => searching || (expansion[group.key] ?? (inProgressMode || activeClients.has(group.key)));
@@ -1916,7 +1918,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   useEffect(() => {
     const ids = JSON.parse(queueKey);
     if (!ids.length) { loadedSignature.current = null; setWorkIndex(new Map()); return; }
-    if (!anyOpen || loadedSignature.current === signature) return;
+    if ((!anyOpen && !searching) || loadedSignature.current === signature) return;
     let cancelled = false;
     const token = getToken();
     const timeout = setTimeout(() => {
@@ -1930,7 +1932,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
       });
     }, 150);
     return () => { cancelled = true; clearTimeout(timeout); };
-  }, [queueKey, ownerKey, signature, anyOpen]);
+  }, [queueKey, ownerKey, signature, anyOpen, searching]);
   useEffect(() => {
     try { saveQueueExpansion(window.localStorage, preferenceKey, expansion); } catch (_) { /* storage is optional */ }
   }, [preferenceKey, expansion]);
@@ -1950,7 +1952,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   return <div className="cb-group cb-todo-grouped" data-tour={inProgressMode ? "task-list" : undefined}>
     <div className="cb-group-head cb-todo-head" data-tour={inProgressMode ? "task-list-head" : undefined}>
       <div className="cb-group-title">{submittedMode ? "Submitted today" : inProgressMode ? "In progress" : "To do"}</div>
-      <div className="cb-group-count">{searching ? `${items.length} of ${allQueued.length}` : items.length}</div>
+      <div className="cb-group-count">{searching ? `${matchedItems.length} of ${allQueued.length}` : matchedItems.length}</div>
       {groups.length > 0 && <span className="cb-todo-client-count">{groups.length} {groups.length === 1 ? "client" : "clients"}</span>}
       {groups.length > 0 && !searching && <div className="cb-todo-controls">
         <button type="button" className="cb-btn cb-btn-sm" onClick={() => setAll(true)}>Expand all</button>
@@ -2062,17 +2064,10 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const todo = visibleTasks.filter((t) => t.status === "todo");
   const inProgress = visibleTasks.filter((t) => t.status === "running" || t.status === "paused");
   const normalizedTaskSearch = taskSearch.trim().toLowerCase();
-  const taskMatchesSearch = (task) => {
-    if (!normalizedTaskSearch) return true;
-    return (task.client_name || "").toLowerCase().includes(normalizedTaskSearch)
-      || (task.name || "").toLowerCase().includes(normalizedTaskSearch);
-  };
-  const filteredTodo = todo.filter(taskMatchesSearch);
   const queueProgressOwners = forceSelfOnly || !isAdmin || viewFilter === "mine"
     ? [currentUser.id]
     : viewFilter === "everyone" ? [currentUser.id, ...pickableMembers.map(m => m.id)]
       : [viewedMember?.id || currentUser.id];
-  const filteredInProgress = inProgress.filter(taskMatchesSearch);
   const submittedToday = visibleTasks
     .filter((t) => t.status === "submitted" && isToday(t.submitted_at))
     .sort((a, b) => new Date(b.submitted_at) - new Date(a.submitted_at));
@@ -2330,8 +2325,8 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         key={`progress:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         inProgressMode
-        items={[...filteredInProgress].sort((a, b) => Number(b.status === "running") - Number(a.status === "running"))}
-        allQueued={inProgress} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searching={Boolean(normalizedTaskSearch)}
+        items={[...inProgress].sort((a, b) => Number(b.status === "running") - Number(a.status === "running"))}
+        allQueued={inProgress} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
         empty={normalizedTaskSearch ? "No in-progress tasks match your search." : "Nothing running or paused. Start a task below to begin tracking."}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
@@ -2340,7 +2335,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       <DashboardTodoGroups
         key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
-        items={filteredTodo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searching={Boolean(normalizedTaskSearch)}
+        items={todo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
         empty={normalizedTaskSearch ? `No queued tasks match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks queued</span><br />Add one from a template or a one off task.</span>}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
@@ -2357,8 +2352,8 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         key={`submitted:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         submittedMode
-        items={submittedToday} allQueued={submittedToday} activeTasks={[]} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searching={false}
-        empty="Nothing submitted yet today."
+        items={submittedToday} allQueued={submittedToday} activeTasks={[]} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
+        empty={normalizedTaskSearch ? "No submitted tasks match your search." : "Nothing submitted yet today."}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
       />

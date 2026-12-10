@@ -79,3 +79,13 @@ export function saveQueueExpansion(storage, key, value) {
 export function collapsedGroupTasks(tasks, inProgressMode = false) {
   return inProgressMode ? tasks.filter(task => task.status === 'running') : [];
 }
+
+// Match every partial keyword across the visible task and its authorised parent.
+export function matchesDashboardSearch(task, query, parent, extraLabels = []) {
+  const terms = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return true;
+  const parentName = parent && parent.clientId === task.client_id ? parent.name : '';
+  const fields = [task.client_name, task.name, task.source_template_name, task.bank_account_name, parentName, ...extraLabels]
+    .map(value => String(value || '').toLowerCase());
+  return terms.every(term => fields.some(field => field.includes(term)));
+}
