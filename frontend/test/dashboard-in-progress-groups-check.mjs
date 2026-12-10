@@ -20,7 +20,7 @@ saveQueueExpansion(storage,'clockbook.in-progress.expansion.v1:scope',{a:true});
 assert.deepEqual(readQueueExpansion(storage,'clockbook.todo.expansion.v1:scope'),{a:false});
 const app=readFileSync(new URL('../src/App.jsx',import.meta.url),'utf8');
 assert.match(app,/expansion\[group.key\] \?\? \(inProgressMode \|\| activeClients.has\(group.key\)\)/);
-assert.match(app,/inProgressMode\s+items=\{\[\.\.\.filteredInProgress\]/);
+assert.match(app,/inProgressMode\s+items=\{\[\.\.\.inProgress\]/);
 assert.match(app,/allQueued=\{inProgress\} activeTasks=\{inProgress\} visibleTasks=\{visibleTasks\} permittedOwnerIds=\{queueProgressOwners\}/);
 assert.match(app,/\(!open|\{!open && runningRows\(group.items\).length > 0/);
 assert.match(app,/workOpen \? work.items : runningRows\(work.items\)/);
