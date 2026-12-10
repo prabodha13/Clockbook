@@ -68,6 +68,10 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
+  getPlanner: () => request("/planner", {cache:"no-store"}),
+  createPlanner: payload => request("/planner", {method:"POST",body:JSON.stringify(payload)}),
+  editPlanner: (id,version,payload) => request(`/planner/${encodeURIComponent(id)}?version=${version}`, {method:"PUT",body:JSON.stringify(payload)}),
+  changePlanner: (id,version,state) => request(`/planner/${encodeURIComponent(id)}?version=${version}&state=${encodeURIComponent(state)}`, {method:"PATCH"}),
   getTeamUtilisation: (demoAdmin = false) => request('/team/utilisation' + (demoAdmin ? '?demo_admin=true' : ''), {cache:'no-store'}, 90000),
   getMyUtilisation: () => request('/my-utilisation', {cache:'no-store'}, 90000),
   getPersonalUtilisationVisibility: id => request(`/activity-utilisation-visibility/${encodeURIComponent(id)}`, {cache:'no-store'}),
