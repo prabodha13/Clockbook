@@ -98,3 +98,37 @@ def test_week_period_and_handover(setup_correction):
     links=planner.expanded_links(db,w.task_links)
     assert [x['task_id'] for x in links]==[t.id,new.id]
     assert sum(x['hours'] for x in links)==2
+
+
+def test_customised_template_release(setup_correction):
+    db,staff,admin,sa,client,*_=setup_correction
+    t=models.Template(name='Standard bookkeeping',field='Bookkeeping'); db.add(t); db.flush()
+    bank_task=models.TemplateTask(template_id=t.id,name='Reconcile bank',requires_bank_account=True,period_types=['monthly'],period_required=True)
+    omitted=models.TemplateTask(template_id=t.id,name='Not needed')
+    db.add_all([bank_task,omitted]); db.flush()
+    a=models.BankAccount(client_id=client.id,name='Main bank'); b=models.BankAccount(client_id=client.id,name='Second bank'); db.add_all([a,b]); db.commit()
+    p=plan(client,staff,template_id=t.id,slots=[dict(owner_id=staff.id,template_task_id=bank_task.id,bank_account_id=a.id,hours=2),dict(owner_id=staff.id,template_task_id=bank_task.id,bank_account_id=b.id,hours=1),dict(owner_id=staff.id,name='Extra {{period}}',hours=.5)])
+    planner.validate(db,admin,p,main)
+    p.slots[1].bank_account_id=a.id
+    with pytest.raises(HTTPException): planner.validate(db,admin,p,main)
+    p.slots[1].bank_account_id=b.id
+    s=endpoint('/api/planner','POST')(p,admin,db)
+    planner.run_due(main); db.expire_all()
+    schedule=db.get(models.PlannerSchedule,s['id'])
+    w=db.query(models.PlannerWorkItem).filter_by(schedule_id=s['id']).one()
+    tasks=[db.get(models.TaskInstance,x['task_id']) for x in w.task_links]
+    assert len(tasks)==3 and {x.bank_account_id for x in tasks if x.source_template_task_id}=={a.id,b.id}
+    assert all(x.period_required for x in tasks if x.source_template_task_id)
+    assert not any(x.name=='Not needed' for x in tasks)
+    assert len(db.get(models.Template,t.id).tasks)==2
+    planner.release(db,schedule,admin,main)
+    assert db.query(models.PlannerWorkItem).filter_by(schedule_id=s['id']).count()==2
+    assert db.query(models.TaskInstance).filter_by(owner_id=staff.id).count()==6
+
+
+def test_customised_template_rejects_other_template_task(setup_correction):
+    db,staff,admin,sa,client,*_=setup_correction
+    a=models.Template(name='One',field='Bookkeeping'); b=models.Template(name='Two',field='Bookkeeping'); db.add_all([a,b]); db.flush()
+    tt=models.TemplateTask(template_id=b.id,name='Other task'); db.add(tt); db.commit()
+    p=plan(client,staff,template_id=a.id,slots=[dict(owner_id=staff.id,template_task_id=tt.id)])
+    with pytest.raises(HTTPException): planner.validate(db,admin,p,main)
