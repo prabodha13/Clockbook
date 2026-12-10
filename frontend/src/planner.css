@@ -48,3 +48,10 @@
 .planner-advanced>small{grid-column:1/-1;line-height:1.4;opacity:.75}
 @media(max-width:850px){.planner-grid.planner-advanced{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));max-width:632px}}
 @media(max-width:520px){.planner-grid.planner-advanced{grid-template-columns:minmax(0,1fr)}}
+
+/* Keep task-add controls consistent and put explanatory text on its own row. */
+.planner-add-tasks{gap:8px 10px;align-items:center}
+.planner-add-tasks>button,.planner-add-tasks>select{box-sizing:border-box;min-height:34px;margin:0;flex:0 0 auto}
+.planner-add-tasks>select{width:220px;max-width:100%;min-width:0}
+.planner-add-tasks>small{flex:0 0 100%;line-height:1.4}
+@media(max-width:520px){.planner-add-tasks>button,.planner-add-tasks>select{max-width:100%}}
