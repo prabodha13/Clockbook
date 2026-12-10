@@ -37,6 +37,7 @@ class Plan(BaseModel):
     period_months: int = Field(default=1, ge=1, le=12)
     period_unit: Literal['months','weeks','days'] = 'months'
     period_count: int = Field(default=1, ge=1, le=366)
+    past_policy: Literal['upcoming','catch_up'] = 'upcoming'
     anchor_day: int | None = Field(default=None, ge=1, le=31)
     end_date: date | None = None
     template_id: str | None = None
@@ -59,6 +60,15 @@ def next_date(d, p):
         return d+timedelta(days=p.interval*(7 if p.unit=='weeks' else 1))
     return d
 
+
+def first_release(p, today):
+    d = p.start_date
+    if p.frequency != "once" and p.past_policy == "upcoming":
+        while d < today:
+            d = next_date(d,p)
+    if p.end_date and d > p.end_date:
+        raise HTTPException(400, "No remaining occurrences before the end date")
+    return d
 
 def period_bounds(d,p):
     # Month-based accounting periods anchored to calendar month of release.
@@ -256,9 +266,8 @@ def register(app,core):
     @app.post('/api/planner',status_code=201)
     def create(p:Plan,actor=Depends(core.get_current_member),db=Depends(get_db)):
         validate(db,actor,p,core)
-        if p.start_date<local_today(actor): raise HTTPException(400,'Choose today or a future start date')
         p.anchor_day=p.start_date.day
-        s=models.PlannerSchedule(tenant_id=actor.tenant_id,creator_id=actor.id,client_id=p.client_id,spec=p.model_dump(mode='json'),next_date=p.start_date,state='active')
+        s=models.PlannerSchedule(tenant_id=actor.tenant_id,creator_id=actor.id,client_id=p.client_id,spec=p.model_dump(mode='json'),next_date=first_release(p,local_today(actor)),state='active')
         db.add(s); db.commit(); return serialize(s)
 
     def managed(db,actor,sid,version):
@@ -273,12 +282,12 @@ def register(app,core):
         s=managed(db,actor,sid,version)
         if s.state=='ended': raise HTTPException(409,'Ended schedules cannot be edited')
         validate(db,actor,p,core)
-        if p.start_date<local_today(actor): raise HTTPException(400,'Choose a future release date or today')
-        if db.query(models.PlannerWorkItem.id).filter(models.PlannerWorkItem.schedule_id==s.id,models.PlannerWorkItem.planned_date>=p.start_date).first(): raise HTTPException(409,'Choose a date after the latest generated occurrence')
         if p.start_date==s.next_date and p.frequency==s.spec['frequency']:
             p.anchor_day=s.spec.get('anchor_day') or date.fromisoformat(s.spec['start_date']).day
         else: p.anchor_day=p.start_date.day
-        s.spec=p.model_dump(mode='json'); s.client_id=p.client_id; s.creator_id=actor.id; s.next_date=p.start_date; s.error=''; db.commit(); return serialize(s)
+        release_date=first_release(p,local_today(actor))
+        if db.query(models.PlannerWorkItem.id).filter(models.PlannerWorkItem.schedule_id==s.id,models.PlannerWorkItem.planned_date>=release_date).first(): raise HTTPException(409,'Choose a date after the latest generated occurrence')
+        s.spec=p.model_dump(mode='json'); s.client_id=p.client_id; s.creator_id=actor.id; s.next_date=release_date; s.error=''; db.commit(); return serialize(s)
 
     @app.patch('/api/planner/{sid}')
     def change(sid:str,version:int,state:Literal['active','paused','ended'],actor=Depends(core.get_current_member),db=Depends(get_db)):
