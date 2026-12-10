@@ -1891,8 +1891,8 @@ function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, o
 }
 
 // Stable component (outside Dashboard) so timer refreshes do not remount the groups.
-function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searching, empty, rowProps, onChangeClient, inProgressMode = false }) {
-  const preferenceKey = `clockbook.${inProgressMode ? "in-progress" : "todo"}.expansion.v1:${scopeKey}`;
+function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searching, empty, rowProps, onChangeClient, inProgressMode = false, submittedMode = false }) {
+  const preferenceKey = `clockbook.${submittedMode ? "submitted-today" : inProgressMode ? "in-progress" : "todo"}.expansion.v1:${scopeKey}`;
   const [expansion, setExpansion] = useState(() => {
     try { return readQueueExpansion(window.localStorage, preferenceKey); } catch (_) { return {}; }
   });
@@ -1900,7 +1900,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   const loadedSignature = useRef(null);
   const groups = groupQueuedTasks(items, workIndex, taskClientLabel);
   if (inProgressMode) groups.sort((a, b) => a.name.localeCompare(b.name));
-  const activeClients = new Set(activeTasks.filter(t => t.status === "running").map(clientGroupKey));
+  const activeClients = new Set((submittedMode ? [] : activeTasks).filter(t => t.status === "running").map(clientGroupKey));
   const isClientOpen = group => searching || (expansion[group.key] ?? (inProgressMode || activeClients.has(group.key)));
   const isWorkOpen = work => searching || (expansion[work.key] ?? true);
   const anyOpen = groups.some(isClientOpen);
@@ -1945,10 +1945,11 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   });
   const renderRow = (task, grouped) => <TaskRow key={task.id} task={task} now={now} {...rowProps} onChangeClient={onChangeClient} hideClient hideTemplatePrefix={grouped} />;
   const countLabel = n => `${n} ${n === 1 ? "task" : "tasks"}`;
+  const groupTime = rows => formatHM(rows.reduce((sum, task) => sum + elapsedSeconds(task, now), 0));
   const deadlineLabel = value => value ? formatDate(`${value}T12:00:00`) : "";
   return <div className="cb-group cb-todo-grouped" data-tour={inProgressMode ? "task-list" : undefined}>
     <div className="cb-group-head cb-todo-head" data-tour={inProgressMode ? "task-list-head" : undefined}>
-      <div className="cb-group-title">{inProgressMode ? "In progress" : "To do"}</div>
+      <div className="cb-group-title">{submittedMode ? "Submitted today" : inProgressMode ? "In progress" : "To do"}</div>
       <div className="cb-group-count">{searching ? `${items.length} of ${allQueued.length}` : items.length}</div>
       {groups.length > 0 && <span className="cb-todo-client-count">{groups.length} {groups.length === 1 ? "client" : "clients"}</span>}
       {groups.length > 0 && !searching && <div className="cb-todo-controls">
@@ -1963,6 +1964,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
           <button type="button" className="cb-todo-disclosure cb-todo-client-head" aria-expanded={open} aria-disabled={searching || undefined} onClick={() => { if (!searching) toggle(group.key, open); }}>
             {open ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
             <Building2 size={15}/><span className="cb-todo-disclosure-name">{group.name}</span>
+            {submittedMode && <span className="cb-todo-progress cb-mono" title="Total recorded time for these submitted tasks (all work dates)">{groupTime(group.items)}</span>}
             <span className="cb-todo-count">{countLabel(group.items.length)}</span>
           </button>
           {open && <div className="cb-todo-client-body">
@@ -1975,6 +1977,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
                   <span className="cb-todo-disclosure-name">{work.name || "Planned work"}</span>
                   {work.dueDate && <span className="cb-todo-due">Due {deadlineLabel(work.dueDate)}</span>}
                   {progress.total > 0 && <span className="cb-todo-progress" title="Completion for staff in this dashboard view">{progress.completed}/{progress.total} completed</span>}
+                  {submittedMode && <span className="cb-todo-progress cb-mono" title="Total recorded time for these submitted tasks (all work dates)">{groupTime(work.items)}</span>}
                   <span className="cb-todo-count">{countLabel(work.items.length)}</span>
                 </button>
                 {(workOpen || runningRows(work.items).length > 0) && <div className="cb-todo-work-body">{(workOpen ? work.items : runningRows(work.items)).map(task => renderRow(task, true))}</div>}
@@ -2149,26 +2152,6 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
     );
   }
 
-  function Group({ title, items, empty }) {
-    return (
-      <div className="cb-group">
-        <div className="cb-group-head">
-          <div className="cb-group-title">{title}</div>
-          <div className="cb-group-count">{items.length}</div>
-        </div>
-        <div className="cb-flat-list">
-          {items.length === 0 ? (
-            <div className="cb-empty">{empty}</div>
-          ) : (
-            items.map((t) => (
-              <TaskRow key={t.id} task={t} now={now} currentUser={currentUser} members={members}
-                onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} onChangeClient={openClientCorrection} timerActionPending={timerActionPending} />
-            ))
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div style={{ position: "relative" }}>
@@ -2370,7 +2353,15 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         />
       )}
 
-      <Group title="Submitted today" items={submittedToday} empty="Nothing submitted yet today." />
+      <DashboardTodoGroups
+        key={`submitted:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
+        scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        submittedMode
+        items={submittedToday} allQueued={submittedToday} activeTasks={[]} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searching={false}
+        empty="Nothing submitted yet today."
+        onChangeClient={openClientCorrection}
+        rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
+      />
         </>
       )}
       {clientCorrection?.scope === correctionScope && <ChangeTaskClientModal key={`${correctionScope}:${clientCorrection.task.id}`} task={clientCorrection.task} clients={clients} roles={roles} taskTypes={taskTypes} currentUser={currentUser} onSave={onCorrectClient} onClose={() => setClientCorrection(null)} />}
