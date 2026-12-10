@@ -30,6 +30,7 @@ from database import get_db, engine, Base, SessionLocal
 import models
 import schemas
 import activity_trends as trends
+import planner
 
 CLOCKBOOK_VERSION = (os.environ.get("CLOCKBOOK_VERSION") or os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "unknown").strip()
 STARTUP_MIGRATION_LOCK_KEY = 424242017
@@ -819,7 +820,7 @@ def _ensure_quick_meeting_idempotency_invariant():
 async def lifespan(app: FastAPI):
     # The additive pilot table is created under the existing startup lock below.
     Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
-                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__)])
+                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__)])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -832,6 +833,8 @@ async def lifespan(app: FastAPI):
         models.KarbonPilotTaskMapping.__table__.create(bind=engine, checkfirst=True)
         models.ActivityUtilisationTarget.__table__.create(bind=engine, checkfirst=True)
         models.PersonalUtilisationPreference.__table__.create(bind=engine, checkfirst=True)
+        models.PlannerSchedule.__table__.create(bind=engine, checkfirst=True)
+        models.PlannerWorkItem.__table__.create(bind=engine, checkfirst=True)
         with engine.begin() as conn:
             if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
                 conn.execute(text("ALTER TABLE activity_utilisation_targets ADD COLUMN billable_percentage FLOAT"))
@@ -908,7 +911,13 @@ async def lifespan(app: FastAPI):
         _log_event("startup_ready", version=CLOCKBOOK_VERSION, database=engine.dialect.name)
     finally:
         db.close()
-    yield
+    import sys
+    stop, thread = planner.start_worker(sys.modules[__name__])
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=2)
 
 
 app = FastAPI(title="Clockbook", lifespan=lifespan)
@@ -10811,6 +10820,9 @@ def _ensure_tenant_perspectives(db, tenant_id):
 # ---------------------------------------------------------------
 # Serve the built frontend (production only, see frontend/vite.config.js)
 # ---------------------------------------------------------------
+
+import sys
+planner.register(app, sys.modules[__name__])
 
 if os.path.isdir("dist"):
     app.mount("/assets", StaticFiles(directory="dist/assets"), name="assets")

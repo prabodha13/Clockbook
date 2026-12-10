@@ -534,3 +534,30 @@ class InactivityEvent(TenantScopedMixin, Base):
     seconds = Column(Float, nullable=False)
     task_id = Column(String, ForeignKey("tasks.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class PlannerSchedule(TenantScopedMixin, VersionedMixin, Base):
+    __tablename__ = 'planner_schedules'
+    id = Column(String, primary_key=True, default=lambda: gen_id('plan'))
+    creator_id = Column(String, nullable=False)
+    client_id = Column(String, nullable=False)
+    spec = Column(JSON, nullable=False)
+    next_date = Column(Date, nullable=False, index=True)
+    state = Column(String, nullable=False, default='active')
+    error = Column(String, nullable=False, default='')
+
+
+class PlannerWorkItem(TenantScopedMixin, Base):
+    __tablename__ = 'planner_work_items'
+    __table_args__ = (UniqueConstraint('tenant_id', 'source', 'source_key', name='uq_planner_source_key'),)
+    id = Column(String, primary_key=True, default=lambda: gen_id('work'))
+    schedule_id = Column(String, nullable=False, index=True)
+    source = Column(String, nullable=False, default='native')
+    source_key = Column(String, nullable=False)
+    planned_date = Column(Date, nullable=False)
+    due_date = Column(Date, nullable=False)
+    name = Column(String, nullable=False)
+    client_id = Column(String, nullable=False)
+    period_start = Column(Date, nullable=False)
+    period_end = Column(Date, nullable=False)
+    task_links = Column(JSON, nullable=False, default=list)
