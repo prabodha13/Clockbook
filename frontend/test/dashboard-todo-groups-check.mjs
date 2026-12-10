@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {clientGroupKey,groupQueuedTasks,indexQueuedPlannerWork,queueWorkProgress,readQueueExpansion,saveQueueExpansion} from '../src/dashboardTodoGroups.js';
+const task=(id,client_id='a',owner_id='me',status='todo')=>({id,client_id,client_name:'Same name',owner_id,status,name:`Task ${id}`});
+const link=(task_id,owner_id='me',status='todo')=>({task_id,owner_id,status});
+const work=(id,client_id,tasks)=>({id,client_id,name:`Bookkeeping ${id}`,due_date:'2027-01-15',tasks});
+const rows=[task('bank1'),task('manual'),task('custom'),task('feb'),task('same-name-other-client','b'),task('corrected','b'),task('other-staff','a','other'),task('ambiguous'),task('removed')];
+const works=[work('jan','a',[link('bank1'),link('custom'),link('finished','me','submitted'),link('other-staff','other'),link('corrected'),link('ambiguous'),link('removed','me','removed')]),work('feb','a',[link('feb'),link('ambiguous')])];
+const scoped=indexQueuedPlannerWork(works,rows.map(t=>t.id),['me']);
+const result=groupQueuedTasks(rows,scoped);
+assert.equal(result.length,2); // IDs, not client names
+assert.notEqual(clientGroupKey(rows[0]),clientGroupKey(rows[4]));
+assert.deepEqual(result[0].work.map(w=>w.id),['jan','feb']);
+assert.deepEqual(result[0].work[0].items.map(t=>t.id),['bank1','custom']);
+assert.equal(result[0].work[0].dueDate,'2027-01-15');
+assert.deepEqual(result[0].independent.map(t=>t.id),['manual','other-staff','ambiguous','removed']);
+assert.deepEqual(result[1].independent.map(t=>t.id),['same-name-other-client','corrected']);
+assert.equal(result.flatMap(g=>[...g.independent,...g.work.flatMap(w=>w.items)]).length,rows.length);
+assert.equal(result[0].work[0].items[0],rows[0]); // unchanged object for timer/actions
+assert.equal(scoped.has('other-staff'),false);
+assert.equal(scoped.get('ambiguous'),null);
+assert.equal(scoped.has('removed'),false);
+assert.equal(groupQueuedTasks(rows,new Map()).flatMap(g=>g.independent).length,rows.length);
+const live=new Map([...rows,task('finished','a','me','submitted')].map(t=>[t.id,t]));
+assert.deepEqual(queueWorkProgress(result[0].work[0],live,['me']),{completed:1,total:5});
+live.set('bank1',task('bank1','a','me','submitted'));
+assert.deepEqual(queueWorkProgress(result[0].work[0],live,['me']),{completed:2,total:5});
+assert.deepEqual(queueWorkProgress(result[0].work[0],live,['other']),{completed:0,total:0});
+const storage=new Map(); const mock={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)};
+const prefs={[result[0].key]:true,[result[0].work[0].key]:false};
+saveQueueExpansion(mock,'tenant-a:user-a',prefs);
+assert.deepEqual(readQueueExpansion(mock,'tenant-a:user-a'),prefs);
+assert.deepEqual(readQueueExpansion(mock,'tenant-b:user-a'),{});
+assert.deepEqual(readQueueExpansion(mock,'tenant-a:user-b'),{});
+mock.setItem('broken','not-json');assert.deepEqual(readQueueExpansion(mock,'broken'),{});
+mock.setItem('bad','{"foo":1,"bar":true}');assert.deepEqual(readQueueExpansion(mock,'bad'),{bar:true});
+console.log('21 grouping, fallback, scope, progress and preference assertions passed');
