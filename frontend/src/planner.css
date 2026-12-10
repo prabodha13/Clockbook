@@ -42,3 +42,9 @@
  .planner-individual-row>.planner-custom-fields>.planner-field:last-child{grid-column:1;grid-row:4}
  .planner-individual-row.planner-has-account>.planner-account-cell{grid-column:1;grid-row:5}
 }
+
+/* Compact advanced scheduling controls; keep help on its own row. */
+.planner-grid.planner-advanced{grid-template-columns:minmax(0,220px) minmax(0,160px) minmax(0,240px);gap:10px 12px;align-items:start;padding-top:4px;margin-bottom:14px}
+.planner-advanced>small{grid-column:1/-1;line-height:1.4;opacity:.75}
+@media(max-width:850px){.planner-grid.planner-advanced{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));max-width:632px}}
+@media(max-width:520px){.planner-grid.planner-advanced{grid-template-columns:minmax(0,1fr)}}
