@@ -73,3 +73,9 @@ export function readQueueExpansion(storage, key) {
 export function saveQueueExpansion(storage, key, value) {
   try { storage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(value).slice(-2000)))); } catch (_) { /* browser storage is optional */ }
 }
+
+// Collapsing a group must never hide a running timer in In Progress.
+// Keep the original task objects so all existing actions receive the same data.
+export function collapsedGroupTasks(tasks, inProgressMode = false) {
+  return inProgressMode ? tasks.filter(task => task.status === 'running') : [];
+}

@@ -1,5 +1,5 @@
 import Planner from "./Planner.jsx";
-import { clientGroupKey, groupQueuedTasks, indexQueuedPlannerWork, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
+import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
@@ -1891,18 +1891,20 @@ function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, o
 }
 
 // Stable component (outside Dashboard) so timer refreshes do not remount the groups.
-function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searching, empty, rowProps, onChangeClient }) {
-  const preferenceKey = `clockbook.todo.expansion.v1:${scopeKey}`;
+function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searching, empty, rowProps, onChangeClient, inProgressMode = false }) {
+  const preferenceKey = `clockbook.${inProgressMode ? "in-progress" : "todo"}.expansion.v1:${scopeKey}`;
   const [expansion, setExpansion] = useState(() => {
     try { return readQueueExpansion(window.localStorage, preferenceKey); } catch (_) { return {}; }
   });
   const [workIndex, setWorkIndex] = useState(() => new Map());
   const loadedSignature = useRef(null);
   const groups = groupQueuedTasks(items, workIndex, taskClientLabel);
+  if (inProgressMode) groups.sort((a, b) => a.name.localeCompare(b.name));
   const activeClients = new Set(activeTasks.filter(t => t.status === "running").map(clientGroupKey));
-  const isClientOpen = group => searching || (expansion[group.key] ?? activeClients.has(group.key));
+  const isClientOpen = group => searching || (expansion[group.key] ?? (inProgressMode || activeClients.has(group.key)));
   const isWorkOpen = work => searching || (expansion[work.key] ?? true);
   const anyOpen = groups.some(isClientOpen);
+  const runningRows = rows => collapsedGroupTasks(rows, inProgressMode);
   const liveTasks = new Map(visibleTasks.map(t => [t.id, t]));
   // Use existing read-only Planner data only when a client is expanded. The
   // signature excludes elapsed time/segments: normal timer ticks and polling
@@ -1944,9 +1946,9 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   const renderRow = (task, grouped) => <TaskRow key={task.id} task={task} now={now} {...rowProps} onChangeClient={onChangeClient} hideClient hideTemplatePrefix={grouped} />;
   const countLabel = n => `${n} ${n === 1 ? "task" : "tasks"}`;
   const deadlineLabel = value => value ? formatDate(`${value}T12:00:00`) : "";
-  return <div className="cb-group cb-todo-grouped">
-    <div className="cb-group-head cb-todo-head">
-      <div className="cb-group-title">To do</div>
+  return <div className="cb-group cb-todo-grouped" data-tour={inProgressMode ? "task-list" : undefined}>
+    <div className="cb-group-head cb-todo-head" data-tour={inProgressMode ? "task-list-head" : undefined}>
+      <div className="cb-group-title">{inProgressMode ? "In progress" : "To do"}</div>
       <div className="cb-group-count">{searching ? `${items.length} of ${allQueued.length}` : items.length}</div>
       {groups.length > 0 && <span className="cb-todo-client-count">{groups.length} {groups.length === 1 ? "client" : "clients"}</span>}
       {groups.length > 0 && !searching && <div className="cb-todo-controls">
@@ -1975,7 +1977,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
                   {progress.total > 0 && <span className="cb-todo-progress" title="Completion for staff in this dashboard view">{progress.completed}/{progress.total} completed</span>}
                   <span className="cb-todo-count">{countLabel(work.items.length)}</span>
                 </button>
-                {workOpen && <div className="cb-todo-work-body">{work.items.map(task => renderRow(task, true))}</div>}
+                {(workOpen || runningRows(work.items).length > 0) && <div className="cb-todo-work-body">{(workOpen ? work.items : runningRows(work.items)).map(task => renderRow(task, true))}</div>}
               </div>;
             })}
             {group.independent.length > 0 && <div className="cb-todo-independent">
@@ -1983,6 +1985,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
               {group.independent.map(task => renderRow(task, false))}
             </div>}
           </div>}
+          {!open && runningRows(group.items).length > 0 && <div className="cb-todo-client-body">{runningRows(group.items).map(task => renderRow(task, false))}</div>}
         </section>;
       })}
     </div>
@@ -2070,21 +2073,6 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const submittedToday = visibleTasks
     .filter((t) => t.status === "submitted" && isToday(t.submitted_at))
     .sort((a, b) => new Date(b.submitted_at) - new Date(a.submitted_at));
-
-  const inProgressByClient = (() => {
-    const map = new Map();
-    for (const t of filteredInProgress) {
-      const clientLabel = taskClientLabel(t);
-      if (!map.has(clientLabel)) map.set(clientLabel, []);
-      map.get(clientLabel).push(t);
-    }
-    return Array.from(map.keys())
-      .sort((a, b) => a.localeCompare(b))
-      .map((clientName) => ({
-        clientName,
-        items: map.get(clientName).sort((a, b) => (a.status === "running" ? -1 : b.status === "running" ? 1 : 0)),
-      }));
-  })();
 
   // Keep the dashboard summary in sync with the person being viewed.
   // "Everyone" keeps the existing behavior of showing the signed-in person's own summary.
@@ -2355,28 +2343,16 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         </div>
       </div>
 
-      <div className="cb-group" data-tour="task-list">
-        <div className="cb-group-head" data-tour="task-list-head">
-          <div className="cb-group-title">In progress</div>
-          <div className="cb-group-count">{normalizedTaskSearch ? `${filteredInProgress.length} of ${inProgress.length}` : inProgress.length}</div>
-        </div>
-        <div className="cb-flat-list">
-          {filteredInProgress.length === 0 ? (
-            <div className="cb-empty">{normalizedTaskSearch ? "No in-progress tasks match your search." : "Nothing running or paused. Start a task below to begin tracking."}</div>
-          ) : (
-            inProgressByClient.map((group) => (
-              <Fragment key={group.clientName}>
-                <div className="cb-client-subgroup-head"><Building2 size={12} />{group.clientName}</div>
-                {group.items.map((t) => (
-                  <TaskRow key={t.id} task={t} now={now} currentUser={currentUser} members={members}
-                    onStart={onStart} onPause={onPause} onComplete={onComplete} onDelete={onDelete} onReassign={onReassign} onReset={onReset} onChangeClient={openClientCorrection}
-                    timerActionPending={timerActionPending} hideClient />
-                ))}
-              </Fragment>
-            ))
-          )}
-        </div>
-      </div>
+      <DashboardTodoGroups
+        key={`progress:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
+        scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        inProgressMode
+        items={[...filteredInProgress].sort((a, b) => Number(b.status === "running") - Number(a.status === "running"))}
+        allQueued={inProgress} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searching={Boolean(normalizedTaskSearch)}
+        empty={normalizedTaskSearch ? "No in-progress tasks match your search." : "Nothing running or paused. Start a task below to begin tracking."}
+        onChangeClient={openClientCorrection}
+        rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
+      />
 
       <DashboardTodoGroups
         key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
