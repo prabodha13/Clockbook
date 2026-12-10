@@ -22,3 +22,23 @@ export function previewName(name,p,client){
  const vals={client:client||'Client',period:label,month:new Intl.DateTimeFormat('en-US',{month:'long',timeZone:'UTC'}).format(a),year:String(year),quarter:String(Math.floor(a.getUTCMonth()/3)+1),week:String(week),period_start:iso(a),period_end:iso(b),financial_year:String(year)};
  return (name||'').replace(/\{\{([a-z_]+)\}\}/g,(m,k)=>vals[k]??m).trim();
 }
+
+// Add a separator only when a token would otherwise touch ordinary text.
+// Existing whitespace, punctuation and user-supplied separators are preserved.
+export function insertPlaceholder(value,key,start,end=start){
+ const left=value.slice(0,start),right=value.slice(end);
+ const token=`⟦${placeholders[key]}⟧`;
+ const prefix=/[\p{L}\p{N}⟧]$/u.test(left)?' - ':'';
+ const suffix=/^[\p{L}\p{N}⟦]/u.test(right)?' - ':'';
+ const inserted=prefix+token+suffix;
+ return {value:left+inserted+right,caret:left.length+inserted.length};
+}
+export function periodSummary(p){
+ const unit=p.period_unit||'months',count=unit==='months'?p.period_months:p.period_count;
+ return `${count} ${count===1?unit.replace(/s$/,''):unit}`;
+}
+export function deadlinePreview(p){
+ const d=new Date(`${p.start_date}T00:00:00Z`),n=Number(p.due_days);
+ if(!Number.isFinite(d.getTime())||!Number.isInteger(n)||n<0||n>730)return '';
+ return new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(addDays(d,n));
+}
