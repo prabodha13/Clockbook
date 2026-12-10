@@ -396,3 +396,52 @@ html, body, #root {
     grid-column: auto !important;
   }
 }
+
+/* Dashboard queue: client/work grouping is purely a rendering layer. */
+.cb-todo-head { flex-wrap: wrap; }
+.cb-todo-client-count { font-size: 12px; color: var(--ink-soft); }
+.cb-todo-controls { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.cb-todo-client { border-bottom: 1px solid var(--line); }
+.cb-todo-disclosure { display: flex; align-items: center; width: 100%; min-width: 0; gap: 8px; border: 0; background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; padding: 11px 12px; }
+.cb-todo-disclosure:hover { background: var(--green-soft); }
+.cb-todo-disclosure:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+.cb-todo-disclosure[aria-disabled=true] { cursor: default; }
+.cb-todo-disclosure>svg { flex: 0 0 auto; color: var(--ink-soft); }
+.cb-todo-disclosure-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.cb-todo-count { color: var(--ink-soft); font-size: 12px; flex: 0 0 78px; text-align: right; white-space: nowrap; }
+.cb-todo-client-body { padding-left: 20px; border-top: 1px solid var(--line); }
+.cb-todo-work { border-bottom: 1px solid var(--line); }
+.cb-todo-work:last-child { border-bottom: 0; }
+.cb-todo-work-head { padding: 9px 12px 9px 8px; font-size: 13px; }
+.cb-todo-due, .cb-todo-progress { color: var(--ink-soft); font-size: 12px; flex: 0 0 auto; }
+.cb-todo-work-body { padding-left: 17px; }
+.cb-todo-independent-head { color: var(--ink-soft); font-size: 12px; padding: 9px 12px 5px; font-weight: 600; }
+.cb-todo-grouped .cb-task-row { padding: 8px 12px; }
+.cb-todo-grouped .cb-row-task { overflow-wrap: anywhere; }
+.cb-todo-grouped .cb-row-main { min-width: 0; }
+.cb-todo-grouped .cb-owner-select { max-width: 100%; }
+.cb-todo-grouped .cb-row-task>span:first-child { min-width: 0; overflow-wrap: anywhere; }
+@media(max-width:760px) {
+  .cb-todo-client-body { padding-left: 8px; }
+  .cb-todo-work-body { padding-left: 8px; }
+  .cb-todo-disclosure { flex-wrap: wrap; }
+  .cb-todo-disclosure-name { flex: 1 1 140px; }
+  .cb-todo-count { flex-basis: auto; margin-left: auto; }
+  .cb-todo-grouped .cb-task-row>.cb-row-main { flex: 1 1 100%; }
+  .cb-todo-grouped .cb-task-row>.cb-row-actions { margin-left: auto; }
+}
+@media(max-width:480px) {
+  .cb-todo-grouped .cb-task-row>.cb-row-actions { grid-template-columns: 28px 28px 68px 28px 28px; gap: 3px; }
+  .cb-todo-grouped .cb-task-row>.cb-row-time { width: auto; }
+  .cb-todo-controls { margin-left: 0; }
+}
+
+/* Only Planner owns a viewport-bounded scroll area. Prevent document-level
+   scrolling beneath the shell while a long inline Plan Work form is open. */
+html:has(.cb-planner-root), body:has(.cb-planner-root) { overflow: hidden; }
+.cb-root.cb-planner-root { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; overflow: clip; }
+.cb-planner-root>.cb-shell { height: 100%; min-height: 0; overflow: clip; }
+.cb-planner-root .cb-main { min-height: 0; }
+.cb-planner-root .cb-main>.cb-topbar, .cb-planner-root .cb-main>.cb-notice { flex-shrink: 0; }
+.cb-planner-root .cb-content { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; background: var(--paper); }
+.cb-planner-root .planner { min-width: 0; }

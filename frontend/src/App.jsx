@@ -1,4 +1,5 @@
 import Planner from "./Planner.jsx";
+import { clientGroupKey, groupQueuedTasks, indexQueuedPlannerWork, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
@@ -1327,7 +1328,7 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
   );
 }
 
-function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, onChangeClient, hideClient, timerActionPending = null }) {
+function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, onChangeClient, hideClient, hideTemplatePrefix = false, timerActionPending = null }) {
   const isMine = task.owner_id === currentUser.id;
   const isAdmin = isAdminRole(currentUser.role);
   const handedOver = task.handed_over === true;
@@ -1352,7 +1353,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
       <div className="cb-row-main">
         {!hideClient && <div className="cb-row-client"><Building2 size={11} />{taskClientLabel(task)}</div>}
         <div className="cb-row-task" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span>{taskDisplayHeading(task)}</span>
+          <span>{hideTemplatePrefix ? taskHeading(task.name, task.bank_account_name, task.pay_period_type, task.pay_period_number) : taskDisplayHeading(task)}</span>
           {taskPeriodContext(task) && (
             <span
               title="Work period"
@@ -1889,6 +1890,105 @@ function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, o
   );
 }
 
+// Stable component (outside Dashboard) so timer refreshes do not remount the groups.
+function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searching, empty, rowProps, onChangeClient }) {
+  const preferenceKey = `clockbook.todo.expansion.v1:${scopeKey}`;
+  const [expansion, setExpansion] = useState(() => {
+    try { return readQueueExpansion(window.localStorage, preferenceKey); } catch (_) { return {}; }
+  });
+  const [workIndex, setWorkIndex] = useState(() => new Map());
+  const loadedSignature = useRef(null);
+  const groups = groupQueuedTasks(items, workIndex, taskClientLabel);
+  const activeClients = new Set(activeTasks.filter(t => t.status === "running").map(clientGroupKey));
+  const isClientOpen = group => searching || (expansion[group.key] ?? activeClients.has(group.key));
+  const isWorkOpen = work => searching || (expansion[work.key] ?? true);
+  const anyOpen = groups.some(isClientOpen);
+  const liveTasks = new Map(visibleTasks.map(t => [t.id, t]));
+  // Use existing read-only Planner data only when a client is expanded. The
+  // signature excludes elapsed time/segments: normal timer ticks and polling
+  // do not trigger requests. Never block or hide the queue if Planner is unavailable.
+  const queueKey = JSON.stringify(allQueued.map(t => t.id).sort());
+  const statusKey = JSON.stringify(visibleTasks.map(t => JSON.stringify([t.id, t.status, t.client_id, t.owner_id])).sort());
+  const ownerKey = JSON.stringify([...permittedOwnerIds].sort());
+  const signature = JSON.stringify([queueKey, statusKey, ownerKey]);
+  useEffect(() => {
+    const ids = JSON.parse(queueKey);
+    if (!ids.length) { loadedSignature.current = null; setWorkIndex(new Map()); return; }
+    if (!anyOpen || loadedSignature.current === signature) return;
+    let cancelled = false;
+    const token = getToken();
+    const timeout = setTimeout(() => {
+      api.getPlanner().then(data => {
+        if (!cancelled && getToken() === token) {
+          setWorkIndex(indexQueuedPlannerWork(data?.work_items, ids, JSON.parse(ownerKey)));
+          loadedSignature.current = signature;
+        }
+      }).catch(() => {
+        if (!cancelled && getToken() === token) { loadedSignature.current = null; setWorkIndex(new Map()); }
+      });
+    }, 150);
+    return () => { cancelled = true; clearTimeout(timeout); };
+  }, [queueKey, ownerKey, signature, anyOpen]);
+  useEffect(() => {
+    try { saveQueueExpansion(window.localStorage, preferenceKey, expansion); } catch (_) { /* storage is optional */ }
+  }, [preferenceKey, expansion]);
+  const toggle = (key, open) => setExpansion(previous => ({...previous, [key]: !open}));
+  const setAll = open => setExpansion(previous => {
+    const next = {...previous};
+    for (const group of groups) {
+      next[group.key] = open;
+      for (const work of group.work) next[work.key] = open;
+    }
+    return next;
+  });
+  const renderRow = (task, grouped) => <TaskRow key={task.id} task={task} now={now} {...rowProps} onChangeClient={onChangeClient} hideClient hideTemplatePrefix={grouped} />;
+  const countLabel = n => `${n} ${n === 1 ? "task" : "tasks"}`;
+  const deadlineLabel = value => value ? formatDate(`${value}T12:00:00`) : "";
+  return <div className="cb-group cb-todo-grouped">
+    <div className="cb-group-head cb-todo-head">
+      <div className="cb-group-title">To do</div>
+      <div className="cb-group-count">{searching ? `${items.length} of ${allQueued.length}` : items.length}</div>
+      {groups.length > 0 && <span className="cb-todo-client-count">{groups.length} {groups.length === 1 ? "client" : "clients"}</span>}
+      {groups.length > 0 && !searching && <div className="cb-todo-controls">
+        <button type="button" className="cb-btn cb-btn-sm" onClick={() => setAll(true)}>Expand all</button>
+        <button type="button" className="cb-btn cb-btn-sm" onClick={() => setAll(false)}>Collapse all</button>
+      </div>}
+    </div>
+    <div className="cb-flat-list">
+      {groups.length === 0 ? <div className="cb-empty">{empty}</div> : groups.map(group => {
+        const open = isClientOpen(group);
+        return <section key={group.key} className="cb-todo-client">
+          <button type="button" className="cb-todo-disclosure cb-todo-client-head" aria-expanded={open} aria-disabled={searching || undefined} onClick={() => { if (!searching) toggle(group.key, open); }}>
+            {open ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}
+            <Building2 size={15}/><span className="cb-todo-disclosure-name">{group.name}</span>
+            <span className="cb-todo-count">{countLabel(group.items.length)}</span>
+          </button>
+          {open && <div className="cb-todo-client-body">
+            {group.work.map(work => {
+              const workOpen = isWorkOpen(work);
+              const progress = queueWorkProgress(work, liveTasks, permittedOwnerIds);
+              return <div key={work.key} className="cb-todo-work">
+                <button type="button" className="cb-todo-disclosure cb-todo-work-head" aria-expanded={workOpen} aria-disabled={searching || undefined} onClick={() => { if (!searching) toggle(work.key, workOpen); }}>
+                  {workOpen ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}
+                  <span className="cb-todo-disclosure-name">{work.name || "Planned work"}</span>
+                  {work.dueDate && <span className="cb-todo-due">Due {deadlineLabel(work.dueDate)}</span>}
+                  {progress.total > 0 && <span className="cb-todo-progress" title="Completion for staff in this dashboard view">{progress.completed}/{progress.total} completed</span>}
+                  <span className="cb-todo-count">{countLabel(work.items.length)}</span>
+                </button>
+                {workOpen && <div className="cb-todo-work-body">{work.items.map(task => renderRow(task, true))}</div>}
+              </div>;
+            })}
+            {group.independent.length > 0 && <div className="cb-todo-independent">
+              {group.work.length > 0 && <div className="cb-todo-independent-head">Other tasks</div>}
+              {group.independent.map(task => renderRow(task, false))}
+            </div>}
+          </div>}
+        </section>;
+      })}
+    </div>
+  </div>;
+}
+
 function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false }) {
   const [clientCorrection, setClientCorrection] = useState(null);
   const correctionScope = `${workspaceId}:${currentUser.id}:${currentUser.role}`;
@@ -1962,6 +2062,10 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       || (task.name || "").toLowerCase().includes(normalizedTaskSearch);
   };
   const filteredTodo = todo.filter(taskMatchesSearch);
+  const queueProgressOwners = forceSelfOnly || !isAdmin || viewFilter === "mine"
+    ? [currentUser.id]
+    : viewFilter === "everyone" ? [currentUser.id, ...pickableMembers.map(m => m.id)]
+      : [viewedMember?.id || currentUser.id];
   const filteredInProgress = inProgress.filter(taskMatchesSearch);
   const submittedToday = visibleTasks
     .filter((t) => t.status === "submitted" && isToday(t.submitted_at))
@@ -2274,7 +2378,14 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         </div>
       </div>
 
-      <Group title="To do" items={filteredTodo} empty={normalizedTaskSearch ? `No queued tasks match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks queued</span><br />Add one from a template or a one off task.</span>} />
+      <DashboardTodoGroups
+        key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        items={filteredTodo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searching={Boolean(normalizedTaskSearch)}
+        empty={normalizedTaskSearch ? `No queued tasks match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks queued</span><br />Add one from a template or a one off task.</span>}
+        onChangeClient={openClientCorrection}
+        rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
+      />
 
       {(!isAdmin || viewFilter === "mine") && (
         <SuggestedTasksSection
@@ -15016,7 +15127,7 @@ export default function App() {
 
   const recoveryEligibleWindows = eligibleRecoverySlices(forgotToTrackWindowsRef.current, tasks, effectiveCurrentUser.id, clockOffsetRef.current);
   return (
-    <div className="cb-root" spellCheck={false}>
+    <div className={`cb-root${view === "planner" ? " cb-planner-root" : ""}`} spellCheck={false}>
       <div className="cb-shell">
         <Sidebar now={now} timezoneName={currentUser.timezone_name} view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
         <div className="cb-main">
