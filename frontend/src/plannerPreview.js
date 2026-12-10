@@ -1,0 +1,24 @@
+export const placeholders={client:'Client',period:'Period',month:'Month',year:'Year',quarter:'Quarter',week:'Week',period_start:'Period start',period_end:'Period end',financial_year:'Financial year'};
+export const friendlyName=s=>(s||'').replace(/\{\{([a-z_]+)\}\}/g,(m,k)=>placeholders[k]?`⟦${placeholders[k]}⟧`:m);
+export const storedName=s=>Object.entries(placeholders).reduce((v,[k,label])=>v.replaceAll(`⟦${label}⟧`,`{{${k}}}`),s);
+export function periodDefaults(f,unit='days',interval=1){
+ const months={monthly:1,bi_monthly:2,quarterly:3,half_yearly:6,annual:12};
+ if(months[f])return {period_unit:'months',period_months:months[f],period_count:1};
+ if(f==='daily'||f==='weekly'||f==='fortnightly')return {period_unit:f==='daily'?'days':'weeks',period_count:f==='fortnightly'?2:1,period_months:1};
+ if(f==='custom')return {period_unit:unit,period_count:Math.min(366,Math.max(1,interval)),period_months:Math.min(12,Math.max(1,interval))};
+ return {period_unit:'months',period_months:1,period_count:1};
+}
+const iso=d=>d.toISOString().slice(0,10);
+const addDays=(d,n)=>new Date(d.getTime()+n*86400000);
+const addMonths=(d,n)=>new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+n,1));
+const fmt=(d,month)=>new Intl.DateTimeFormat('en-US',{month,year:'numeric',timeZone:'UTC'}).format(d);
+export function previewName(name,p,client){
+ const d=new Date(`${p.start_date}T00:00:00Z`);if(!Number.isFinite(d.getTime()))return '';
+ let a,b;const unit=p.period_unit||'months';
+ if(unit==='months') {const n=p.period_months||1;a=addMonths(d,p.period==='previous'?-n:0);b=addDays(addMonths(a,n),-1);}
+ else {const n=(p.period_count||1)*(unit==='weeks'?7:1);a=unit==='weeks'?addDays(d,-((d.getUTCDay()+6)%7)):d;if(p.period==='previous')a=addDays(a,-n);b=addDays(a,n-1);}
+ const year=b.getUTCFullYear();const thursday=addDays(d,3-((d.getUTCDay()+6)%7));const week=Math.ceil(((thursday-new Date(Date.UTC(thursday.getUTCFullYear(),0,1)))/86400000+1)/7);
+ const label=unit!=='months'?(iso(a)===iso(b)?iso(a):`${iso(a)} – ${iso(b)}`):a.getUTCMonth()===b.getUTCMonth()&&a.getUTCFullYear()===year?fmt(a,'long'):a.getUTCMonth()===0&&b.getUTCMonth()===11&&a.getUTCFullYear()===year?String(year):`${fmt(a,'short')} – ${fmt(b,'short')}`;
+ const vals={client:client||'Client',period:label,month:new Intl.DateTimeFormat('en-US',{month:'long',timeZone:'UTC'}).format(a),year:String(year),quarter:String(Math.floor(a.getUTCMonth()/3)+1),week:String(week),period_start:iso(a),period_end:iso(b),financial_year:String(year)};
+ return (name||'').replace(/\{\{([a-z_]+)\}\}/g,(m,k)=>vals[k]??m).trim();
+}
