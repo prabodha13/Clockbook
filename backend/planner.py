@@ -101,14 +101,19 @@ def validate(db,actor,p,core):
     render(p.name,p.start_date,p,client.name)
     template=db.get(models.Template,p.template_id) if p.template_id else None
     if p.template_id and (not template or template.tenant_id != actor.tenant_id): raise HTTPException(400,'Template unavailable')
-    if template and (not template.tasks or sorted(x.template_task_id or '' for x in p.slots)!=sorted(t.id for t in template.tasks)):
-        raise HTTPException(400,'Include each template task exactly once')
+    # Planner may customise the selected template without mutating its definition.
+    # Retained template tasks still use the authoritative template rules.
+    seen_template_slots = set()
     for slot in p.slots:
         target=db.get(models.Member,slot.owner_id)
         if not visible_member(actor,target,core) or not client_allowed(target,client): raise HTTPException(403,'Assignee unavailable for this client')
         tt=db.get(models.TemplateTask,slot.template_task_id) if slot.template_task_id else None
         if slot.template_task_id and (not template or not tt or tt.template_id!=template.id): raise HTTPException(400,'Invalid template task')
-        if not tt: render(slot.name,p.start_date,p,client.name)
+        if tt:
+            key = (tt.id, slot.bank_account_id if tt.requires_bank_account else None)
+            if key in seen_template_slots: raise HTTPException(400,'Duplicate template task or bank account: '+tt.name)
+            seen_template_slots.add(key)
+        else: render(slot.name,p.start_date,p,client.name)
         role=tt.role if tt else slot.role
         typ=tt.task_type if tt else slot.task_type
         core._validate_configured_role_and_task_type(db,role or '',typ or '')
