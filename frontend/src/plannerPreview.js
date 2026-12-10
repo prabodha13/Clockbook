@@ -26,6 +26,7 @@ export function previewName(name,p,client){
 // Add a separator only when a token would otherwise touch ordinary text.
 // Existing whitespace, punctuation and user-supplied separators are preserved.
 export function insertPlaceholder(value,key,start,end=start){
+ start=Math.max(0,Math.min(value.length,start));end=Math.max(start,Math.min(value.length,end));
  const left=value.slice(0,start),right=value.slice(end);
  const token=`⟦${placeholders[key]}⟧`;
  const prefix=/[\p{L}\p{N}⟧]$/u.test(left)?' - ':'';
@@ -41,4 +42,38 @@ export function deadlinePreview(p){
  const d=new Date(`${p.start_date}T00:00:00Z`),n=Number(p.due_days);
  if(!Number.isFinite(d.getTime())||!Number.isInteger(n)||n<0||n>730)return '';
  return new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(addDays(d,n));
+}
+
+// Keep the original recurrence anchor even when February clips the release day.
+function* recurrenceDates(p){
+ let d=new Date(`${p.start_date}T00:00:00Z`);
+ if(!Number.isFinite(d.getTime())||p.start_date<'1901-01-01'||p.start_date>'2098-12-31')return;
+ const anchor=p.anchor_day||d.getUTCDate(),months={monthly:1,bi_monthly:2,quarterly:3,half_yearly:6,annual:12},days={daily:1,weekly:7,fortnightly:14};
+ if(p.frequency==='custom'&&(!Number.isInteger(Number(p.interval))||Number(p.interval)<1||Number(p.interval)>365))return;
+ while(d&&Number.isFinite(d.getTime())&&(!p.end_date||iso(d)<=p.end_date)){
+  yield d;
+  if(p.frequency==='once')return;
+  const n=months[p.frequency]||(p.frequency==='custom'&&p.unit==='months'?Number(p.interval):0);
+  if(n>0){const m=addMonths(d,n);d=addDays(m,Math.min(anchor,addDays(addMonths(m,1),-1).getUTCDate())-1);}
+  else {const k=days[p.frequency]||(p.frequency==='custom'?Number(p.interval)*(p.unit==='weeks'?7:1):0);d=k>0?addDays(d,k):null;}
+ }
+}
+export function occurrencePreview(p,client,today,limit=5){
+ if(!p.name?.trim())return [];
+ const rows=[];
+ for(const d of recurrenceDates(p)){
+  if(p.frequency!=='once'&&p.past_policy!=='catch_up'&&iso(d)<today)continue;
+  const spec={...p,start_date:iso(d)};
+  rows.push({date:iso(d),name:previewName(p.name,spec,client),deadline:deadlinePreview(spec)});
+  if(rows.length>=limit)break;
+ }
+ return rows;
+}
+export function missedOccurrenceCount(p,today){
+ let count=0;
+ for(const d of recurrenceDates(p)){
+  if(iso(d)>=today)break;
+  count++;
+ }
+ return count;
 }
