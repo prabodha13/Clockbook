@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {friendlyName,storedName,periodDefaults,previewName,placeholders} from '../src/plannerPreview.js';
+import {friendlyName,storedName,periodDefaults,previewName,placeholders,insertPlaceholder,periodSummary,deadlinePreview} from '../src/plannerPreview.js';
 for(const key of Object.keys(placeholders))assert.equal(storedName(friendlyName(`A {{${key}}} B`)),`A {{${key}}} B`);
 const p={start_date:'2027-01-01',period:'previous',...periodDefaults('monthly')};
 assert.equal(previewName('Bookkeeping - {{period}}',p,'ABC'),'Bookkeeping - December 2026');
@@ -10,3 +10,15 @@ assert.equal(previewName('{{week}}',p,'ABC'),'53');
 assert.equal(previewName('{{period}}',{...p,...periodDefaults('weekly')},'ABC'),'2026-12-21 – 2026-12-27');
 assert.equal(previewName('{{period}}',{...p,...periodDefaults('quarterly'),period:'current'},'ABC'),'Jan 2027 – Mar 2027');
 console.log('17 placeholder/preview assertions passed');
+
+assert.equal(insertPlaceholder('Bookkeeping','period',11).value,'Bookkeeping - ⟦Period⟧');
+assert.equal(insertPlaceholder('Bookkeeping - ','period',14).value,'Bookkeeping - ⟦Period⟧');
+assert.equal(insertPlaceholder('','year',0).value,'⟦Year⟧');
+assert.equal(insertPlaceholder('VATReturn','period',3).value,'VAT - ⟦Period⟧ - Return');
+assert.equal(insertPlaceholder('VAT ','period',4).value,'VAT ⟦Period⟧');
+assert.equal(insertPlaceholder('VAT - old','period',6,9).value,'VAT - ⟦Period⟧');
+assert.equal(periodSummary(p),'1 month');
+assert.equal(periodSummary({...p,period_months:2}),'2 months');
+assert.equal(deadlinePreview({...p,start_date:'2026-12-10',due_days:5}),'15 Dec 2026');
+assert.equal(deadlinePreview({...p,start_date:'2026-12-31',due_days:1}),'1 Jan 2027');
+console.log('10 additional assertions passed');
