@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {friendlyName,storedName,periodDefaults,previewName,placeholders} from '../src/plannerPreview.js';
+for(const key of Object.keys(placeholders))assert.equal(storedName(friendlyName(`A {{${key}}} B`)),`A {{${key}}} B`);
+const p={start_date:'2027-01-01',period:'previous',...periodDefaults('monthly')};
+assert.equal(previewName('Bookkeeping - {{period}}',p,'ABC'),'Bookkeeping - December 2026');
+assert.equal(previewName('{{client}} {{period}}', {...p,...periodDefaults('bi_monthly')},'ABC'),'ABC Nov 2026 – Dec 2026');
+assert.equal(previewName('{{period}}', {...p,...periodDefaults('annual')},'ABC'),'2026');
+assert.equal(previewName('{{period_start}} {{period_end}}', {...p,start_date:'2024-03-01'},'ABC'),'2024-02-01 2024-02-29');
+assert.equal(previewName('{{week}}',p,'ABC'),'53');
+assert.equal(previewName('{{period}}',{...p,...periodDefaults('weekly')},'ABC'),'2026-12-21 – 2026-12-27');
+assert.equal(previewName('{{period}}',{...p,...periodDefaults('quarterly'),period:'current'},'ABC'),'Jan 2027 – Mar 2027');
+console.log('17 placeholder/preview assertions passed');
