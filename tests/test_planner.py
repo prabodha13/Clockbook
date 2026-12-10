@@ -132,3 +132,40 @@ def test_customised_template_rejects_other_template_task(setup_correction):
     tt=models.TemplateTask(template_id=b.id,name='Other task'); db.add(tt); db.commit()
     p=plan(client,staff,template_id=a.id,slots=[dict(owner_id=staff.id,template_task_id=tt.id)])
     with pytest.raises(HTTPException): planner.validate(db,admin,p,main)
+
+
+def test_past_release_policy(setup_correction):
+    db,staff,admin,sa,client,*_=setup_correction
+    today=planner.local_today(admin)
+    start=today-timedelta(days=10)
+    for policy in ('upcoming','catch_up'):
+        p=plan(client,staff,start_date=start,frequency='weekly',past_policy=policy)
+        result=endpoint('/api/planner','POST')(p,admin,db)
+        assert result['next_date']==(start+timedelta(days=14) if policy=='upcoming' else start)
+    p=plan(client,staff,start_date=start,frequency='once')
+    result=endpoint('/api/planner','POST')(p,admin,db)
+    assert result['next_date']==start
+    p=plan(client,staff,start_date=start,frequency='weekly',end_date=start)
+    with pytest.raises(HTTPException): endpoint('/api/planner','POST')(p,admin,db)
+
+
+def test_past_release_keeps_month_anchor():
+    p=planner.Plan(name='VAT',client_id='c',start_date=date(2026,1,31),frequency='monthly',slots=[dict(name='VAT',owner_id='m')])
+    assert planner.first_release(p,date(2026,2,1))==date(2026,2,28)
+    assert planner.first_release(p,date(2026,3,1))==date(2026,3,31)
+
+
+def test_past_occurrences_release_only_when_requested(setup_correction):
+    db,staff,admin,sa,client,*_=setup_correction
+    today=planner.local_today(admin)
+    ids={}
+    for policy in ('upcoming','catch_up'):
+        p=plan(client,staff,start_date=today-timedelta(days=10),frequency='weekly',past_policy=policy)
+        ids[policy]=endpoint('/api/planner','POST')(p,admin,db)['id']
+    for _ in range(2): planner.run_due(main)
+    db.expire_all()
+    assert db.query(models.PlannerWorkItem).filter_by(schedule_id=ids['upcoming']).count()==0
+    works=db.query(models.PlannerWorkItem).filter_by(schedule_id=ids['catch_up']).order_by(models.PlannerWorkItem.planned_date).all()
+    assert [w.planned_date for w in works]==[today-timedelta(days=10),today-timedelta(days=3)]
+    assert db.get(models.PlannerSchedule,ids['catch_up']).next_date==today+timedelta(days=4)
+    assert all(db.get(models.TaskInstance,w.task_links[0]['task_id']).status=='todo' for w in works)
