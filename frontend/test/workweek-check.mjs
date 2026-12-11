@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {shiftDay,mondayOf,weekDays,visibleToday,partitionWork} from '../src/workweekDates.js';
+assert.equal(mondayOf('2027-01-01'),'2026-12-28');
+assert.equal(shiftDay('2026-12-31',1),'2027-01-01');
+assert.equal(weekDays('2027-01-01')[6],'2027-01-03');
+const today='2026-12-31';
+const tasks=[{id:'a',status:'todo'},{id:'b',status:'todo',execution_date:today},{id:'c',status:'todo',execution_date:'2027-01-01'},{id:'d',status:'todo',execution_date:'2026-12-30'},{id:'e',status:'running',execution_date:'2027-01-01'},{id:'f',status:'submitted'}];
+assert.deepEqual(tasks.filter(t=>visibleToday(t,today)).map(t=>t.id),['a','b']);
+assert.deepEqual(tasks.filter(t=>visibleToday(t,'2027-01-01')).map(t=>t.id),['a','c']);
+const result=partitionWork(tasks,weekDays(today),today);
+assert.deepEqual(result.available.map(t=>t.id),['a']);
+assert.deepEqual(result.missed.map(t=>t.id),['d']);
+assert.deepEqual(result.columns[today].map(t=>t.id),['b']);
+assert.deepEqual(result.columns['2027-01-01'].map(t=>t.id),['c']);
+assert.equal(Object.values(result.columns).flat().length,2);
+console.log('10 Workweek assertions passed');
