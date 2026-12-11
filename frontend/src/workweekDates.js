@@ -8,7 +8,7 @@ export function mondayOf(day) {
   const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
   return shiftDay(day, -(weekday + 6) % 7);
 }
-export const visibleToday = (task, today) => task.status === 'todo' && (!task.execution_date || task.execution_date === today);
+export const visibleToday = (task, today) => task.status === 'todo' && (task.execution_date ? task.execution_date === today : !task.plan_for_later);
 export const weekDays = day => Array.from({length:7}, (_, i) => shiftDay(mondayOf(day), i));
 export function partitionWork(tasks, days, today) {
   const columns = Object.fromEntries(days.map(d => [d, []]));
@@ -21,4 +21,18 @@ export function partitionWork(tasks, days, today) {
     else elsewhere.push(t);
   }
   return {columns, available, missed, elsewhere};
+}
+
+// Compare calendar Mondays, not local timestamps, across DST and year boundaries.
+export function relativeWeekLabel(week, today) {
+  const delta = Math.round((Date.parse(mondayOf(week)) - Date.parse(mondayOf(today))) / 604800000);
+  if (delta === 0) return 'This week';
+  if (delta === 1) return 'Next week';
+  if (delta === -1) return 'Last week';
+  return delta > 1 ? `In ${delta} weeks` : `${-delta} weeks ago`;
+}
+export function planningDestinations(week, today) {
+  const current = weekDays(week).filter(day => day >= today);
+  const next = weekDays(shiftDay(mondayOf(today), 7)).filter(day => !current.includes(day));
+  return {current, next};
 }

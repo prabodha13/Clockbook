@@ -2722,6 +2722,8 @@ function KarbonMappedTaskControls({ mappedTask, liveTask, now, onAction, disable
 }
 
 function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null }) {
+  const [planForLater, setPlanForLater] = useState(false);
+  const canPlanForLater = !karbonPreview && !recoveringForgottenTime && !recoveryAllocationOnly;
   const karbonWritable = karbonPreview?.writable === true;
   const karbonPolicy = karbonPreview?.templatePolicy;
   const mandatoryTemplate = karbonPolicy?.mode === "mandatory";
@@ -2900,6 +2902,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
         }];
       }
 
+      if (canPlanForLater) payloads = payloads.map(p => ({ ...p, plan_for_later: planForLater && !startImmediately }));
       await onCreate(payloads, startImmediately);
     } catch (err) {
       setError(err.message);
@@ -3192,6 +3195,10 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                 <div className="cb-input" style={{ background: "var(--paper)", color: "var(--ink-soft)" }}>{currentUser.name} (you)</div>
               )}
             </div>
+            {canPlanForLater && <label className="cb-tmpl-task-option-checkbox">
+              <input type="checkbox" className="cb-checkbox" checked={planForLater} onChange={e => setPlanForLater(e.target.checked)} />
+              Plan for later
+            </label>}
             {error && <div className="cb-error">{error}</div>}
           </div>
           <div className="cb-modal-foot">
@@ -3209,12 +3216,12 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             ) : (
               <>
                 <button type="submit" className="cb-btn cb-btn-primary" disabled={busy}>
-                  {taskMode === "template" && selectedTaskIds.length > 1 ? `Add ${selectedTaskIds.length} tasks` : "Add to dashboard"}
+                  {canPlanForLater && planForLater ? "Add to Planner" : taskMode === "template" && selectedTaskIds.length > 1 ? `Add ${selectedTaskIds.length} tasks` : "Add to dashboard"}
                 </button>
                 <button
                   type="button"
                   className="cb-btn cb-btn-primary"
-                  disabled={busy || ownerId !== currentUser.id || (taskMode === "template" && selectedTaskIds.length !== 1)}
+                  disabled={busy || (canPlanForLater && planForLater) || ownerId !== currentUser.id || (taskMode === "template" && selectedTaskIds.length !== 1)}
                   title={ownerId !== currentUser.id ? "A timer can only be started for your own task" : (taskMode === "template" && selectedTaskIds.length !== 1 ? "Select one task to add and start" : "Add this task and start its timer immediately")}
                   onClick={(e) => handleSubmit(e, true)}
                 >
