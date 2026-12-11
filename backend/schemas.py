@@ -500,6 +500,7 @@ class TaskOut(BaseModel):
     source_template_field: Optional[str] = Field(default=None, max_length=160)
     source_template_category: Optional[str] = Field(default=None, max_length=160)
     submitted_pod_id: Optional[str] = None
+    execution_date: Optional[date] = None
     last_heartbeat_at: Optional[datetime] = None
 
     @field_serializer("created_at", "submitted_at", "last_heartbeat_at")
@@ -509,6 +510,12 @@ class TaskOut(BaseModel):
         if value is None:
             return None
         return value.isoformat() + "Z"
+
+
+class WorkweekMove(BaseModel):
+    task_ids: List[str] = Field(min_length=1, max_length=200)
+    execution_date: Optional[date] = None
+    expected_owner_id: str = Field(min_length=1, max_length=128)
 
 
 class TaskCreate(BaseModel):

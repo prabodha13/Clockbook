@@ -621,6 +621,8 @@ def run_startup_migrations():
     if "tasks" in inspector.get_table_names():
         existing_task_columns = {c["name"] for c in inspector.get_columns("tasks")}
         with engine.begin() as conn:
+            if "execution_date" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN execution_date DATE"))
             if "helped_member_id" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN helped_member_id VARCHAR"))
             if "bank_account_id" not in existing_task_columns:
@@ -5701,6 +5703,36 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
     return rows
 
 
+@app.patch("/api/workweek", response_model=list[schemas.TaskOut])
+def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Atomically move queued tasks without changing their timer or Planner records."""
+    target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
+    if payload.execution_date and not (date(1900, 1, 1) <= payload.execution_date <= date(2100, 12, 31)):
+        raise HTTPException(400, "Choose a date between 1900 and 2100")
+    if len(set(payload.task_ids)) != len(payload.task_ids):
+        raise HTTPException(400, "Duplicate task selection")
+    rows = []
+    for task_id in sorted(payload.task_ids):
+        task = _get_task_for_update(db, task_id)
+        _require_task_in_scope(current_member, task, db)
+        if task.owner_id != target.id:
+            raise HTTPException(409, "Task assignment changed; refresh Workweek")
+        if task.status != "todo" or task.submitted_at or task.submitted_by_id or any(not seg.get("end") for seg in (task.segments or [])):
+            raise HTTPException(409, "Only queued tasks can be planned; refresh Workweek")
+        rows.append(task)
+    for task in rows:
+        previous = task.execution_date
+        if previous == payload.execution_date:
+            continue
+        task.execution_date = payload.execution_date
+        db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
+            changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None}))
+    db.commit()
+    for task in rows:
+        db.refresh(task)
+    return rows
+
+
 VALID_PERIOD_TYPES = {"daily", "weekly", "fortnightly", "monthly", "bi_monthly", "quarterly", "year", "custom"}
 
 
@@ -6905,6 +6937,7 @@ def reassign_task(task_id: str, payload: schemas.TaskReassign, current_member: m
     else:
         task.owner_id = target.id
         task.status = "todo"
+        task.execution_date = None  # The new assignee plans their own day.
         task.last_heartbeat_at = None
         new_task = task
         action = "task_reassigned"
