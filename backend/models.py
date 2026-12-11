@@ -1,7 +1,7 @@
 import uuid
 import secrets
 from datetime import datetime, date
-from sqlalchemy import Column, String, Boolean, DateTime, Date, ForeignKey, Integer, Float, JSON, Text, UniqueConstraint, Index
+from sqlalchemy import Column, String, Boolean, DateTime, Date, ForeignKey, Integer, Float, JSON, Text, UniqueConstraint, Index, true
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declared_attr
 
@@ -573,3 +573,5 @@ class PlannerScheduleTemplate(TenantScopedMixin, VersionedMixin, Base):
     creator_id = Column(String, nullable=False)
     spec = Column(JSON, nullable=False)
     archived = Column(Boolean, nullable=False, default=False)
+    # Legacy templates have unknown usage and are conservatively protected.
+    used = Column(Boolean, nullable=False, default=False, server_default=true())

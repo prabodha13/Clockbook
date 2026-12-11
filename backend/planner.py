@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict
 from fastapi import HTTPException, Depends
-from sqlalchemy import text, func
+from sqlalchemy import text, func, inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 import models
@@ -45,6 +45,7 @@ class Plan(SchedulePattern):
     anchor_day: int | None = Field(default=None, ge=1, le=31)
     end_date: date | None = None
     slots: list[Slot] = Field(min_length=1, max_length=100)
+    schedule_template_id: str | None = Field(default=None, max_length=128)
 
 
 class PresetSlot(BaseModel):
@@ -301,6 +302,12 @@ def has_time_history(db, task):
         tenant_id=task.tenant_id, task_id=task.id).first() is not None
 
 
+def ensure_preset_usage_column(conn):
+    # Called under the application's existing startup migration lock.
+    if 'used' not in {c['name'] for c in inspect(conn).get_columns('planner_schedule_templates')}:
+        conn.execute(text('ALTER TABLE planner_schedule_templates ADD COLUMN used BOOLEAN NOT NULL DEFAULT TRUE'))
+
+
 def can_manage_presets(actor):
     # These are shared across the tenant, not owned by a particular pod.
     return actor.role == 'super_admin' or (actor.role == 'admin' and not actor.pod_id)
@@ -344,7 +351,7 @@ def validate_preset(db, actor, payload, core):
 
 
 def serialize_preset(p):
-    return dict(id=p.id, name=p.name, version=p.version, spec=p.spec, archived=p.archived)
+    return dict(id=p.id, name=p.name, version=p.version, spec=p.spec, archived=p.archived, used=p.used)
 
 
 def lock_schedule_creation(db, actor):
@@ -401,8 +408,13 @@ def prepare_schedule(db, actor, p, core, guard_duplicates=False):
     release_date = first_release(p, local_today(actor))
     if guard_duplicates:
         ensure_no_matching_schedule(db, actor, p, release_date)
+    if p.schedule_template_id:
+        preset=db.query(models.PlannerScheduleTemplate).filter_by(id=p.schedule_template_id,tenant_id=actor.tenant_id).with_for_update().first()
+        if not preset or preset.archived:
+            raise HTTPException(409,'Schedule template unavailable; refresh and select an active template')
+        preset.used=True
     return models.PlannerSchedule(tenant_id=actor.tenant_id, creator_id=actor.id, client_id=p.client_id,
-            spec=p.model_dump(mode='json'), next_date=release_date, state='active')
+            spec=p.model_dump(mode='json',exclude={'schedule_template_id'}), next_date=release_date, state='active')
 
 
 def register(app,core):
@@ -451,6 +463,7 @@ def register(app,core):
             except HTTPException as exc:
                 client=db.get(models.Client,p.client_id)
                 label=client.name if client_allowed(actor,client) else 'Selected client'
+                db.rollback()
                 raise HTTPException(exc.status_code,f'{label}: {exc.detail}') from exc
         db.add_all(schedules); db.commit()
         return {'schedules':[serialize(s) for s in schedules]}
@@ -478,7 +491,7 @@ def register(app,core):
 
     def managed_preset(db,actor,pid,version):
         require_preset_manager(actor)
-        p=db.query(models.PlannerScheduleTemplate).filter_by(id=pid,tenant_id=actor.tenant_id).first()
+        p=db.query(models.PlannerScheduleTemplate).filter_by(id=pid,tenant_id=actor.tenant_id).with_for_update().first()
         if not p: raise HTTPException(404,'Schedule template unavailable')
         if p.version!=version: raise HTTPException(409,'Schedule template changed; refresh and try again')
         return p
@@ -496,6 +509,18 @@ def register(app,core):
         p=managed_preset(db,actor,pid,version)
         p.archived=archived
         return save_preset(db,p)
+
+    @app.delete('/api/planner/presets/{pid}')
+    def delete_preset(pid:str,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        p=managed_preset(db,actor,pid,version)
+        if p.used:
+            raise HTTPException(409,'This schedule template has been used or has unknown legacy usage. Archive it instead.')
+        db.add(models.AuditEvent(tenant_id=actor.tenant_id,actor_member_id=actor.id,action='planner_preset_deleted',entity_type='PlannerScheduleTemplate',entity_id=p.id,changes={'name':p.name}))
+        db.delete(p)
+        try: db.commit()
+        except (IntegrityError,StaleDataError) as exc:
+            db.rollback(); raise HTTPException(409,'Schedule template changed; refresh and try again') from exc
+        return {'deleted':True}
 
     def managed(db,actor,sid,version):
         lock_schedule_creation(db,actor)
@@ -515,7 +540,7 @@ def register(app,core):
         else: p.anchor_day=p.start_date.day
         release_date=first_release(p,local_today(actor))
         if db.query(models.PlannerWorkItem.id).filter(models.PlannerWorkItem.schedule_id==s.id,models.PlannerWorkItem.planned_date>=release_date).first(): raise HTTPException(409,'Choose a date after the latest generated occurrence')
-        s.spec=p.model_dump(mode='json'); s.client_id=p.client_id; s.creator_id=actor.id; s.next_date=release_date; s.error=''; db.commit(); return serialize(s)
+        s.spec=p.model_dump(mode='json',exclude={'schedule_template_id'}); s.client_id=p.client_id; s.creator_id=actor.id; s.next_date=release_date; s.error=''; db.commit(); return serialize(s)
 
     @app.post('/api/planner/{sid}/restart')
     def restart(sid:str,p:Plan,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
@@ -528,7 +553,7 @@ def register(app,core):
         if overlaps_history(db,actor,p,s.id,release_date):
             raise HTTPException(409,'Choose a release date after the last generated occurrence, in a new accounting period where applicable')
         ensure_no_matching_schedule(db,actor,p,release_date,exclude_id=s.id)
-        s.spec=p.model_dump(mode='json'); s.creator_id=actor.id; s.next_date=release_date
+        s.spec=p.model_dump(mode='json',exclude={'schedule_template_id'}); s.creator_id=actor.id; s.next_date=release_date
         s.state='active'; s.error=''; db.commit(); return serialize(s)
 
     @app.patch('/api/planner/{sid}')
@@ -549,3 +574,45 @@ def register(app,core):
             raise HTTPException(409,'Only ended or archived schedules can be duplicated')
         s=prepare_schedule(db,actor,p,core,guard_duplicates=True)
         db.add(s); db.commit(); return serialize(s)
+
+    @app.delete('/api/planner/{sid}')
+    def delete_schedule(sid:str,version:int,remove_unused:bool=False,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        if actor.role not in ('admin','super_admin'):
+            raise HTTPException(403,'Only administrators can delete schedules')
+        s=managed(db,actor,sid,version)
+        works=db.query(models.PlannerWorkItem).filter_by(tenant_id=actor.tenant_id,schedule_id=s.id).all()
+        tasks={}
+        # Lock each linked task before checking its state, including any reassignment successor.
+        pending=sorted({link['task_id'] for w in works for link in (w.task_links or [])})
+        seen=set()
+        while pending:
+            tid=pending.pop(0)
+            if tid in seen: continue
+            seen.add(tid)
+            task=db.query(models.TaskInstance).filter_by(id=tid,tenant_id=actor.tenant_id).with_for_update().populate_existing().first()
+            event=db.query(models.AuditEvent).filter_by(tenant_id=actor.tenant_id,entity_type='TaskInstance',entity_id=tid,action='task_reassignment_split').first()
+            if event and event.changes.get('new_task_id'):
+                pending.append(event.changes['new_task_id'])
+            if not task: continue
+            core._require_task_in_scope(actor,task,db,owner_can_access=True)
+            if not client_allowed(actor,db.get(models.Client,task.client_id)):
+                raise HTTPException(403,'A generated task is outside your client scope')
+            if (task.status!='todo' or task.submitted_at or task.submitted_by_id or task.pushed_to_karbon
+                or has_time_history(db,task) or task.adjusted_seconds is not None or task.note
+                or task.start_count is not None or task.end_count is not None
+                or task.source_calendar_event_id or task.quick_meeting_request_id or task.helped_member_id
+                or any(db.query(model.id).filter_by(tenant_id=actor.tenant_id,task_id=tid).first() for model in
+                       (models.ClockStartEvent,models.InactivityEvent,models.HelpEvent,models.LearningRecord,models.KarbonPilotTaskMapping))):
+                raise HTTPException(409,'Generated work has activity or historical records. End or archive the schedule instead; nothing was deleted.')
+            tasks[tid]=task
+        if tasks and not remove_unused:
+            raise HTTPException(409,'Unused generated tasks exist. Confirm their removal, or end/archive the schedule to retain them.')
+        # All validation is complete before mutation. FK conflicts roll everything back.
+        db.add(models.AuditEvent(tenant_id=actor.tenant_id,actor_member_id=actor.id,action='planner_schedule_deleted',entity_type='PlannerSchedule',entity_id=s.id,changes={'client_id':s.client_id,'name':s.spec.get('name'),'removed_unused_tasks':len(tasks),'removed_occurrences':len(works)}))
+        for task in tasks.values(): db.delete(task)
+        for work in works: db.delete(work)
+        db.delete(s)
+        try: db.commit()
+        except (IntegrityError,StaleDataError) as exc:
+            db.rollback(); raise HTTPException(409,'Schedule or generated tasks changed or are referenced; nothing was deleted. Refresh and try again.') from exc
+        return {'deleted':True,'removed_tasks':len(tasks)}

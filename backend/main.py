@@ -837,6 +837,7 @@ async def lifespan(app: FastAPI):
         models.PlannerWorkItem.__table__.create(bind=engine, checkfirst=True)
         models.PlannerScheduleTemplate.__table__.create(bind=engine, checkfirst=True)
         with engine.begin() as conn:
+            planner.ensure_preset_usage_column(conn)
             if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
                 conn.execute(text("ALTER TABLE activity_utilisation_targets ADD COLUMN billable_percentage FLOAT"))
         run_multitenant_migration()
