@@ -68,7 +68,14 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
-  getPlanner: () => request("/planner", {cache:"no-store"}),
+  getPlanner: (includeWork = true) => request(includeWork ? "/planner" : "/planner?include_work=false", {cache:"no-store"}),
+  getPlannerPresets: () => request('/planner/presets',{cache:'no-store'}),
+  createPlannerPreset: payload => request('/planner/presets',{method:'POST',body:JSON.stringify(payload)}),
+  editPlannerPreset: (id,version,payload) => request(`/planner/presets/${encodeURIComponent(id)}?version=${version}`,{method:'PUT',body:JSON.stringify(payload)}),
+  archivePlannerPreset: (id,version,archived) => request(`/planner/presets/${encodeURIComponent(id)}?version=${version}&archived=${archived}`,{method:'PATCH'}),
+  createPlannerBulk: plans => request('/planner/bulk',{method:'POST',body:JSON.stringify({plans})}),
+  restartPlanner: (id,version,payload) => request(`/planner/${encodeURIComponent(id)}/restart?version=${version}`,{method:'POST',body:JSON.stringify(payload)}),
+  duplicatePlanner: (id,version,payload) => request(`/planner/${encodeURIComponent(id)}/duplicate?version=${version}`,{method:'POST',body:JSON.stringify(payload)}),
   createPlanner: payload => request("/planner", {method:"POST",body:JSON.stringify(payload)}),
   editPlanner: (id,version,payload) => request(`/planner/${encodeURIComponent(id)}?version=${version}`, {method:"PUT",body:JSON.stringify(payload)}),
   changePlanner: (id,version,state) => request(`/planner/${encodeURIComponent(id)}?version=${version}&state=${encodeURIComponent(state)}`, {method:"PATCH"}),
