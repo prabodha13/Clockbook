@@ -1182,8 +1182,8 @@ function reportModesForMember(member) {
 function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false }) {
   const items = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { id: "workweek", label: "Workweek", icon: CalendarIcon },
-    { id: "planner", label: "Planner", icon: CalendarIcon },
+    { id: "workweek", label: "Planner", icon: CalendarIcon },
+    { id: "planner", label: "Automations", icon: CalendarIcon },
     { id: "templates", label: "Templates", icon: ListTree },
     { id: "clients", label: "Clients", icon: Building2 },
     { id: "calendar", label: "Calendar", icon: CalendarIcon },
@@ -1331,7 +1331,7 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
   );
 }
 
-function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, onChangeClient, hideClient, hideTemplatePrefix = false, timerActionPending = null }) {
+function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, onChangeClient, hideClient, hideTemplatePrefix = false, automationTask = false, timerActionPending = null }) {
   const isMine = task.owner_id === currentUser.id;
   const isAdmin = isAdminRole(currentUser.role);
   const handedOver = task.handed_over === true;
@@ -1439,7 +1439,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
             <Edit3 size={14} />
           </button>
         )}
-        {(isAdmin || (isMine && (task.status !== "submitted" || withinHelpGraceWindow))) && (
+        {(!automationTask || (isAdmin && task.status === "todo" && !task.segments?.length && !task.adjusted_seconds && !task.submitted_at && !task.pushed_to_karbon)) && (isAdmin || (isMine && (task.status !== "submitted" || withinHelpGraceWindow))) && (
           <button
             className="cb-icon-btn cb-btn-danger cb-task-action-delete"
             title="Delete"
@@ -1948,7 +1948,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
     }
     return next;
   });
-  const renderRow = (task, grouped) => <TaskRow key={task.id} task={task} now={now} {...rowProps} onChangeClient={onChangeClient} hideClient hideTemplatePrefix={grouped} />;
+  const renderRow = (task, grouped) => <TaskRow key={task.id} task={task} now={now} {...rowProps} onChangeClient={onChangeClient} hideClient hideTemplatePrefix={grouped} automationTask={!!workIndex.get(task.id)} />;
   const countLabel = n => `${n} ${n === 1 ? "task" : "tasks"}`;
   const groupTime = rows => formatHM(rows.reduce((sum, task) => sum + elapsedSeconds(task, now), 0));
   const deadlineLabel = value => value ? formatDate(`${value}T12:00:00`) : "";
@@ -2339,7 +2339,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         items={todo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
-        empty={normalizedTaskSearch ? `No tasks for today match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks for today</span><br />Plan available work in Workweek or add a new task.</span>}
+        empty={normalizedTaskSearch ? `No tasks for today match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks for today</span><br />Plan available work in Planner or add a new task.</span>}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
       />
@@ -15139,7 +15139,7 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
-            {view === "workweek" && <Workweek key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
+            {view === "workweek" && <Workweek periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
             {view === "planner" && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
             {view === "templates" && (
               <Templates

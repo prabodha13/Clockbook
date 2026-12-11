@@ -10,7 +10,7 @@ export function indexQueuedPlannerWork(workItems, queuedIds, permittedOwners = n
   for (const work of workItems || []) {
     if (!work?.id || !work.client_id) continue;
     const links = (work.tasks || []).filter(link => !owners || owners.has(link.owner_id)).map(link => ({id: link.task_id, ownerId: link.owner_id, status: link.status}));
-    const parent = {id: work.id, clientId: work.client_id, name: work.name, dueDate: work.due_date, links};
+    const parent = {id: work.id, clientId: work.client_id, name: work.name, dueDate: work.due_date, releaseDate: work.planned_date, periodStart: work.period_start, periodEnd: work.period_end, links};
     for (const link of links) {
       if (!ids.has(link.id) || link.status === 'removed') continue;
       // An ambiguous association is safer left ungrouped than guessed.
