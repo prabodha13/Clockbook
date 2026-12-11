@@ -12240,7 +12240,7 @@ function savePromptedMeetingIds(set) {
 }
 
 
-function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnected = false, onConnectCalendar, onRequestNotifications, personalUtilisationVisible = false }) {
+function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnected = false, onConnectCalendar, onRequestNotifications, personalUtilisationVisible = false, automationsVisible = false }) {
   const [notificationPermission, setNotificationPermission] = useState(() => {
     if (!("Notification" in window)) return "unsupported";
     return Notification.permission;
@@ -12249,7 +12249,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
   const steps = [
     {
       title: "Welcome to ClockBook",
-      body: "This short tour shows the main places you will use to find work, track time, record help and review your own insights.",
+      body: "This short tour shows how to plan your work, find tasks, track time, record help and review your own insights.",
       target: null,
     },
     ...(personalUtilisationVisible ? [{
@@ -12260,12 +12260,12 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
     }] : []),
     {
       title: "Find a client or task quickly",
-      body: "Search by client name or task name. Matching tasks stay grouped under their client so you can get to the right timer faster.",
+      body: "Search by client or task name. Expand client and work-item groups to find individual tasks; collapse them to keep your dashboard tidy.",
       target: '[data-tour="task-search"]',
     },
     {
       title: "Your work and timers",
-      body: "Your active and paused work sits in In progress. Queued work is under To do. Use the play button to start or resume a task, then pause or complete it when needed.",
+      body: "To Do Today shows tasks planned for today. Active and paused tasks remain in In Progress, and submitted tasks appear in Submitted Today. Use the play button to start or resume a task, then pause or complete it when needed.",
       target: '[data-tour="task-list-head"]',
       placement: "below",
     },
@@ -12277,7 +12277,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
     },
     {
       title: "Create a task",
-      body: "Choose the client and use a standard template whenever one is available. Only create a custom task when there is no suitable standard template. You can assign the work where your access allows it, then use Add to dashboard. This tour will not create anything.",
+      body: "Choose the client and use a standard template whenever one is available. Only create a custom task when there is no suitable standard template. Assign work where your access allows it. For work you intend to do today, leave Plan for later unticked and add it to the dashboard. Tick Plan for later only for work intended for another day: it goes to Available work in Planner, not To Do Today. This tour will not create anything.",
       target: '[data-tour="new-task-client"]',
       placement: "above",
       openNewTask: true,
@@ -12341,6 +12341,24 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
       target: '[data-tour-nav="insights"]',
       placement: "right",
     },
+    {
+      title: "Plan your week",
+      body: "Planner lets you drag available tasks, work items or client groups onto a working day. Use This week, Next week or the navigation arrows to organise future work. Past days are read-only. Tasks planned for today appear in To Do Today.",
+      target: '[data-tour-nav="workweek"]',
+      placement: "right",
+    },
+    {
+      title: "Available and missed work",
+      body: "Unplanned work stays in Available work across weeks. Move outstanding tasks between days or back to Available work. Missed plans and overdue deadlines remain flagged even after rescheduling. Moving work never changes its original deadline or recorded time.",
+      target: '[data-tour-nav="workweek"]',
+      placement: "right",
+    },
+    ...(automationsVisible ? [{
+      title: "Automations",
+      body: "Authorised administrators use Automations to create recurring schedules and apply reusable schedule templates. Generated tasks enter Planner for daily scheduling. Manage schedules only within your permitted scope.",
+      target: '[data-tour-nav="planner"]',
+      placement: "right",
+    }] : []),
     {
       title: "You are ready",
       body: "You can replay this tour at any time using the Tour button in the top bar.",
@@ -15257,6 +15275,7 @@ export default function App() {
           calendarConnected={!!currentUser.google_calendar_connected}
           karbonConnected={!!integrationStatus.karbon_connected}
           personalUtilisationVisible={!!(personalUtilisation?.enabled && personalUtilisation?.data?.today && personalUtilisation?.data?.week)}
+          automationsVisible={isAdmin}
           onConnectCalendar={connectGoogleCalendar}
           onRequestNotifications={requestBrowserNotifications}
         />
