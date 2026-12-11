@@ -40,3 +40,8 @@ export function planningDestinations(week, today) {
   const next = weekDays(shiftDay(mondayOf(today), 7)).filter(day => !current.includes(day));
   return {current, next};
 }
+
+// All dated outstanding work, independent of the week being viewed.
+export function outstandingPlannedWork(tasks) {
+  return tasks.filter(t => t.status === "todo" && !!t.execution_date);
+}
