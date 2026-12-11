@@ -77,3 +77,22 @@
 @media(max-width:520px){.planner-shared-details,.planner-bulk-clients{grid-template-columns:minmax(0,1fr)}.planner-bulk-task{grid-template-columns:minmax(0,1fr) 36px}.planner-bulk-task-name{grid-column:1;grid-row:1}.planner-bulk-task>button{grid-column:2;grid-row:1}.planner-bulk-task>.planner-field{grid-column:1/-1}.planner-preset-intro>.planner-field{flex-basis:100%}.planner-bulk-footer>button{width:100%}}
 
 .planner-group-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.planner-group-toolbar small{opacity:.75}.planner-client-group{border:1px solid var(--border,#dedede);border-radius:8px;margin:8px 0;overflow:hidden}.planner-client-heading{display:flex;align-items:center;gap:10px;padding:12px;width:100%;background:transparent;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}.planner-client-heading strong{flex:1;min-width:0;overflow-wrap:anywhere}.planner-client-heading small{white-space:nowrap;opacity:.7}.planner-client-heading:focus-visible{outline:2px solid #42856a;outline-offset:-2px}.planner-client-schedules{border-top:1px solid var(--border,#dedede);padding:0 12px 0 28px}.planner-client-schedules .planner-row>div:first-child{flex:1;min-width:0;overflow-wrap:anywhere}.planner-client-schedules .planner-actions{margin:0;flex-wrap:wrap}.planner-client-schedules .planner-row{align-items:center}@media(max-width:650px){.planner-client-schedules{padding:0 10px}.planner-client-schedules .planner-row{align-items:flex-start;flex-direction:column}.planner-client-schedules .planner-actions{justify-content:flex-start}}
+
+/* Dedicated native dialogs; only their content scrolls, never the page behind. */
+.planner-dialog{width:min(1180px,calc(100vw - 48px));max-width:none;height:auto;max-height:calc(100dvh - 48px);padding:0;border:1px solid var(--line,#dbdfd5);border-radius:12px;background:var(--surface,#fff);color:var(--ink,#1c2320);font:inherit;box-shadow:0 20px 70px #14251b38;overflow:hidden;overscroll-behavior:contain;margin:auto}
+.planner-dialog[open]{display:flex;flex-direction:column}
+.planner-dialog::backdrop{background:rgba(20,31,24,.48)}
+.planner-dialog-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:18px 22px;border-bottom:1px solid var(--line,#dbdfd5);flex:none}
+.planner-dialog-header h3{margin:0 0 4px;font-size:20px}.planner-dialog-header small{font-size:13px;color:var(--ink-soft,#5b665f)}
+.planner-dialog-close{font-size:22px;line-height:1;min-width:34px;min-height:34px;flex:none}
+.planner-dialog-form{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1;overflow:hidden;margin:0;padding:0;border:0}
+.planner-dialog-body{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:18px 22px;scrollbar-gutter:stable}
+.planner-dialog-body:focus{outline:none}
+.planner-dialog-footer{flex:none;padding:12px 22px;margin:0;border-top:1px solid var(--line,#dbdfd5);background:var(--surface,#fff);gap:10px}
+.planner-dialog-message{margin:8px 22px 0;flex:none;max-height:20vh;overflow:auto;overflow-wrap:anywhere}
+.planner-steps{display:flex;gap:12px;align-items:center;padding:10px 22px;flex:none;border-bottom:1px solid var(--line,#dbdfd5);font-size:13px;color:var(--ink-soft,#5b665f);flex-wrap:wrap}
+.planner-steps>strong{color:var(--green,#245c43);background:var(--green-soft,#e4eee7);padding:5px 9px;border-radius:5px}
+.planner-modal-buttons{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}
+.planner-dialog .planner-bulk-footer{padding:12px 22px}
+@media(max-width:900px){.planner-dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.planner-dialog-header,.planner-dialog-body,.planner-dialog-footer,.planner-dialog .planner-bulk-footer,.planner-steps{padding-left:14px;padding-right:14px}.planner-dialog-message{margin-left:14px;margin-right:14px}}
+@media(max-width:520px){.planner-dialog{width:100vw;max-height:100dvh;height:100dvh;border:0;border-radius:0}.planner-dialog-header{padding-top:12px;padding-bottom:12px}.planner-dialog-header h3{font-size:18px}.planner-dialog-body{padding-top:12px;padding-bottom:12px}.planner-steps{gap:6px;font-size:12px}.planner-dialog .planner-bulk-footer{align-items:stretch}.planner-modal-buttons{width:100%}}
