@@ -6,10 +6,10 @@ const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8
 const app = read('App.jsx'), panel = read('PersonalUtilisation.jsx');
 const tour = app.slice(app.indexOf('function GuidedTour('), app.indexOf('const PENDING_RECOVERY_STORAGE_KEY'));
 const logic = tour.slice(tour.indexOf('  const steps = ['), tour.indexOf('\n  useEffect(() => {'));
-function render(enabled, active, saved = null, karbonConnected = false) {
+function render(enabled, active, saved = null, karbonConnected = false, automationsVisible = false) {
   let next = null;
-  const result = vm.runInNewContext(logic + '\n({titles: steps.map(s => s.title), current: step.title, resumeTitles: resumeSteps.map(s => s.title), moveStep})', {
-    personalUtilisationVisible: enabled, calendarConnected: false, karbonConnected, notificationPermission: 'default',
+  const result = vm.runInNewContext(logic + '\n({titles: steps.map(s => s.title), current: step.title, resumeTitles: resumeSteps.map(s => s.title), bodies: steps.map(s => s.body), moveStep})', {
+    personalUtilisationVisible: enabled, calendarConnected: false, karbonConnected, automationsVisible, notificationPermission: 'default',
     sessionStorage: {getItem: () => saved, removeItem() {}},
     useState: initial => typeof initial === 'function' ? [active ?? initial(), value => {next = value;}] : [initial, () => {}],
   });
@@ -34,3 +34,17 @@ assert.equal((panel.match(/data-tour="personal-utilisation"/g) || []).length, 1)
 assert.match(panel, /if \(!snapshot\?\.enabled\) return null/);
 assert.match(tour, /resumeSteps\.findIndex\(item => item\.title === step\.title\) \+ 1/);
 console.log('Conditional tour navigation and resume checks passed');
+
+for (const admin of [false, true]) {
+  const result = render(false, null, null, false, admin);
+  assert.equal(result.titles.includes('Automations'), admin);
+  assert.ok(result.titles.includes('Plan your week'));
+  assert.ok(result.titles.includes('Available and missed work'));
+  const body = result.bodies[result.titles.indexOf('Create a task')];
+  assert.match(body, /only for work intended for another day/);
+  assert.match(body, /leave Plan for later unticked/);
+  assert.match(body, /not To Do Today/);
+  assert.equal(render(false, null, String(result.titles.indexOf('Allow notifications')), false, admin).current, 'Allow notifications');
+}
+assert.match(app, /automationsVisible=\{isAdmin\}/);
+console.log('Planner and administrator tour checks passed');
