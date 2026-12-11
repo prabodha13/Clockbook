@@ -117,3 +117,29 @@ def test_bulk_preset_use_is_atomic(setup_correction):
     good=plan(new,staff,start_date=p.start_date,schedule_template_id=preset['id'])
     assert len(bulk(planner.BulkPlans(plans=[p,good]),admin,db)['schedules'])==2
     assert db.get(models.PlannerScheduleTemplate,preset['id']).used
+
+
+def test_generated_task_delete_admin_only(setup_correction):
+    db,staff,admin,sa,client,*_=setup_correction
+    schedule,work,tasks=released(db,staff,admin,client)
+    first,second=tasks
+    for actor in (staff,):
+        with pytest.raises(HTTPException) as error:
+            main.delete_task(first.id,actor,db)
+        assert error.value.status_code==403
+        db.rollback()
+    assert db.get(models.TaskInstance,first.id) is not None
+    first_id=first.id
+    main.delete_task(first_id,admin,db)
+    assert db.get(models.TaskInstance,first_id) is None
+    assert db.get(models.PlannerWorkItem,work.id) is not None
+    second.status='running'; db.commit()
+    with pytest.raises(HTTPException) as error:
+        main.delete_task(second.id,admin,db)
+    assert error.value.status_code==409
+    db.rollback()
+    second.status='todo'; second.segments=[{'start':'2026-12-10T09:00:00','end':'2026-12-10T09:10:00'}]; db.commit()
+    with pytest.raises(HTTPException) as error:
+        main.delete_task(second.id,sa,db)
+    assert error.value.status_code==409
+    assert db.get(models.TaskInstance,second.id) is not None

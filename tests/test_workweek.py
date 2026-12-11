@@ -10,7 +10,7 @@ def payload(owner, tasks, day=date(2027,1,4)):
     return schemas.WorkweekMove(expected_owner_id=owner.id, task_ids=[t.id if hasattr(t,'id') else t for t in tasks], execution_date=day)
 
 
-def test_move_and_clear_preserve_records(setup_correction):
+def test_move_and_reject_clear_preserve_records(setup_correction):
     db,staff,admin,sa,client,*_=setup_correction
     task=make_task(db,staff,client,status='todo',segments=[])
     before={c.name:deepcopy(getattr(task,c.name)) for c in models.TaskInstance.__table__.columns if c.name!='execution_date'}
@@ -19,9 +19,13 @@ def test_move_and_clear_preserve_records(setup_correction):
     assert before=={k:getattr(task,k) for k in before}
     assert schemas.TaskOut.model_validate(task).model_dump(mode='json')['execution_date']=='2027-01-04'
     assert any(t.id==task.id for t in main.list_tasks(staff,db))
-    main.move_workweek(payload(staff,[task],None),admin,db)
-    assert task.execution_date is None
-    assert db.query(models.AuditEvent).filter_by(entity_id=task.id,action='workweek_move').count()==2
+    for actor in (staff,admin,sa):
+        with pytest.raises(HTTPException) as error:
+            main.move_workweek(payload(staff,[task],None),actor,db)
+        assert error.value.status_code==400
+        db.rollback()
+        assert task.execution_date==date(2027,1,4)
+    assert db.query(models.AuditEvent).filter_by(entity_id=task.id,action='workweek_move').count()==1
 
 
 def test_atomic_rejection_and_scope(setup_correction):
@@ -40,7 +44,7 @@ def test_bulk_and_assignment_conflict(setup_correction):
     result=main.move_workweek(payload(staff,[a,b]),admin,db)
     assert all(t.execution_date==date(2027,1,4) for t in result)
     a.owner_id=admin.id;db.commit()
-    with pytest.raises(HTTPException): main.move_workweek(payload(staff,[a],None),admin,db)
+    with pytest.raises(HTTPException): main.move_workweek(payload(staff,[a],date(2027,1,5)),admin,db)
     db.rollback(); assert a.execution_date==date(2027,1,4)
 
 
