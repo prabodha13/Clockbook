@@ -8,7 +8,11 @@ export function mondayOf(day) {
   const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
   return shiftDay(day, -(weekday + 6) % 7);
 }
-export const visibleToday = (task, today) => task.status === 'todo' && (task.execution_date ? task.execution_date === today : !task.plan_for_later);
+export const visibleToday = (task, today) => task.status === 'todo' && task.execution_date === today;
+export function missedPlanDate(task, today) {
+  const dates = [task.last_missed_plan_date, task.execution_date].filter(d => d && d < today);
+  return dates.sort().at(-1) || null;
+}
 export const weekDays = day => Array.from({length:7}, (_, i) => shiftDay(mondayOf(day), i));
 export function partitionWork(tasks, days, today) {
   const columns = Object.fromEntries(days.map(d => [d, []]));
