@@ -250,6 +250,7 @@ export const api = {
     return request(`/learning/report${q.toString() ? `?${q.toString()}` : ""}`);
   },
   updateLearningReportCategory: (id, category) => request(`/learning/report/${id}/category`, { method: "PATCH", body: JSON.stringify({ category }) }),
+  moveWorkweek: payload => request("/workweek", {method:"PATCH",body:JSON.stringify(payload)}),
   getTasks: () => request("/tasks"),
   getTasksForTimerReconcile: () => request("/tasks", {}, 6000),
   createTask: (task) => request("/tasks", { method: "POST", body: JSON.stringify(task) }),

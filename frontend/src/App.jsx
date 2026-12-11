@@ -1,3 +1,5 @@
+import Workweek from "./Workweek.jsx";
+import { visibleToday } from "./workweekDates.js";
 import Planner from "./Planner.jsx";
 import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
@@ -1180,6 +1182,7 @@ function reportModesForMember(member) {
 function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false }) {
   const items = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+    { id: "workweek", label: "Workweek", icon: CalendarIcon },
     { id: "planner", label: "Planner", icon: CalendarIcon },
     { id: "templates", label: "Templates", icon: ListTree },
     { id: "clients", label: "Clients", icon: Building2 },
@@ -1951,7 +1954,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   const deadlineLabel = value => value ? formatDate(`${value}T12:00:00`) : "";
   return <div className="cb-group cb-todo-grouped" data-tour={inProgressMode ? "task-list" : undefined}>
     <div className="cb-group-head cb-todo-head" data-tour={inProgressMode ? "task-list-head" : undefined}>
-      <div className="cb-group-title">{submittedMode ? "Submitted today" : inProgressMode ? "In progress" : "To do"}</div>
+      <div className="cb-group-title">{submittedMode ? "Submitted today" : inProgressMode ? "In progress" : "To do today"}</div>
       <div className="cb-group-count">{searching ? `${matchedItems.length} of ${allQueued.length}` : matchedItems.length}</div>
       {groups.length > 0 && <span className="cb-todo-client-count">{groups.length} {groups.length === 1 ? "client" : "clients"}</span>}
       {groups.length > 0 && !searching && <div className="cb-todo-controls">
@@ -2061,7 +2064,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
     return tasks.filter((t) => t.owner_id === viewedMember.id);
   })();
 
-  const todo = visibleTasks.filter((t) => t.status === "todo");
+  const todo = visibleTasks.filter(t => visibleToday(t, userLocalClock(new Date(now), members.find(m => m.id === t.owner_id)?.timezone_name || currentUser.timezone_name).dayKey));
   const inProgress = visibleTasks.filter((t) => t.status === "running" || t.status === "paused");
   const normalizedTaskSearch = taskSearch.trim().toLowerCase();
   const queueProgressOwners = forceSelfOnly || !isAdmin || viewFilter === "mine"
@@ -2336,7 +2339,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         items={todo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
-        empty={normalizedTaskSearch ? `No queued tasks match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks queued</span><br />Add one from a template or a one off task.</span>}
+        empty={normalizedTaskSearch ? `No tasks for today match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks for today</span><br />Plan available work in Workweek or add a new task.</span>}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
       />
@@ -15136,6 +15139,7 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
+            {view === "workweek" && <Workweek key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
             {view === "planner" && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
             {view === "templates" && (
               <Templates

@@ -1,0 +1,58 @@
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {Calendar, ChevronLeft, ChevronRight, GripVertical, Search} from 'lucide-react';
+import {api, getToken} from './api.js';
+import {userLocalClock} from './DashboardEnhancements.jsx';
+import {groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch} from './dashboardTodoGroups.js';
+import {shiftDay, mondayOf, weekDays, partitionWork} from './workweekDates.js';
+import './workweek.css';
+
+const dateLabel=(day, opts={day:'numeric',month:'short'})=>new Intl.DateTimeFormat('en-GB',{...opts,timeZone:'UTC'}).format(new Date(`${day}T12:00:00Z`));
+export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefreshTasks,onTaskUpdate}) {
+  const [owner,setOwner]=useState(currentUser.id);
+  const eligible=members.filter(m=>m.id!==currentUser.id && (currentUser.role==='super_admin'||(isAdmin && m.role!=='super_admin' && (!currentUser.pod_id || m.pod_id===currentUser.pod_id))));
+  const member=eligible.find(m=>m.id===owner)||currentUser;
+  const today=userLocalClock(new Date(now),member.timezone_name).dayKey;
+  const [week,setWeek]=useState(()=>mondayOf(today));
+  const [weekends,setWeekends]=useState(false);
+  const [query,setQuery]=useState(''); const [selection,setSelection]=useState([]);
+  const [work,setWork]=useState([]); const [busy,setBusy]=useState(false); const [error,setError]=useState('');
+  const [dragOver,setDragOver]=useState(''); const [destination,setDestination]=useState('');
+  const lock=useRef(false); const drag=useRef([]); const alive=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const own=tasks.filter(t=>t.owner_id===member.id && t.status==='todo');
+  const idsKey=JSON.stringify(own.map(t=>t.id).sort());
+  useEffect(()=>{let active=true;const token=getToken(); setWork([]);api.getPlanner().then(d=>{if(active&&token===getToken())setWork(d?.work_items||[]);}).catch(()=>{});return()=>{active=false;};},[member.id,idsKey]);
+  const index=useMemo(()=>indexQueuedPlannerWork(work,JSON.parse(idsKey),[member.id]),[work,idsKey,member.id]);
+  const days=weekDays(week); const filtered=own.filter(t=>matchesDashboardSearch(t,query,index.get(t.id)));
+  const {columns,available,missed,elsewhere}=partitionWork(filtered,days,today);
+  const showWeekend=weekends || days.slice(5).includes(today) || days.slice(5).some(day=>columns[day].length>0);
+  const boardDays=showWeekend?days:days.slice(0,5);
+  const selected=selection.filter(id=>own.some(t=>t.id===id));
+  function changeOwner(id){setOwner(id);setSelection([]);setDestination('');setError('');const m=eligible.find(x=>x.id===id)||currentUser;setWeek(mondayOf(userLocalClock(new Date(now),m.timezone_name).dayKey));}
+  function toggle(ids){setSelection(prev=>ids.every(id=>prev.includes(id))?prev.filter(id=>!ids.includes(id)):[...new Set([...prev,...ids])]);}
+  async function move(ids,day){
+    if(lock.current||!ids.length)return;
+    const rows=own.filter(t=>ids.includes(t.id)); if(rows.length!==ids.length)return;
+    const late=day&&rows.filter(t=>index.get(t.id)?.dueDate && index.get(t.id).dueDate<day);
+    if(late?.length&&!window.confirm(`${late.length} task(s) would be planned after their deadline. Continue?`))return;
+    lock.current=true;setBusy(true);setError('');const token=getToken();
+    try {const updated=await api.moveWorkweek({task_ids:ids,execution_date:day||null,expected_owner_id:member.id});
+      if(!alive.current||token!==getToken())return;
+      updated.forEach(onTaskUpdate);setSelection(prev=>prev.filter(id=>!ids.includes(id)));setDestination('');
+      try{await onRefreshTasks();}catch{if(alive.current)setError('Plan saved. Refresh to confirm the latest tasks.');}
+    }catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not move work. Refresh and retry.');}
+    finally{lock.current=false;if(alive.current)setBusy(false);}
+  }
+  function startDrag(e,ids){if(busy){e.preventDefault();return;}drag.current=ids;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',ids.join(','));}
+  function drop(e,day){e.preventDefault();setDragOver('');const ids=drag.current;drag.current=[];if(ids.length)move(ids,day);}
+  const dropProps=day=>({onDragOver:e=>{if(drag.current.length&&!busy){e.preventDefault();e.dataTransfer.dropEffect='move';setDragOver(day||'available');}},onDragLeave:e=>{if(!e.currentTarget.contains(e.relatedTarget))setDragOver('');},onDrop:e=>drop(e,day)});
+  function taskRow(t){const parent=index.get(t.id);return <div className="ww-task" key={t.id} draggable={!busy} onDragStart={e=>startDrag(e,selected.includes(t.id)?selected:[t.id])} onDragEnd={()=>{drag.current=[];setDragOver('');}}><GripVertical size={14} aria-hidden="true"/><input type="checkbox" aria-label={`Select ${t.name}`} checked={selected.includes(t.id)} onChange={()=>toggle([t.id])} disabled={busy}/><div className="ww-task-text"><div>{t.name}</div>{t.bank_account_name&&<small>{t.bank_account_name}</small>}{parent?.dueDate&&<small className={parent.dueDate<today?'ww-risk':''}>Due {dateLabel(parent.dueDate)}</small>}{t.execution_date&&t.execution_date<today&&<small className="ww-risk">Missed {dateLabel(t.execution_date)}</small>}</div></div>}
+  function groups(rows){return groupQueuedTasks(rows,index).sort((a,b)=>a.name.localeCompare(b.name)).map(g=><details className="ww-client" key={g.key} open={query.trim()?true:undefined}><summary><span>{g.name}</span><small>{g.items.length}</small></summary>{g.work.map(w=><details className="ww-work" key={w.key} open={query.trim()?true:undefined}><summary draggable={!busy} onDragStart={e=>startDrag(e,w.items.map(t=>t.id))} onDragEnd={()=>{drag.current=[];setDragOver('');}}><GripVertical size={13}/><span>{w.name}</span><small>{w.items.length}</small></summary><button type="button" className="ww-select-work" disabled={busy} onClick={()=>toggle(w.items.map(t=>t.id))}>Select / clear work item</button>{w.items.map(taskRow)}</details>)}{g.independent.map(taskRow)}</details>);}
+  function lane(day,title,rows){return <section key={day||'available'} className={`ww-lane ${dragOver===(day||'available')?'ww-drop':''} ${day===today?'ww-today':''}`} {...dropProps(day)}><div className="ww-lane-head"><strong>{title}</strong><small>{rows.length} tasks</small></div>{day&&<small className="ww-day-date">{dateLabel(day)}{day===today?' · Today':''}</small>}{groups(rows)}{!rows.length&&<div className="ww-empty">Drop work here</div>}</section>}
+  return <div className="cb-page ww-page"><div className="cb-page-head"><div><div className="cb-page-title cb-serif">Workweek</div><div className="cb-page-sub">Plan your work. Your Dashboard shows today's tasks and unplanned released work.</div></div></div>
+  <div className="ww-toolbar"><div className="ww-week-nav"><button className="cb-btn" aria-label="Previous week" onClick={()=>setWeek(shiftDay(week,-7))}><ChevronLeft size={17}/></button><strong>{dateLabel(days[0])} - {dateLabel(days[6],{day:'numeric',month:'short',year:'numeric'})}</strong><button className="cb-btn" aria-label="Next week" onClick={()=>setWeek(shiftDay(week,7))}><ChevronRight size={17}/></button><button className="cb-btn" onClick={()=>setWeek(mondayOf(today))}><Calendar size={14}/> This week</button></div>{isAdmin&&eligible.length>0&&<select className="ww-input" aria-label="Employee" value={member.id} disabled={busy} onChange={e=>changeOwner(e.target.value)}><option value={currentUser.id}>My work</option>{eligible.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>}<div className="ww-search"><Search size={15}/><input aria-label="Search work" placeholder="Search client or task" value={query} onChange={e=>setQuery(e.target.value)}/></div></div>
+  {error&&<div role="alert" className="ww-error">{error}</div>}
+  <div className="ww-bulk"><label className="ww-weekends"><input type="checkbox" checked={showWeekend} disabled={showWeekend&&!weekends} onChange={e=>setWeekends(e.target.checked)}/> Weekends</label><span>{selected.length?`${selected.length} selected`:'Select tasks or drag work into a day.'}</span>{selected.length>0&&<><select className="ww-input" aria-label="Move selected tasks" value={destination} onChange={e=>setDestination(e.target.value)}><option value="">Move to...</option><option value="unplanned">Available work</option>{days.map(d=><option key={d} value={d}>{dateLabel(d,{weekday:'short',day:'numeric',month:'short'})}</option>)}</select><button className="cb-btn cb-btn-primary" disabled={busy||!destination} onClick={()=>move(selected,destination==='unplanned'?null:destination)}>Move</button><button className="cb-btn" disabled={busy} onClick={()=>setSelection([])}>Clear</button></>}</div>
+  <div className="ww-layout"><aside className="ww-backlog">{lane(null,'Available work',available)}{missed.length>0&&<section className="ww-lane"><div className="ww-lane-head"><strong className="ww-risk">Missed planned work</strong><small>{missed.length}</small></div>{groups(missed)}</section>}{elsewhere.length>0&&<section className="ww-lane"><div className="ww-lane-head"><strong>Other planned dates</strong><small>{elsewhere.length}</small></div>{groups(elsewhere)}</section>}</aside><div className="ww-calendar" style={{"--ww-days":boardDays.length}}>{boardDays.map(d=>lane(d,dateLabel(d,{weekday:'long'}),columns[d]||[]))}</div></div>
+  <div className="ww-footnote">Started tasks remain in In Progress. Moving work changes only its planned day, never the deadline or recorded time.</div></div>;
+}
