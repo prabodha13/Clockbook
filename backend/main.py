@@ -625,6 +625,8 @@ def run_startup_migrations():
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN execution_date DATE"))
             if "plan_for_later" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN plan_for_later BOOLEAN NOT NULL DEFAULT FALSE"))
+            if "last_missed_plan_date" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN last_missed_plan_date DATE"))
             if "helped_member_id" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN helped_member_id VARCHAR"))
             if "bank_account_id" not in existing_task_columns:
@@ -5709,15 +5711,14 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
 def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Atomically move queued tasks without changing their timer or Planner records."""
     target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
-    if payload.execution_date is None:
-        raise HTTPException(400, "Planned work must be rescheduled to today or a future date")
     if payload.execution_date and not (date(1900, 1, 1) <= payload.execution_date <= date(2100, 12, 31)):
         raise HTTPException(400, "Choose a date between 1900 and 2100")
     try:
         planning_zone = ZoneInfo((target.timezone_name or "UTC").strip())
     except (ZoneInfoNotFoundError, ValueError):
         planning_zone = timezone.utc
-    if payload.execution_date and payload.execution_date < datetime.now(planning_zone).date():
+    today = datetime.now(planning_zone).date()
+    if payload.execution_date and payload.execution_date < today:
         raise HTTPException(400, "Work can only be planned for today or a future date")
     if len(set(payload.task_ids)) != len(payload.task_ids):
         raise HTTPException(400, "Duplicate task selection")
@@ -5732,12 +5733,16 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
         rows.append(task)
     for task in rows:
         previous = task.execution_date
-        if previous == payload.execution_date:
+        pending = payload.execution_date is None
+        if previous == payload.execution_date and task.plan_for_later == pending:
             continue
+        if previous and previous < today:
+            task.last_missed_plan_date = max(filter(None, (task.last_missed_plan_date, previous)))
         task.execution_date = payload.execution_date
-        task.plan_for_later = False  # The requested planning step has now been completed.
+        task.plan_for_later = pending
         db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
-            changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None}))
+            changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None,
+                     "missed_plan_date": task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None}))
     db.commit()
     for task in rows:
         db.refresh(task)

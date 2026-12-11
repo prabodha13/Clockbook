@@ -502,6 +502,7 @@ class TaskOut(BaseModel):
     submitted_pod_id: Optional[str] = None
     execution_date: Optional[date] = None
     plan_for_later: bool = False
+    last_missed_plan_date: Optional[date] = None
     last_heartbeat_at: Optional[datetime] = None
 
     @field_serializer("created_at", "submitted_at", "last_heartbeat_at")
@@ -515,7 +516,7 @@ class TaskOut(BaseModel):
 
 class WorkweekMove(BaseModel):
     task_ids: List[str] = Field(min_length=1, max_length=200)
-    execution_date: Optional[date] = None
+    execution_date: Optional[date]  # Explicit null returns work to the backlog.
     expected_owner_id: str = Field(min_length=1, max_length=128)
 
 
