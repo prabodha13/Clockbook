@@ -96,3 +96,13 @@
 .planner-dialog .planner-bulk-footer{padding:12px 22px}
 @media(max-width:900px){.planner-dialog{width:calc(100vw - 24px);max-height:calc(100dvh - 24px)}.planner-dialog-header,.planner-dialog-body,.planner-dialog-footer,.planner-dialog .planner-bulk-footer,.planner-steps{padding-left:14px;padding-right:14px}.planner-dialog-message{margin-left:14px;margin-right:14px}}
 @media(max-width:520px){.planner-dialog{width:100vw;max-height:100dvh;height:100dvh;border:0;border-radius:0}.planner-dialog-header{padding-top:12px;padding-bottom:12px}.planner-dialog-header h3{font-size:18px}.planner-dialog-body{padding-top:12px;padding-bottom:12px}.planner-steps{gap:6px;font-size:12px}.planner-dialog .planner-bulk-footer{align-items:stretch}.planner-modal-buttons{width:100%}}
+
+/* Portal-based dialogs escape page clipping; align preset help below its control. */
+dialog.planner-dialog{position:fixed;inset:0;margin:auto;box-sizing:border-box}
+dialog.planner-dialog:not([open]){display:none}
+dialog.planner-dialog[open]{display:flex;flex-direction:column}
+.planner-preset-intro{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-items:start;padding:0 0 14px}
+.planner-preset-intro>.planner-field{width:min(100%,440px);min-width:0}
+.planner-preset-intro>small{padding:0;line-height:1.45;max-width:78ch}
+.planner-danger-action{color:#a33b36}
+.planner-danger-action:hover{border-color:#a33b36}

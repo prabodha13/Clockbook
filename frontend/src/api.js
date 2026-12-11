@@ -73,6 +73,8 @@ export const api = {
   createPlannerPreset: payload => request('/planner/presets',{method:'POST',body:JSON.stringify(payload)}),
   editPlannerPreset: (id,version,payload) => request(`/planner/presets/${encodeURIComponent(id)}?version=${version}`,{method:'PUT',body:JSON.stringify(payload)}),
   archivePlannerPreset: (id,version,archived) => request(`/planner/presets/${encodeURIComponent(id)}?version=${version}&archived=${archived}`,{method:'PATCH'}),
+  deletePlannerPreset: (id,version) => request(`/planner/presets/${encodeURIComponent(id)}?version=${version}`,{method:'DELETE'}),
+  deletePlanner: (id,version,removeUnused=false) => request(`/planner/${encodeURIComponent(id)}?version=${version}&remove_unused=${removeUnused}`,{method:'DELETE'}),
   createPlannerBulk: plans => request('/planner/bulk',{method:'POST',body:JSON.stringify({plans})}),
   restartPlanner: (id,version,payload) => request(`/planner/${encodeURIComponent(id)}/restart?version=${version}`,{method:'POST',body:JSON.stringify(payload)}),
   duplicatePlanner: (id,version,payload) => request(`/planner/${encodeURIComponent(id)}/duplicate?version=${version}`,{method:'POST',body:JSON.stringify(payload)}),
