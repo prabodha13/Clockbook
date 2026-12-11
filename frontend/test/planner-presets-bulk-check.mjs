@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {reusableSpec,instantiatePreset,restartDate,scheduleMatches,bulkDraft,expandBankSlots,bulkIssues,matchesWords} from '../src/plannerPresets.js';
+let count=0;function eq(a,b){assert.deepEqual(a,b);count++}function ok(v){assert.ok(v);count++}
+const bank=(id,owner='a')=>({name:'Bank rec',template_task_id:'tt-bank',bank_account_id:id,owner_id:owner,role:'Bookkeeper',task_type:'Bookkeeping',hours:3});
+const base={name:'Bookkeeping - {{period}}',client_id:'client1',start_date:'2026-12-01',end_date:'2028-01-01',due_days:15,frequency:'monthly',period:'previous',period_unit:'months',period_months:1,period_count:1,interval:1,unit:'days',anchor_day:1,past_policy:'catch_up',template_id:'book',slots:[bank('a1'),bank('a2'),{name:'Queries',owner_id:'b',role:'',task_type:'',hours:2,bank_account_id:null}]};
+const preset=reusableSpec(base);eq(preset.slots.length,2);eq(preset.slots[0].template_task_id,'tt-bank');eq(preset.frequency,'monthly');eq(preset.due_days,15);eq(preset.template_id,'book');
+for(const k of ['client_id','start_date','end_date','past_policy','anchor_day'])ok(!Object.hasOwn(preset,k));
+for(const slot of preset.slots)for(const k of ['owner_id','bank_account_id','hours'])ok(!Object.hasOwn(slot,k));
+const generic=reusableSpec(base,false);eq(generic.slots,[]);eq(generic.template_id,null);
+const blank={client_id:'',start_date:'2027-01-10',end_date:null,past_policy:'upcoming',slots:[{name:'',owner_id:'u'}]};
+const used=instantiatePreset(preset,blank,'u');eq(used.client_id,'');eq(used.start_date,'2027-01-10');eq(used.past_policy,'upcoming');eq(used.end_date,null);ok(used.slots.every(s=>s.owner_id==='u'&&s.bank_account_id===null&&s.hours===0));eq(instantiatePreset(generic,blank,'u').slots,blank.slots);
+const permitted=(id,c)=>id==='a'||(id==='b'&&c==='client1');const requires=s=>s.template_task_id==='tt-bank';const banks=[{id:'b1'},{id:'b2'},{id:'b3'}];
+const draft=bulkDraft(base,'client2',permitted,banks,requires);eq(draft.client_id,'client2');eq(draft.anchor_day,null);eq(draft.slots.length,2);eq(draft.slots[0].bank_account_id,null);eq(draft.slots[1].owner_id,'');ok(draft.slots.every(s=>s.hours===0));eq(base.slots.length,3);eq(base.slots[0].bank_account_id,'a1');
+const single=bulkDraft(base,'client1',permitted,[banks[0]],requires);eq(single.slots[0].bank_account_id,'b1');eq(bulkIssues(single,permitted,[banks[0]],requires),[]);
+const expanded=expandBankSlots(draft,banks,requires);eq(expanded.slots.filter(requires).map(s=>s.bank_account_id),['b1','b2','b3']);eq(expanded.slots.length,4);ok(bulkIssues(expanded,permitted,banks,requires).includes('Select an eligible assignee'));
+const resolved={...expanded,slots:expanded.slots.map(s=>({...s,owner_id:'a'}))};eq(bulkIssues(resolved,permitted,banks,requires),[]);
+const duplicate={...resolved,slots:[...resolved.slots,resolved.slots[0]]};ok(bulkIssues(duplicate,permitted,banks,requires).includes('Duplicate template task or bank account'));
+const wrong={...resolved,slots:resolved.slots.map((s,i)=>i===0?{...s,bank_account_id:'a1'}:s)};ok(bulkIssues(wrong,permitted,banks,requires).includes('Bank account unavailable'));
+const none=expandBankSlots(draft,[],requires);ok(bulkIssues(none,permitted,[],requires).includes('Select required bank accounts'));
+const preserved=expandBankSlots({...resolved,slots:resolved.slots.map(s=>s.bank_account_id==='b2'?{...s,owner_id:'b'}:s)},banks,requires);eq(preserved.slots.find(s=>s.bank_account_id==='b2').owner_id,'b');
+const ended={spec:base,last_generated_date:'2026-12-01',next_date:'2026-12-01'};eq(restartDate(ended,'2026-12-11'),'2027-01-01');eq(restartDate({...ended,next_date:'2027-01-01'},'2026-12-11'),'2027-01-01');eq(restartDate({...ended,next_date:'2027-01-01'},'2027-02-15'),'2027-03-01');
+eq(restartDate({spec:{...base,frequency:'once'},last_generated_date:'2026-12-01',next_date:'2026-12-01'},'2026-12-01'),'2026-12-02');
+eq(['active','paused','ended','archived'].filter(s=>scheduleMatches(s,'open')),['active','paused']);eq(['active','paused','ended','archived'].filter(s=>scheduleMatches(s,'all')),['active','paused','ended']);ok(scheduleMatches('archived','archived'));ok(matchesWords('aged du','Dublin - Aged payables'));ok(!matchesWords('aged xyz','Dublin - Aged payables'));
+console.log(`${count} preset, lifecycle and bulk-planning assertions passed`);
+
+const {scheduleLabel,groupSchedules}=await import('../src/plannerPresets.js');
+eq(scheduleLabel({name:'Bookkeeping - {{period}}',frequency:'monthly'}),'Monthly Bookkeeping');
+eq(scheduleLabel({name:'Bookkeeping - {{week}} - {{period_end}}',frequency:'weekly'}),'Weekly Bookkeeping');
+eq(scheduleLabel({name:'Monthly Bookkeeping - {{period}}',frequency:'monthly'}),'Monthly Bookkeeping');
+eq(scheduleLabel({name:'{{period}}',frequency:'annual'},'Accounts'),'Annual Accounts');
+const grouped=groupSchedules([{id:'1',spec:{client_id:'a'}},{id:'2',spec:{client_id:'b'}},{id:'3',spec:{client_id:'a'}}],()=> 'Same name');
+eq(grouped.map(g=>g.schedules.map(s=>s.id)),[['1','3'],['2']]);
+console.log('5 additional schedule grouping and display assertions passed');
