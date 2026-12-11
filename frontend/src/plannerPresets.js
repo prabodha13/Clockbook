@@ -1,9 +1,10 @@
 import {occurrencePreview} from './plannerPreview.js';
 // Only reusable settings enter a schedule template. Client, assignee, account,
-// first release date, end date, and stored hours are deliberately omitted.
+// end date, and stored hours are deliberately omitted. The example release date is reusable.
 const patternKeys=['name','due_days','frequency','interval','unit','period','period_months','period_unit','period_count','template_id'];
 export function reusableSpec(plan,includeTasks=true){
  const spec=Object.fromEntries(patternKeys.filter(k=>plan[k]!==undefined).map(k=>[k,plan[k]]));
+ spec.example_release_date=plan.start_date||plan.example_release_date||null;
  const seen=new Set();
  spec.slots=includeTasks?(plan.slots||[]).filter(s=>{
   if(s.template_task_id){if(seen.has(s.template_task_id))return false;seen.add(s.template_task_id);return true;}
@@ -13,7 +14,8 @@ export function reusableSpec(plan,includeTasks=true){
  return spec;
 }
 export function instantiatePreset(spec,blank,owner){
- return {...blank,...reusableSpec(spec),slots:spec.slots?.length?reusableSpec(spec).slots.map(s=>({...s,owner_id:owner,bank_account_id:null,hours:0})):blank.slots};
+ const {example_release_date,...pattern}=reusableSpec(spec);
+ return {...blank,...pattern,start_date:example_release_date||blank.start_date,slots:spec.slots?.length?reusableSpec(spec).slots.map(s=>({...s,owner_id:owner,bank_account_id:null,hours:0})):blank.slots};
 }
 export function restartDate(schedule,today){
  // Advance along the original recurrence rather than recreating a released

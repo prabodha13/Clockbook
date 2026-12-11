@@ -118,3 +118,6 @@ dialog.planner-dialog[open]{display:flex;flex-direction:column}
 .planner-preset-menu-panel>button:hover,.planner-preset-menu-panel>button:focus-visible{background:var(--paper,#eef1ef)}
 .planner-preset-menu-panel>button.planner-danger-action{color:#a33b36;border-top:1px solid var(--line,#dbdfd5);border-radius:0 0 4px 4px}
 @media(max-width:650px){.planner-preset-actions{justify-content:flex-start;max-width:100%}}
+
+/* Separate the presets heading from the first list entry. */
+.planner-presets-heading{border-bottom:1px solid var(--line,#dbdfd5);padding-bottom:14px;margin-bottom:8px}
