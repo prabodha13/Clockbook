@@ -27,18 +27,21 @@ def test_presets_generic_scope_and_snapshot(setup_correction):
     archive=endpoint('/api/planner/presets/{pid}','PATCH')
     p=plan(client,staff,start_date=planner.local_today(sa)+timedelta(days=10))
     payload=payload_for(p,include_tasks=False)
+    payload.spec.example_release_date=date(2026,12,1)
     for actor in (staff,admin):
         with pytest.raises(HTTPException) as err: create(payload,actor,db)
         assert err.value.status_code==403
     saved=create(payload,sa,db)
     assert saved['spec']['slots']==[]
+    assert saved['spec']['example_release_date']=='2026-12-01'
     assert not {'client_id','owner_id','start_date','end_date','past_policy','anchor_day'}.intersection(saved['spec'])
     assert listing(staff,db)[0]['id']==saved['id']
     # A normal schedule created from the reusable settings is independent.
     scheduled=endpoint('/api/planner','POST')(p,admin,db)
-    modified=payload_for(p); modified.spec.due_days=20
+    modified=payload_for(p); modified.spec.due_days=20; modified.spec.example_release_date=date(2026,12,15)
     changed=edit(saved['id'],modified,saved['version'],sa,db)
     assert changed['spec']['due_days']==20
+    assert changed['spec']['example_release_date']=='2026-12-15'
     assert db.get(models.PlannerSchedule,scheduled['id']).spec['due_days']==5
     assert not {'owner_id','bank_account_id','hours'}.intersection(changed['spec']['slots'][0])
     with pytest.raises(HTTPException) as err: create(payload_for(p,'MONTHLY BOOKKEEPING'),sa,db)
