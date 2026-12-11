@@ -5707,6 +5707,8 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
 def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Atomically move queued tasks without changing their timer or Planner records."""
     target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
+    if payload.execution_date is None:
+        raise HTTPException(400, "Planned work must be rescheduled to today or a future date")
     if payload.execution_date and not (date(1900, 1, 1) <= payload.execution_date <= date(2100, 12, 31)):
         raise HTTPException(400, "Choose a date between 1900 and 2100")
     try:
@@ -5722,9 +5724,9 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
         task = _get_task_for_update(db, task_id)
         _require_task_in_scope(current_member, task, db)
         if task.owner_id != target.id:
-            raise HTTPException(409, "Task assignment changed; refresh Workweek")
+            raise HTTPException(409, "Task assignment changed; refresh Planner")
         if task.status != "todo" or task.submitted_at or task.submitted_by_id or any(not seg.get("end") for seg in (task.segments or [])):
-            raise HTTPException(409, "Only queued tasks can be planned; refresh Workweek")
+            raise HTTPException(409, "Only queued tasks can be planned; refresh Planner")
         rows.append(task)
     for task in rows:
         previous = task.execution_date
@@ -6992,8 +6994,13 @@ def delete_task(task_id: str, current_member: models.Member = Depends(get_curren
 
     # Planner-generated work with recorded time must not be discarded as unused work.
     # Keep ordinary task deletion rules unchanged outside Planner.
-    if planner.has_time_history(db, task) and planner.is_planner_task(db, task):
-        raise HTTPException(409, "This planned task has recorded time or time history and cannot be deleted. Retain it for reporting.")
+    _require_task_in_scope(current_member, task, db)
+    if planner.is_planner_task(db, task):
+        if not is_admin_or_above(current_member.role):
+            raise HTTPException(403, "Only an authorised admin can delete automatically generated work")
+        if (task.status in ("running", "paused", "submitted") or task.submitted_at or task.submitted_by_id
+                or task.pushed_to_karbon or planner.has_time_history(db, task)):
+            raise HTTPException(409, "This automatically generated task has activity or time history and cannot be deleted. Retain it for reporting.")
 
     # Timer-start diagnostics deliberately reference the task that was started. These rows
     # are operational diagnostics rather than submitted time, so remove them with an
