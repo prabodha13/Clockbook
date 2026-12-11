@@ -16,7 +16,7 @@ def test_delete_schedule_permissions_and_version(setup_correction):
     db,staff,admin,sa,client,new,other,*_=setup_correction
     create=endpoint('/api/planner','POST'); delete=endpoint('/api/planner/{sid}','DELETE')
     p=plan(client,staff,start_date=planner.local_today(staff)+timedelta(days=5))
-    s=create(p,staff,db)
+    s=create(p,admin,db)
     for actor,version,code in [(staff,s['version'],403),(admin,s['version']+1,409)]:
         with pytest.raises(HTTPException) as e: delete(s['id'],version,True,actor,db)
         assert e.value.status_code==code
@@ -75,7 +75,7 @@ def test_preset_use_and_delete(setup_correction):
         assert e.value.status_code==403
     assert delete(preset['id'],preset['version'],sa,db)['deleted']
     used=create(payload_for(p),sa,db)
-    p.schedule_template_id=used['id']; schedule=endpoint('/api/planner','POST')(p,staff,db)
+    p.schedule_template_id=used['id']; schedule=endpoint('/api/planner','POST')(p,admin,db)
     record=db.get(models.PlannerScheduleTemplate,used['id']); assert record.used
     with pytest.raises(HTTPException) as e: delete(record.id,record.version,sa,db)
     assert e.value.status_code==409

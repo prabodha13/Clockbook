@@ -166,7 +166,7 @@ def test_deleted_unused_planner_work_hidden_without_recreation(setup_correction)
     b.adjusted_seconds=120;db.commit()
     with pytest.raises(HTTPException) as err: main.delete_task(b_id,admin,db)
     assert err.value.status_code==409
-    main.delete_task(a_id,staff,db)
+    main.delete_task(a_id,admin,db)
     visible=endpoint('/api/planner','GET')(staff,db)['work_items']
     assert len(visible)==1 and [t['task_id'] for t in visible[0]['tasks']]==[b_id]
     # A second entirely unused occurrence is removed from display, not from the ledger.
@@ -174,11 +174,12 @@ def test_deleted_unused_planner_work_hidden_without_recreation(setup_correction)
     second=endpoint('/api/planner','POST')(p2,admin,db)
     planner.run_due(main);db.expire_all()
     w2=db.query(models.PlannerWorkItem).filter_by(schedule_id=second['id']).one()
-    main.delete_task(w2.task_links[0]['task_id'],staff,db)
+    main.delete_task(w2.task_links[0]['task_id'],admin,db)
     assert {w['id'] for w in endpoint('/api/planner','GET')(staff,db)['work_items']}=={work.id}
     assert db.get(models.PlannerWorkItem,w2.id) is not None
     planner.run_due(main);db.expire_all()
     assert db.query(models.PlannerWorkItem).filter_by(schedule_id=second['id']).count()==1
     assert db.get(models.TaskInstance,w2.task_links[0]['task_id']) is None
     compact=endpoint('/api/planner','GET')(staff,db,include_work=False)
-    assert compact['work_items']==[] and len(compact['schedules'])==2
+    assert compact['work_items']==[] and compact['schedules']==[]
+    assert len(endpoint('/api/planner','GET')(admin,db,include_work=False)['schedules'])==2
