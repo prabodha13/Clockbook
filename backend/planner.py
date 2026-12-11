@@ -58,6 +58,7 @@ class PresetSlot(BaseModel):
 
 class PresetSpec(SchedulePattern):
     model_config = ConfigDict(extra='forbid')
+    example_release_date: date | None = None
     slots: list[PresetSlot] = Field(default_factory=list, max_length=100)
 
 
@@ -332,8 +333,10 @@ def validate_preset(db, actor, payload, core):
     if not name or len(name.casefold()) > 160:
         raise HTTPException(400, 'Enter a valid schedule template name')
     spec = payload.spec
-    sample = Plan(**spec.model_dump(exclude={'slots'}), client_id='preview',
-                  start_date=local_today(actor), slots=[Slot(**s.model_dump(), owner_id=actor.id) for s in spec.slots] or [Slot(name='Example task',owner_id=actor.id)])
+    if spec.example_release_date and not 1901 <= spec.example_release_date.year <= 2098:
+        raise HTTPException(400, 'Invalid example release date')
+    sample = Plan(**spec.model_dump(exclude={'slots', 'example_release_date'}), client_id='preview',
+                  start_date=spec.example_release_date or local_today(actor), slots=[Slot(**s.model_dump(), owner_id=actor.id) for s in spec.slots] or [Slot(name='Example task',owner_id=actor.id)])
     render(sample.name, sample.start_date, sample, 'Example client')
     tpl = db.get(models.Template, spec.template_id) if spec.template_id else None
     if spec.template_id and (not tpl or tpl.tenant_id != actor.tenant_id):
