@@ -5709,6 +5709,12 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
     target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
     if payload.execution_date and not (date(1900, 1, 1) <= payload.execution_date <= date(2100, 12, 31)):
         raise HTTPException(400, "Choose a date between 1900 and 2100")
+    try:
+        planning_zone = ZoneInfo((target.timezone_name or "UTC").strip())
+    except (ZoneInfoNotFoundError, ValueError):
+        planning_zone = timezone.utc
+    if payload.execution_date and payload.execution_date < datetime.now(planning_zone).date():
+        raise HTTPException(400, "Work can only be planned for today or a future date")
     if len(set(payload.task_ids)) != len(payload.task_ids):
         raise HTTPException(400, "Duplicate task selection")
     rows = []
