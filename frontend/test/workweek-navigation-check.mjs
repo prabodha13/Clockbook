@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {relativeWeekLabel, planningDestinations} from '../src/workweekDates.js';
+const today='2026-12-11';
+for (const [day,label] of [['2026-11-23','2 weeks ago'],['2026-12-01','Last week'],['2026-12-11','This week'],['2026-12-14','Next week'],['2026-12-21','In 2 weeks'],['2027-01-04','In 4 weeks']]) assert.equal(relativeWeekLabel(day,today),label);
+assert.equal(relativeWeekLabel('2026-12-28','2027-01-01'),'This week');
+assert.equal(relativeWeekLabel('2027-01-04','2027-01-01'),'Next week');
+assert.equal(relativeWeekLabel('2026-12-14','2026-12-14'),'This week');
+assert.equal(relativeWeekLabel('2026-12-07','2026-12-14'),'Last week');
+const current=planningDestinations('2026-12-07',today);
+assert.deepEqual(current.current,['2026-12-11','2026-12-12','2026-12-13']);
+assert.equal(current.next[0],'2026-12-14');
+assert.equal(current.next.length,7);
+assert.equal(planningDestinations('2026-12-14',today).next.length,0);
+assert.equal(planningDestinations('2026-11-30',today).current.length,0);
+assert.equal(planningDestinations('2026-11-30',today).next.length,7);
+console.log('16 week navigation and destination assertions passed');
