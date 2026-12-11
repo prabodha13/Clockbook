@@ -106,3 +106,15 @@ dialog.planner-dialog[open]{display:flex;flex-direction:column}
 .planner-preset-intro>small{padding:0;line-height:1.45;max-width:78ch}
 .planner-danger-action{color:#a33b36}
 .planner-danger-action:hover{border-color:#a33b36}
+
+/* Automation preset actions only; keep the existing schedule and dialog layouts. */
+.planner-preset-row>div:first-child{flex:1 1 280px;min-width:0;overflow-wrap:anywhere}
+.planner-preset-actions{margin:0;align-items:center}
+.planner-preset-actions>button,.planner-preset-menu-trigger{min-height:32px}
+.planner-preset-menu{position:relative;flex:none}
+.planner-preset-menu-trigger{min-width:34px;font-size:20px;line-height:1}
+.planner-preset-menu-panel{position:absolute;right:0;top:calc(100% + 5px);z-index:30;min-width:132px;padding:4px;background:var(--surface,#fff);border:1px solid var(--line,#dbdfd5);border-radius:7px;box-shadow:0 5px 18px #14251b25}
+.planner-preset-menu-panel>button{display:block;width:100%;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
+.planner-preset-menu-panel>button:hover,.planner-preset-menu-panel>button:focus-visible{background:var(--paper,#eef1ef)}
+.planner-preset-menu-panel>button.planner-danger-action{color:#a33b36;border-top:1px solid var(--line,#dbdfd5);border-radius:0 0 4px 4px}
+@media(max-width:650px){.planner-preset-actions{justify-content:flex-start;max-width:100%}}
