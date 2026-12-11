@@ -50,3 +50,24 @@ def test_reassignment_releases_old_daily_plan(setup_correction):
     before=task.id
     moved=main.reassign_task(task.id,schemas.TaskReassign(owner_id=admin.id),admin,db)
     assert moved.id==before and moved.owner_id==admin.id and moved.execution_date is None and moved.segments==[]
+
+
+def test_past_date_rejected_and_missed_history_retained(setup_correction):
+    from datetime import datetime, timedelta, timezone
+    db,staff,admin,sa,client,*_=setup_correction
+    staff.timezone_name='UTC'
+    today=datetime.now(timezone.utc).date()
+    yesterday=today-timedelta(days=1)
+    task=make_task(db,staff,client,status='todo',segments=[],execution_date=yesterday)
+    db.commit()
+    for actor in (staff,admin):
+        with pytest.raises(HTTPException) as error:
+            main.move_workweek(payload(staff,[task],yesterday-timedelta(days=1)),actor,db)
+        assert error.value.status_code==400
+        db.rollback()
+        assert task.execution_date==yesterday
+    main.move_workweek(payload(staff,[task],today),admin,db)
+    assert task.execution_date==today
+    event=db.query(models.AuditEvent).filter_by(entity_id=task.id,action='workweek_move').one()
+    assert event.changes['old_date']==yesterday.isoformat()
+    assert event.changes['new_date']==today.isoformat()
