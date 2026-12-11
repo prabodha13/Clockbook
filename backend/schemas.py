@@ -501,6 +501,7 @@ class TaskOut(BaseModel):
     source_template_category: Optional[str] = Field(default=None, max_length=160)
     submitted_pod_id: Optional[str] = None
     execution_date: Optional[date] = None
+    plan_for_later: bool = False
     last_heartbeat_at: Optional[datetime] = None
 
     @field_serializer("created_at", "submitted_at", "last_heartbeat_at")
@@ -519,6 +520,7 @@ class WorkweekMove(BaseModel):
 
 
 class TaskCreate(BaseModel):
+    plan_for_later: Optional[bool] = None  # Explicit Dashboard choice only; omitted retains legacy behaviour.
     client_id: str = Field(default="", max_length=128)
     client_name: str = Field(default="", max_length=240)
     name: str = Field(min_length=1, max_length=240)

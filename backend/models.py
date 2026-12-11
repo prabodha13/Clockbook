@@ -1,7 +1,7 @@
 import uuid
 import secrets
 from datetime import datetime, date
-from sqlalchemy import Column, String, Boolean, DateTime, Date, ForeignKey, Integer, Float, JSON, Text, UniqueConstraint, Index, true
+from sqlalchemy import Column, String, Boolean, DateTime, Date, ForeignKey, Integer, Float, JSON, Text, UniqueConstraint, Index, true, false
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.declarative import declared_attr
 
@@ -466,6 +466,7 @@ class TaskInstance(TenantScopedMixin, Base):
     source_template_category = Column(String, nullable=True)
     submitted_pod_id = Column(String, nullable=True)
     execution_date = Column(Date, nullable=True)  # Workweek only; independent of release/deadline.
+    plan_for_later = Column(Boolean, nullable=False, default=False, server_default=false())
     last_heartbeat_at = Column(DateTime, nullable=True)
 
 

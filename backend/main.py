@@ -623,6 +623,8 @@ def run_startup_migrations():
         with engine.begin() as conn:
             if "execution_date" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN execution_date DATE"))
+            if "plan_for_later" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN plan_for_later BOOLEAN NOT NULL DEFAULT FALSE"))
             if "helped_member_id" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN helped_member_id VARCHAR"))
             if "bank_account_id" not in existing_task_columns:
@@ -5733,6 +5735,7 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
         if previous == payload.execution_date:
             continue
         task.execution_date = payload.execution_date
+        task.plan_for_later = False  # The requested planning step has now been completed.
         db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
             changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None}))
     db.commit()
@@ -5808,7 +5811,16 @@ def _submitted_task_visible_to_admin_pod(task: models.TaskInstance, current_memb
 
 @app.post("/api/tasks", response_model=schemas.TaskOut, status_code=201)
 def create_task(payload: schemas.TaskCreate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    return _create_task_record(payload, current_member, db, commit=True)
+    if payload.plan_for_later is None:
+        return _create_task_record(payload, current_member, db, commit=True)
+    task = _create_task_record(payload, current_member, db, commit=False)
+    task.plan_for_later = payload.plan_for_later
+    if not payload.plan_for_later:
+        owner = current_member if task.owner_id == current_member.id else _require_member_in_scope(current_member, task.owner_id, db)
+        task.execution_date = _utc_naive_to_local(datetime.utcnow(), owner).date()
+    db.commit()
+    db.refresh(task)
+    return task
 
 
 def _create_task_record(payload: schemas.TaskCreate, current_member: models.Member, db: Session, *, commit: bool):
