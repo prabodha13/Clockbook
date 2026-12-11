@@ -1183,7 +1183,7 @@ function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canV
   const items = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "workweek", label: "Planner", icon: CalendarIcon },
-    { id: "planner", label: "Automations", icon: CalendarIcon },
+    ...(isAdmin ? [{ id: "planner", label: "Automations", icon: CalendarIcon }] : []),
     { id: "templates", label: "Templates", icon: ListTree },
     { id: "clients", label: "Clients", icon: Building2 },
     { id: "calendar", label: "Calendar", icon: CalendarIcon },
@@ -13234,6 +13234,7 @@ export default function App() {
     setSuperAdminViewMode(mode);
     try { localStorage.setItem("clockbook_super_admin_view_mode", mode); } catch (err) {}
     if (mode !== "super_admin" && view === "reports") setView("dashboard");
+    if (mode === "member" && view === "planner") setView("dashboard");
   }
 
   function changeDemoAdminPermissions(permissions) {
@@ -15147,7 +15148,7 @@ export default function App() {
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
             {view === "workweek" && <Workweek periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
-            {view === "planner" && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
+            {view === "planner" && isAdmin && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
             {view === "templates" && (
               <Templates
                 templates={templates} isAdmin={isAdmin} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
