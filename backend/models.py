@@ -561,3 +561,15 @@ class PlannerWorkItem(TenantScopedMixin, Base):
     period_start = Column(Date, nullable=False)
     period_end = Column(Date, nullable=False)
     task_links = Column(JSON, nullable=False, default=list)
+
+
+class PlannerScheduleTemplate(TenantScopedMixin, VersionedMixin, Base):
+    """Reusable schedule configuration, with no client or assignment data."""
+    __tablename__ = 'planner_schedule_templates'
+    __table_args__ = (UniqueConstraint('tenant_id', 'name_key', name='uq_planner_schedule_template_name'),)
+    id = Column(String, primary_key=True, default=lambda: gen_id('plan_tpl'))
+    name = Column(String(160), nullable=False)
+    name_key = Column(String(160), nullable=False)
+    creator_id = Column(String, nullable=False)
+    spec = Column(JSON, nullable=False)
+    archived = Column(Boolean, nullable=False, default=False)

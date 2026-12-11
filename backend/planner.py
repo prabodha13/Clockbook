@@ -5,9 +5,9 @@ import threading
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from typing import Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from fastapi import HTTPException, Depends
-from sqlalchemy import text
+from sqlalchemy import text, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.exc import StaleDataError
 import models
@@ -25,10 +25,8 @@ class Slot(BaseModel):
     hours: float = Field(default=0, ge=0, le=10000, allow_inf_nan=False)
 
 
-class Plan(BaseModel):
+class SchedulePattern(BaseModel):
     name: str = Field(min_length=1, max_length=240)
-    client_id: str = Field(min_length=1, max_length=128)
-    start_date: date
     due_days: int = Field(default=0, ge=0, le=730)
     frequency: Literal['once','daily','weekly','fortnightly','monthly','bi_monthly','quarterly','half_yearly','annual','custom'] = 'once'
     interval: int = Field(default=1, ge=1, le=365)
@@ -37,11 +35,40 @@ class Plan(BaseModel):
     period_months: int = Field(default=1, ge=1, le=12)
     period_unit: Literal['months','weeks','days'] = 'months'
     period_count: int = Field(default=1, ge=1, le=366)
+    template_id: str | None = None
+
+
+class Plan(SchedulePattern):
+    client_id: str = Field(min_length=1, max_length=128)
+    start_date: date
     past_policy: Literal['upcoming','catch_up'] = 'upcoming'
     anchor_day: int | None = Field(default=None, ge=1, le=31)
     end_date: date | None = None
-    template_id: str | None = None
     slots: list[Slot] = Field(min_length=1, max_length=100)
+
+
+class PresetSlot(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(default='', max_length=240)
+    template_task_id: str | None = None
+    role: str = Field(default='', max_length=160)
+    task_type: str = Field(default='', max_length=160)
+
+
+class PresetSpec(SchedulePattern):
+    model_config = ConfigDict(extra='forbid')
+    slots: list[PresetSlot] = Field(default_factory=list, max_length=100)
+
+
+class PresetInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=160)
+    spec: PresetSpec
+
+
+class BulkPlans(BaseModel):
+    plans: list[Plan] = Field(min_length=2, max_length=50)
+
 
 
 def add_months(d, n, anchor=None):
@@ -245,32 +272,233 @@ def expanded_links(db, initial):
     return result
 
 
+def is_planner_task(db, task):
+    """Recognise original and reassigned tasks, including changed client IDs."""
+    ids = {task.id}
+    current = task.id
+    while True:
+        previous = db.query(models.AuditEvent.entity_id).filter(
+            models.AuditEvent.tenant_id == task.tenant_id,
+            models.AuditEvent.entity_type == 'TaskInstance',
+            models.AuditEvent.action == 'task_reassignment_split',
+            models.AuditEvent.changes['new_task_id'].as_string() == current,
+        ).first()
+        if not previous or not previous[0] or previous[0] in ids:
+            break
+        current = previous[0]
+        ids.add(current)
+    for (links,) in db.query(models.PlannerWorkItem.task_links).filter_by(tenant_id=task.tenant_id).yield_per(100):
+        if any(link.get('task_id') in ids for link in (links or [])):
+            return True
+    return False
+
+
+def has_time_history(db, task):
+    # Preserve even time reduced to zero, an open timer or an immutable recovery audit.
+    if task.segments or (task.adjusted_seconds or 0) != 0:
+        return True
+    return db.query(models.TimeIntegrityAuditEntry.id).filter_by(
+        tenant_id=task.tenant_id, task_id=task.id).first() is not None
+
+
+def can_manage_presets(actor):
+    # These are shared across the tenant, not owned by a particular pod.
+    return actor.role == 'super_admin' or (actor.role == 'admin' and not actor.pod_id)
+
+
+def require_preset_manager(actor):
+    if not can_manage_presets(actor):
+        raise HTTPException(403, 'Only unrestricted administrators can manage shared schedule templates')
+
+
+def validate_preset(db, actor, payload, core):
+    name = payload.name.strip()
+    if not name or len(name.casefold()) > 160:
+        raise HTTPException(400, 'Enter a valid schedule template name')
+    spec = payload.spec
+    sample = Plan(**spec.model_dump(exclude={'slots'}), client_id='preview',
+                  start_date=local_today(actor), slots=[Slot(**s.model_dump(), owner_id=actor.id) for s in spec.slots] or [Slot(name='Example task',owner_id=actor.id)])
+    render(sample.name, sample.start_date, sample, 'Example client')
+    tpl = db.get(models.Template, spec.template_id) if spec.template_id else None
+    if spec.template_id and (not tpl or tpl.tenant_id != actor.tenant_id):
+        raise HTTPException(400, 'Task template unavailable')
+    if tpl and not spec.slots:
+        raise HTTPException(400, 'Select at least one task for the linked task template, or use a generic schedule template')
+    seen = set()
+    for slot in spec.slots:
+        tt = db.get(models.TemplateTask, slot.template_task_id) if slot.template_task_id else None
+        if slot.template_task_id:
+            if not tpl or not tt or tt.tenant_id != actor.tenant_id or tt.template_id != tpl.id:
+                raise HTTPException(400, 'Invalid template task')
+            if tt.id in seen:
+                raise HTTPException(400, 'Keep one reusable row per template task; select client bank accounts when planning')
+            seen.add(tt.id)
+        else:
+            render(slot.name, sample.start_date, sample, 'Example client')
+        role = tt.role if tt else slot.role
+        typ = tt.task_type if tt else slot.task_type
+        core._validate_configured_role_and_task_type(db, role or '', typ or '')
+        if core._is_builtin_task_type_name(typ or ''):
+            raise HTTPException(400, 'Special activity types must use their existing workflow')
+    return name
+
+
+def serialize_preset(p):
+    return dict(id=p.id, name=p.name, version=p.version, spec=p.spec, archived=p.archived)
+
+
+def lock_schedule_creation(db, actor):
+    # Serialize new schedule creation, edits, and lifecycle changes per tenant on PG.
+    if db.bind.dialect.name == 'postgresql':
+        db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'), {'key': 'planner-create:' + actor.tenant_id})
+
+
+def plan_key(p):
+    # Duplicate check for bulk and restart: same client, named work and recurrence/period rules.
+    return (p.client_id, ' '.join(p.name.split()).casefold(), p.frequency,
+            p.interval if p.frequency == 'custom' else None,
+            p.unit if p.frequency == 'custom' else None, p.period, p.period_unit,
+            p.period_months if p.period_unit == 'months' else p.period_count)
+
+
+def period_is_unique(p):
+    # For one work item per accounting period, a shifted release day must not
+    # recreate the same period. Daily/weekly tasks intentionally sharing a
+    # longer accounting period continue to use their distinct release dates.
+    months={'monthly':1,'bi_monthly':2,'quarterly':3,'half_yearly':6,'annual':12}
+    days={'daily':1,'weekly':7,'fortnightly':14}
+    if p.frequency=='custom':
+        if p.unit=='months': return p.period_unit=='months' and p.interval>=p.period_months
+        interval_days=p.interval*(7 if p.unit=='weeks' else 1)
+    elif p.frequency in months:
+        return p.period_unit=='months' and months[p.frequency]>=p.period_months
+    elif p.frequency in days: interval_days=days[p.frequency]
+    else: return False
+    return p.period_unit in ('days','weeks') and interval_days>=p.period_count*(7 if p.period_unit=='weeks' else 1)
+
+
+def overlaps_history(db,actor,p,schedule_id,release_date):
+    q=db.query(models.PlannerWorkItem.id).filter_by(tenant_id=actor.tenant_id,schedule_id=schedule_id)
+    if q.filter(models.PlannerWorkItem.planned_date>=release_date).first(): return True
+    if period_is_unique(p):
+        a,b=period_bounds(release_date,p)
+        return bool(q.filter(models.PlannerWorkItem.period_start==a,models.PlannerWorkItem.period_end==b).first())
+    return False
+
+
+def ensure_no_matching_schedule(db, actor, p, release_date, exclude_id=None):
+    candidates = db.query(models.PlannerSchedule).filter_by(tenant_id=actor.tenant_id, client_id=p.client_id).all()
+    for candidate in candidates:
+        if candidate.id == exclude_id or plan_key(Plan.model_validate(candidate.spec)) != plan_key(p):
+            continue
+        if candidate.state in ('active', 'paused') or overlaps_history(db,actor,p,candidate.id,release_date):
+            raise HTTPException(409, 'A matching schedule or generated occurrence already exists for this client')
+
+
+def prepare_schedule(db, actor, p, core, guard_duplicates=False):
+    validate(db, actor, p, core)
+    p.anchor_day = p.start_date.day
+    release_date = first_release(p, local_today(actor))
+    if guard_duplicates:
+        ensure_no_matching_schedule(db, actor, p, release_date)
+    return models.PlannerSchedule(tenant_id=actor.tenant_id, creator_id=actor.id, client_id=p.client_id,
+            spec=p.model_dump(mode='json'), next_date=release_date, state='active')
+
+
 def register(app,core):
     @app.get('/api/planner')
-    def list_planner(actor=Depends(core.get_current_member),db=Depends(get_db)):
+    def list_planner(actor=Depends(core.get_current_member),db=Depends(get_db),include_work:bool=True):
         schedules=[s for s in db.query(models.PlannerSchedule).all() if schedule_visible(db,actor,s,core)]
         works=[]
-        for w in db.query(models.PlannerWorkItem).order_by(models.PlannerWorkItem.planned_date.desc()).limit(1000).all():
+        for w in (db.query(models.PlannerWorkItem).filter_by(tenant_id=actor.tenant_id).order_by(models.PlannerWorkItem.planned_date.desc()).limit(1000).all() if include_work else []):
             client=db.get(models.Client,w.client_id)
             if not client or not client_allowed(actor,client): continue
             links=[]
             for link in expanded_links(db,w.task_links):
                 task=db.get(models.TaskInstance,link['task_id'])
-                owner=db.get(models.Member,task.owner_id if task else link['owner_id'])
+                # Retain the occurrence reservation, but never display deleted tasks.
+                if task is None or task.status == "deleted": continue
+                owner=db.get(models.Member,task.owner_id)
                 if not visible_member(actor,owner,core): continue
                 if task and actor.role=='admin' and actor.pod_id and task.status=='submitted' and task.submitted_pod_id!=actor.pod_id: continue
-                links.append(dict(link,owner_id=task.owner_id if task else link['owner_id'],status=task.status if task else 'removed',actual_hours=core._insights_task_seconds(task)/3600 if task else 0))
+                links.append(dict(link,owner_id=task.owner_id,status=task.status,actual_hours=core._insights_task_seconds(task)/3600))
             if links: works.append(dict(id=w.id,name=w.name,client_id=w.client_id,planned_date=w.planned_date,due_date=w.due_date,period_start=w.period_start,period_end=w.period_end,tasks=links))
-        return {'schedules':[serialize(s) for s in schedules],'work_items':works}
+        # Include the latest release date for restart forms, without mutating history.
+        latest=dict(db.query(models.PlannerWorkItem.schedule_id,func.max(models.PlannerWorkItem.planned_date)).filter_by(
+            tenant_id=actor.tenant_id).group_by(models.PlannerWorkItem.schedule_id).all()) if schedules else {}
+        return {'schedules':[dict(serialize(s),last_generated_date=latest.get(s.id)) for s in schedules],'work_items':works}
 
     @app.post('/api/planner',status_code=201)
     def create(p:Plan,actor=Depends(core.get_current_member),db=Depends(get_db)):
-        validate(db,actor,p,core)
-        p.anchor_day=p.start_date.day
-        s=models.PlannerSchedule(tenant_id=actor.tenant_id,creator_id=actor.id,client_id=p.client_id,spec=p.model_dump(mode='json'),next_date=first_release(p,local_today(actor)),state='active')
+        lock_schedule_creation(db, actor)
+        s=prepare_schedule(db,actor,p,core)
         db.add(s); db.commit(); return serialize(s)
 
+    @app.post('/api/planner/bulk',status_code=201)
+    def create_bulk(payload:BulkPlans,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        if actor.role not in ('admin','super_admin'):
+            raise HTTPException(403,'Only administrators can plan work in bulk')
+        if len({p.client_id for p in payload.plans}) != len(payload.plans):
+            raise HTTPException(400,'Select each client once per batch')
+        if sum(len(p.slots) for p in payload.plans) > 1000:
+            raise HTTPException(400,'Limit each batch to 1000 task rows')
+        lock_schedule_creation(db,actor)
+        # Validate all plans before adding any rows; one failed client means none saved.
+        schedules=[]
+        for p in payload.plans:
+            try:
+                schedules.append(prepare_schedule(db,actor,p,core,guard_duplicates=True))
+            except HTTPException as exc:
+                client=db.get(models.Client,p.client_id)
+                label=client.name if client_allowed(actor,client) else 'Selected client'
+                raise HTTPException(exc.status_code,f'{label}: {exc.detail}') from exc
+        db.add_all(schedules); db.commit()
+        return {'schedules':[serialize(s) for s in schedules]}
+
+    @app.get('/api/planner/presets')
+    def list_presets(actor=Depends(core.get_current_member),db=Depends(get_db)):
+        q=db.query(models.PlannerScheduleTemplate).filter_by(tenant_id=actor.tenant_id)
+        if not can_manage_presets(actor): q=q.filter_by(archived=False)
+        return [serialize_preset(p) for p in q.order_by(models.PlannerScheduleTemplate.name_key).all()]
+
+    def save_preset(db,p):
+        try: db.commit()
+        except (IntegrityError, StaleDataError) as exc:
+            db.rollback()
+            raise HTTPException(409,'Schedule template name is already used or the template changed; refresh and try again') from exc
+        return serialize_preset(p)
+
+    @app.post('/api/planner/presets',status_code=201)
+    def create_preset(payload:PresetInput,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        require_preset_manager(actor)
+        name=validate_preset(db,actor,payload,core)
+        p=models.PlannerScheduleTemplate(tenant_id=actor.tenant_id,creator_id=actor.id,name=name,name_key=name.casefold(),spec=payload.spec.model_dump(mode='json'))
+        db.add(p)
+        return save_preset(db,p)
+
+    def managed_preset(db,actor,pid,version):
+        require_preset_manager(actor)
+        p=db.query(models.PlannerScheduleTemplate).filter_by(id=pid,tenant_id=actor.tenant_id).first()
+        if not p: raise HTTPException(404,'Schedule template unavailable')
+        if p.version!=version: raise HTTPException(409,'Schedule template changed; refresh and try again')
+        return p
+
+    @app.put('/api/planner/presets/{pid}')
+    def edit_preset(pid:str,payload:PresetInput,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        p=managed_preset(db,actor,pid,version)
+        if p.archived: raise HTTPException(409,'Restore the schedule template before editing')
+        name=validate_preset(db,actor,payload,core)
+        p.name=name; p.name_key=name.casefold(); p.spec=payload.spec.model_dump(mode='json')
+        return save_preset(db,p)
+
+    @app.patch('/api/planner/presets/{pid}')
+    def archive_preset(pid:str,version:int,archived:bool,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        p=managed_preset(db,actor,pid,version)
+        p.archived=archived
+        return save_preset(db,p)
+
     def managed(db,actor,sid,version):
+        lock_schedule_creation(db,actor)
         if db.bind.dialect.name=='postgresql': db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'planner:'+sid})
         s=db.get(models.PlannerSchedule,sid)
         if not s or not schedule_visible(db,actor,s,core) or (s.creator_id!=actor.id and actor.role not in ('admin','super_admin')): raise HTTPException(404,'Schedule unavailable')
@@ -280,7 +508,7 @@ def register(app,core):
     @app.put('/api/planner/{sid}')
     def edit(sid:str,p:Plan,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
         s=managed(db,actor,sid,version)
-        if s.state=='ended': raise HTTPException(409,'Ended schedules cannot be edited')
+        if s.state in ('ended','archived'): raise HTTPException(409,'Ended or archived schedules cannot be edited')
         validate(db,actor,p,core)
         if p.start_date==s.next_date and p.frequency==s.spec['frequency']:
             p.anchor_day=s.spec.get('anchor_day') or date.fromisoformat(s.spec['start_date']).day
@@ -289,9 +517,35 @@ def register(app,core):
         if db.query(models.PlannerWorkItem.id).filter(models.PlannerWorkItem.schedule_id==s.id,models.PlannerWorkItem.planned_date>=release_date).first(): raise HTTPException(409,'Choose a date after the latest generated occurrence')
         s.spec=p.model_dump(mode='json'); s.client_id=p.client_id; s.creator_id=actor.id; s.next_date=release_date; s.error=''; db.commit(); return serialize(s)
 
-    @app.patch('/api/planner/{sid}')
-    def change(sid:str,version:int,state:Literal['active','paused','ended'],actor=Depends(core.get_current_member),db=Depends(get_db)):
+    @app.post('/api/planner/{sid}/restart')
+    def restart(sid:str,p:Plan,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
         s=managed(db,actor,sid,version)
-        if s.state=='ended': raise HTTPException(409,'Ended schedules cannot be reopened')
+        if s.state!='ended': raise HTTPException(409,'Only ended schedules can be restarted')
+        if s.client_id!=p.client_id: raise HTTPException(400,'Restart must use the original client; duplicate to change client')
+        validate(db,actor,p,core)
+        p.anchor_day=p.start_date.day
+        release_date=first_release(p,local_today(actor))
+        if overlaps_history(db,actor,p,s.id,release_date):
+            raise HTTPException(409,'Choose a release date after the last generated occurrence, in a new accounting period where applicable')
+        ensure_no_matching_schedule(db,actor,p,release_date,exclude_id=s.id)
+        s.spec=p.model_dump(mode='json'); s.creator_id=actor.id; s.next_date=release_date
+        s.state='active'; s.error=''; db.commit(); return serialize(s)
+
+    @app.patch('/api/planner/{sid}')
+    def change(sid:str,version:int,state:Literal['active','paused','ended','archived'],actor=Depends(core.get_current_member),db=Depends(get_db)):
+        s=managed(db,actor,sid,version)
+        if s.state=='archived':
+            if state!='ended': raise HTTPException(409,'Restore the archived schedule first')
+        elif s.state=='ended':
+            if state!='archived': raise HTTPException(409,'Use Restart to reopen an ended schedule')
+        elif state=='archived': raise HTTPException(409,'End the schedule before archiving')
         if state=='active': validate(db,actor,Plan.model_validate(s.spec),core); s.creator_id=actor.id; s.error=''
         s.state=state; db.commit(); return serialize(s)
+
+    @app.post('/api/planner/{sid}/duplicate',status_code=201)
+    def duplicate(sid:str,p:Plan,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        original=managed(db,actor,sid,version)
+        if original.state not in ('ended','archived'):
+            raise HTTPException(409,'Only ended or archived schedules can be duplicated')
+        s=prepare_schedule(db,actor,p,core,guard_duplicates=True)
+        db.add(s); db.commit(); return serialize(s)

@@ -820,7 +820,7 @@ def _ensure_quick_meeting_idempotency_invariant():
 async def lifespan(app: FastAPI):
     # The additive pilot table is created under the existing startup lock below.
     Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
-                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__)])
+                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__, models.PlannerScheduleTemplate.__table__)])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -835,6 +835,7 @@ async def lifespan(app: FastAPI):
         models.PersonalUtilisationPreference.__table__.create(bind=engine, checkfirst=True)
         models.PlannerSchedule.__table__.create(bind=engine, checkfirst=True)
         models.PlannerWorkItem.__table__.create(bind=engine, checkfirst=True)
+        models.PlannerScheduleTemplate.__table__.create(bind=engine, checkfirst=True)
         with engine.begin() as conn:
             if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
                 conn.execute(text("ALTER TABLE activity_utilisation_targets ADD COLUMN billable_percentage FLOAT"))
@@ -6928,7 +6929,7 @@ def toggle_pushed(task_id: str, current_member: models.Member = Depends(get_curr
 
 @app.delete("/api/tasks/{task_id}", status_code=204)
 def delete_task(task_id: str, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    task = db.get(models.TaskInstance, task_id)
+    task = _get_task_for_update(db, task_id)
     if not task:
         return None
     linked_help_event = db.query(models.HelpEvent).filter(models.HelpEvent.task_id == task_id).first()
@@ -6948,6 +6949,11 @@ def delete_task(task_id: str, current_member: models.Member = Depends(get_curren
             )
             if not within_grace_window:
                 raise HTTPException(403, "Only an admin can delete a task that has already been submitted")
+
+    # Planner-generated work with recorded time must not be discarded as unused work.
+    # Keep ordinary task deletion rules unchanged outside Planner.
+    if planner.has_time_history(db, task) and planner.is_planner_task(db, task):
+        raise HTTPException(409, "This planned task has recorded time or time history and cannot be deleted. Retain it for reporting.")
 
     # Timer-start diagnostics deliberately reference the task that was started. These rows
     # are operational diagnostics rather than submitted time, so remove them with an
