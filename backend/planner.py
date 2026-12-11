@@ -308,6 +308,15 @@ def ensure_preset_usage_column(conn):
         conn.execute(text('ALTER TABLE planner_schedule_templates ADD COLUMN used BOOLEAN NOT NULL DEFAULT TRUE'))
 
 
+def can_manage_automations(actor):
+    return actor.role in ('admin', 'super_admin')
+
+
+def require_automation_manager(actor):
+    if not can_manage_automations(actor):
+        raise HTTPException(403, 'Only administrators can manage automations')
+
+
 def can_manage_presets(actor):
     # These are shared across the tenant, not owned by a particular pod.
     return actor.role == 'super_admin' or (actor.role == 'admin' and not actor.pod_id)
@@ -420,7 +429,7 @@ def prepare_schedule(db, actor, p, core, guard_duplicates=False):
 def register(app,core):
     @app.get('/api/planner')
     def list_planner(actor=Depends(core.get_current_member),db=Depends(get_db),include_work:bool=True):
-        schedules=[s for s in db.query(models.PlannerSchedule).all() if schedule_visible(db,actor,s,core)]
+        schedules=[s for s in db.query(models.PlannerSchedule).all() if schedule_visible(db,actor,s,core)] if can_manage_automations(actor) else []
         works=[]
         for w in (db.query(models.PlannerWorkItem).filter_by(tenant_id=actor.tenant_id).order_by(models.PlannerWorkItem.planned_date.desc()).limit(1000).all() if include_work else []):
             client=db.get(models.Client,w.client_id)
@@ -442,6 +451,7 @@ def register(app,core):
 
     @app.post('/api/planner',status_code=201)
     def create(p:Plan,actor=Depends(core.get_current_member),db=Depends(get_db)):
+        require_automation_manager(actor)
         lock_schedule_creation(db, actor)
         s=prepare_schedule(db,actor,p,core)
         db.add(s); db.commit(); return serialize(s)
@@ -523,6 +533,7 @@ def register(app,core):
         return {'deleted':True}
 
     def managed(db,actor,sid,version):
+        require_automation_manager(actor)
         lock_schedule_creation(db,actor)
         if db.bind.dialect.name=='postgresql': db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'planner:'+sid})
         s=db.get(models.PlannerSchedule,sid)
