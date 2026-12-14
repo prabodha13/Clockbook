@@ -126,3 +126,26 @@
 .kw-plan-progress-bar{display:block;width:100%;height:6px;accent-color:#245740;margin-bottom:12px}
 .kw-plan-summary{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid var(--line,#dbe2dd);border-radius:7px;background:rgba(90,125,100,.06);overflow-wrap:anywhere}
 .kw-plan-summary small{color:var(--ink-soft,#64746b);font-size:12px}
+
+/* Stable, aligned controls; summary cards retain their existing dimensions. */
+.kw-dedicated-page .kw-compact .kw-unified-toolbar{gap:10px 12px;margin:0;align-items:end}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row{flex:0 0 auto;max-width:100%;gap:8px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row label{width:138px;min-width:138px;flex:0 0 138px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row select{width:100%;min-width:0;padding:4px 22px 4px 7px;text-overflow:ellipsis}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls{flex:0 0 auto;max-width:100%;gap:8px;align-items:center}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar :is(button,select,input[type=date]){box-sizing:border-box;height:34px;min-height:34px;max-height:34px;margin:0;font-size:12px;line-height:normal;white-space:nowrap}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>button{padding:0 8px;display:inline-flex;align-items:center;justify-content:center;border-width:1px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-select-first{flex:0 0 106px;width:106px;min-width:106px;max-width:106px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-deselect{flex:0 0 94px;width:94px;min-width:94px;max-width:94px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-selection-count{flex:0 0 116px;width:116px;min-width:116px;max-width:116px;font-size:12px;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>select.ww-input{flex:0 0 136px;width:136px;min-width:136px;max-width:136px;padding-right:22px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-plan-button{flex:0 0 144px;width:144px;min-width:144px;max-width:144px}
+.kw-compact .kw-secondary-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;min-height:30px}
+.kw-compact .kw-secondary-toolbar .ww-weekends{display:flex;align-items:center;gap:6px;font-size:12px;margin:0}
+.kw-compact .kw-secondary-toolbar .kw-group-controls{margin-left:auto;align-items:center}
+.kw-compact .ww-lane-body{scrollbar-gutter:stable}
+.kw-compact .kw-list-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;min-height:24px}
+.kw-compact .kw-list-heading>span{width:220px;text-align:left;font-size:12px;font-weight:600;color:var(--ink-soft,#64746b)}
+.kw-compact .kw-deadline-late{background:#fdf0f0;border-color:#dfa6a6}
+.kw-compact .kw-deadline-soon{background:#fff5e5;border-color:#d9b778}
+@media(max-width:700px){.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row,.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls{flex-wrap:wrap;flex:1 1 100%}}
