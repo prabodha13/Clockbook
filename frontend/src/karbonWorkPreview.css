@@ -1,0 +1,8 @@
+.kw-filters{display:flex;flex-direction:column;gap:9px;padding:8px 10px;flex-shrink:0}
+.kw-status{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px}
+.kw-status-card{display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:64px;padding:8px!important}
+.kw-status-card strong{font-size:22px;font-variant-numeric:tabular-nums;line-height:1.2}
+.kw-status-card span{font-size:12px}
+.kw-filter-row,.kw-group-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
+.kw-filter-row label{display:flex;flex-direction:column;gap:3px;font-size:12px;min-width:125px}
+.kw-work-meta{display:flex!important;flex-wrap:wrap;gap:4px 14px!important;align-items:center}
