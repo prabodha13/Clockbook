@@ -5,7 +5,7 @@ import os
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, MagicMock, patch
 
 class HTTPException(Exception):
     def __init__(self, status, detail=''):
@@ -29,13 +29,20 @@ def get_funcs(names, env):
 def row(enabled=True, ids=None, binding='bound', version=2):
     return NS(value=json.dumps({'enabled':enabled,'member_ids':ids if ids is not None else ['m1'],'credential_binding':binding}),version=version)
 
+def settings_view(**overrides):
+    return dict(ready=True, members=[{'id':'m1'},{'id':'m2'}],
+                allow_status_changes=False, allow_submit_close=False,
+                record_completion_notes=False, native_automations_enabled=True,
+                ) | overrides
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.member=NS(id='m1',tenant_id='t1',role='super_admin',pod_id=None)
         self.db=Mock(); self.saved=Mock(return_value=row())
         self.public=Mock(return_value=True); self.binding=Mock(return_value='bound')
-        self.permission=Mock();self.view=Mock(return_value={'ready':True,'members':[{'id':'m1'},{'id':'m2'}]})
-        self.env=get_funcs({'_karbon_planner_policy','_karbon_planner_preview_enabled','_require_karbon_planner_manager','save_karbon_planner_settings'},dict(os=os,json=json,HTTPException=HTTPException,IntegrityError=IntegrityError,StaleDataError=StaleDataError,PERMISSION_MANAGE_INTEGRATIONS='manage_integrations',KARBON_PLANNER_POLICY_KEY='karbon_planner_policy',_karbon_planner_policy_row=self.saved,_karbon_pilot_dynamic_mode=self.public,_karbon_planner_credential_binding=self.binding,_require_delegated_admin_permission=self.permission,_karbon_planner_settings_view=self.view,models=NS(TenantSetting=NS),JSONResponse=lambda data,headers:data))
+        self.permission=Mock();self.view=Mock(return_value=settings_view())
+        self.planner=Mock();self.snapshot_model=MagicMock()
+        self.env=get_funcs({'_karbon_planner_policy','_karbon_planner_preview_enabled','_require_karbon_planner_manager','save_karbon_planner_settings'},dict(os=os,json=json,HTTPException=HTTPException,IntegrityError=IntegrityError,StaleDataError=StaleDataError,PERMISSION_MANAGE_INTEGRATIONS='manage_integrations',KARBON_PLANNER_POLICY_KEY='karbon_planner_policy',_karbon_planner_policy_row=self.saved,_karbon_pilot_dynamic_mode=self.public,_karbon_planner_credential_binding=self.binding,_require_delegated_admin_permission=self.permission,_karbon_planner_settings_view=self.view,models=NS(TenantSetting=NS,KarbonPlannerSnapshot=self.snapshot_model),planner=self.planner,JSONResponse=lambda data,headers:data))
         self.enabled=self.env['_karbon_planner_preview_enabled'];self.save=self.env['save_karbon_planner_settings']
         self.switch=patch.dict(os.environ,{'CLOCKBOOK_KARBON_PILOT_ENABLED':'1','CLOCKBOOK_KARBON_PLANNER_PREVIEW_TENANTS':'ignored'});self.switch.start();self.addCleanup(self.switch.stop)
     def test_missing_policy_defaults_off(self):
@@ -69,14 +76,17 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['m1'],'version':1},self.member,self.db)
         self.assertEqual(e.exception.status_code,409);self.db.commit.assert_not_called()
     def test_enable_requires_ready(self):
-        self.view.return_value={'ready':False,'members':[{'id':'m1'}]}
+        self.view.return_value=settings_view(ready=False,members=[{'id':'m1'}])
         with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['m1'],'version':2},self.member,self.db)
         self.assertEqual(e.exception.status_code,409);self.db.commit.assert_not_called()
     def test_save_policy(self):
         self.save({'enabled':True,'member_ids':['m2','m1'],'version':2},self.member,self.db)
-        self.assertEqual(json.loads(self.saved.return_value.value),{'enabled':True,'member_ids':['m1','m2'],'credential_binding':'bound'});self.db.commit.assert_called_once()
+        self.assertEqual(json.loads(self.saved.return_value.value),{'enabled':True,'member_ids':['m1','m2'],'credential_binding':'bound','allow_status_changes':False,'allow_submit_close':False,'record_completion_notes':False,'native_automations_enabled':True});self.db.commit.assert_called_once()
+        self.planner.lock_native_policy.assert_called_once_with(self.db,'t1')
+        self.db.query.return_value.filter_by.assert_called_once_with(tenant_id='t1')
+        self.db.query.return_value.filter_by.return_value.filter.return_value.delete.assert_called_once_with(synchronize_session=False)
     def test_disable_without_karbon_access(self):
-        self.view.return_value={'ready':False,'members':[{'id':'m1'}]}
+        self.view.return_value=settings_view(ready=False,members=[{'id':'m1'}])
         self.save({'enabled':False,'member_ids':['m1'],'version':2},self.member,self.db)
         self.assertFalse(json.loads(self.saved.return_value.value)['enabled']);self.db.commit.assert_called_once()
     def test_new_row_tenant_scoped(self):
@@ -86,5 +96,20 @@ class SettingsTests(unittest.TestCase):
         self.member.role='admin';self.saved.return_value=row(ids=['super']);
         with self.assertRaises(HTTPException) as e:self.save({'enabled':False,'member_ids':[],'version':2},self.member,self.db)
         self.assertEqual(e.exception.status_code,403)
+
+    def test_existing_write_and_native_settings_preserved(self):
+        self.view.return_value=settings_view(allow_status_changes=True,allow_submit_close=True,record_completion_notes=True,native_automations_enabled=False)
+        self.save({'enabled':True,'member_ids':['m1'],'version':2},self.member,self.db)
+        data=json.loads(self.saved.return_value.value)
+        self.assertTrue(data['allow_status_changes'])
+        self.assertTrue(data['allow_submit_close'])
+        self.assertTrue(data['record_completion_notes'])
+        self.assertFalse(data['native_automations_enabled'])
+
+    def test_invalid_native_setting_denied(self):
+        with self.assertRaises(HTTPException) as e:
+            self.save({'enabled':True,'member_ids':['m1'],'version':2,'native_automations_enabled':'false'},self.member,self.db)
+        self.assertEqual(e.exception.status_code,422)
+        self.db.commit.assert_not_called()
 
 if __name__=='__main__': unittest.main()
