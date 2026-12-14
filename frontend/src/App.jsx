@@ -1149,6 +1149,7 @@ const ACCESS_PERMISSION = {
   MANAGE_DELEGATION_EXCLUSIONS: "manage_delegation_exclusions",
   MANAGE_WORKSPACE_BRANDING: "manage_workspace_branding",
   MANAGE_INTEGRATIONS: "manage_integrations",
+  MANAGE_KARBON_PLANNER: "manage_karbon_planner",
   MANAGE_AUDIT_RECORDING: "manage_audit_recording",
   MANAGE_SUPER_ADMINS: "manage_super_admins",
   VIEW_TRACKED_TIME: "view_tracked_time",
@@ -4855,6 +4856,7 @@ function SettingsView({
   const canManageDelegationExclusions = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_DELEGATION_EXCLUSIONS);
   const canManageBranding = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING);
   const canManageIntegrations = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_INTEGRATIONS);
+  const canManageKarbonPlanner = isSuperAdmin || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_KARBON_PLANNER));
   const canManageAuditRecording = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_AUDIT_RECORDING);
 
   useEffect(() => {
@@ -5341,6 +5343,7 @@ function SettingsView({
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Workspace</div>
                   {checkbox(ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING, "Manage workspace branding", "Change the workspace logo and branding settings.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_INTEGRATIONS, "Manage integrations", "Connect, replace, test or disconnect Karbon and Calamari credentials.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_KARBON_PLANNER, "Manage Karbon Work in Planner", "Manage Karbon Planner access and write settings. Pod-restricted Admins can manage authorised employees in their own pod only. Does not grant credential, mapping or native Automations control.", true)}
                   {checkbox(ACCESS_PERMISSION.PERSPECTIVES, "Manage Daily Perspectives", "Manage the workspace perspective library.", true)}
                   {checkbox(ACCESS_PERMISSION.BIRTHDAY_WISHES, "Manage Birthday Wishes", "Manage the workspace birthday wish library.", true)}
                   {checkbox(ACCESS_PERMISSION.SEASONAL, "Manage Seasonal Celebrations", "Manage workspace holiday settings and snowfall.", true)}
@@ -5632,7 +5635,7 @@ function SettingsView({
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
               <KarbonWorkTypeRules key={`work-types:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
-              {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
+              {canManageKarbonPlanner && <KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
             </div>
 
             <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0 16px" }} />
@@ -5679,6 +5682,13 @@ function SettingsView({
               {calamariMessage && <div className={calamariMessage.toLowerCase().includes("successful") || calamariMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{calamariMessage}</div>}
             </div>
           </div>
+        </div>
+      )}
+
+      {canManageKarbonPlanner && !canManageIntegrations && (
+        <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
+          <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">Karbon Planner access</div></div></div>
+          <div style={SETTINGS_BODY_STYLE}><KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} /></div>
         </div>
       )}
 
