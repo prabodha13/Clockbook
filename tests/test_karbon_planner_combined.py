@@ -63,9 +63,11 @@ def kp(monkeypatch, request):
             p.calls.append((url,params))
             if url.endswith('/Users'):
                 return SimpleNamespace(status_code=200,json=lambda:{'value':[{'EmailAddress':p.email,'Id':'verified-user','IsActive':True}]})
+            if url.endswith('/TenantSettings'):
+                return SimpleNamespace(status_code=200,raise_for_status=lambda:None,json=lambda:{'WorkStatuses':[], 'WorkTypes':[]})
             if url.endswith('/WorkItems'):
-                status = params['$filter'].split("PrimaryStatus eq '")[1][:-1]
-                rows=[r.copy() for r in p.rows if r.get('PrimaryStatus')==status]
+                status = params['$filter'].split("PrimaryStatus eq '")[1][:-1] if "PrimaryStatus eq '" in params['$filter'] else None
+                rows=[r.copy() for r in p.rows if status is None or r.get('PrimaryStatus')==status]
                 return SimpleNamespace(status_code=200,json=lambda:{'value':rows})
             assert url.startswith('https://api.karbonhq.com/v3/WorkItems/')
             key=url.rsplit('/',1)[1]
