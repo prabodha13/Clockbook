@@ -5628,8 +5628,8 @@ function SettingsView({
               </form>
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
-              <KarbonWorkTypeRules key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
-              {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
+              <KarbonWorkTypeRules key={`work-types:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
+              {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
             </div>
 
             <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0 16px" }} />
