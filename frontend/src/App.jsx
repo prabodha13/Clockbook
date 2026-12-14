@@ -4730,6 +4730,8 @@ function LearningDevelopmentView({ currentUser, members, categories }) {
 
 function KarbonWorkTypeRules({ templates }) {
   const [rules, setRules] = useState([]);
+  const [mappingsOpen, setMappingsOpen] = useState(false);
+  const [savedCount, setSavedCount] = useState(0);
   const [revision, setRevision] = useState(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -4752,7 +4754,7 @@ function KarbonWorkTypeRules({ templates }) {
   }, []);
   useEffect(() => {
     let alive = true;
-    api.getKarbonWorkTypeRules().then(r => { if (alive) { setRules(r.rules); setRevision(r.revision); } })
+    api.getKarbonWorkTypeRules().then(r => { if (alive) { setRules(r.rules); setSavedCount(r.rules.length); setRevision(r.revision); } })
       .catch(err => { if (alive) setMessage(err.message || "Could not load work type mappings."); });
     return () => { alive = false; };
   }, []);
@@ -4763,18 +4765,23 @@ function KarbonWorkTypeRules({ templates }) {
     setBusy(true); setMessage("");
     try {
       const result = await api.saveKarbonWorkTypeRules(rules, revision);
-      setRules(result.rules); setRevision(result.revision); setMessage("Work type mappings saved.");
+      setRules(result.rules); setSavedCount(result.rules.length); setRevision(result.revision); setMessage("Work type mappings saved.");
     } catch (err) { setMessage(err.message || "Could not save mappings."); }
     finally { setBusy(false); }
   }
-  return <div style={{marginTop: 18, maxWidth: 900}}>
+  return <div style={{marginTop: 18, maxWidth: 1000}}>
     <div className="cb-tmpl-name">Karbon work type mapping</div>
     <div className="cb-hint" style={{margin: "6px 0 10px"}}>Select a work type retrieved from Karbon. Mandatory mappings require the selected ClockBook template. Suggested mappings preselect it. Unmapped work types remain selectable. Applies only to Karbon-initiated tasks.</div>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:10,flexWrap:"wrap"}}>
       <span className="cb-hint" role="status">{catalogueBusy ? "Loading Karbon work types…" : catalogueError || (workTypes.length ? `${workTypes.length} saved Karbon work types` : "No saved work types. Click Refresh work types to retrieve them.")}</span>
       <button type="button" className="cb-btn cb-btn-sm" disabled={catalogueBusy || busy} onClick={() => loadCatalogue(true)}>Refresh work types</button>
     </div>
-    <form onSubmit={save}>
+    <div style={{border:"1px solid var(--line)",borderRadius:9,padding:12}}>
+      <button type="button" aria-expanded={mappingsOpen} onClick={() => setMappingsOpen(open => !open)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,width:"100%",border:0,background:"transparent",color:"inherit",textAlign:"left",padding:0,cursor:"pointer"}}>
+        <span><span className="cb-label" style={{fontWeight:600}}>Saved mappings ({savedCount})</span><span className="cb-hint" style={{display:"block",marginTop:3}}>Manage work type and template associations</span></span>
+        <span className="cb-hint" aria-hidden="true">{mappingsOpen ? "Hide mappings ▴" : "Show mappings ▾"}</span>
+      </button>
+    <form onSubmit={save} hidden={!mappingsOpen} style={{marginTop:12}}>
       {rules.map((rule, i) => <div key={i} style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", alignItems: "center", gap: 8, marginBottom: 8}}>
         <select className="cb-select" style={{minWidth:0}} aria-label="Karbon work type" title={rule.work_type} value={rule.work_type} required disabled={busy || catalogueBusy} onChange={e => edit(i, {work_type: e.target.value})}>
           <option value="">Select Karbon work type</option>
@@ -4789,13 +4796,14 @@ function KarbonWorkTypeRules({ templates }) {
         <select className="cb-select" aria-label="Template rule" value={rule.mode} disabled={busy} onChange={e => edit(i, {mode: e.target.value})}>
           <option value="mandatory">Mandatory</option><option value="suggested">Suggested</option>
         </select>
-        <button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
+        <button type="button" className="cb-btn cb-btn-sm" style={{justifySelf:"start",width:"auto",height:38}} disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
       </div>)}
       <div style={{display: "flex", gap: 8}}>
         <button type="button" className="cb-btn" disabled={!revision || busy || catalogueBusy || !workTypes.length || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_id: "", mode: "mandatory"}])}>Add mapping</button>
         <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy || rules.some(r => !r.work_type || !r.template_id)}>{busy ? "Saving..." : "Save mappings"}</button>
       </div>
     </form>
+    </div>
     {message && <div role="status" className="cb-hint" style={{marginTop: 6}}>{message}</div>}
   </div>;
 }
