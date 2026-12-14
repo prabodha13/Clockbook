@@ -8438,6 +8438,108 @@ def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=
         "clockbook_client_name": matches[0].name if match in ("matched", "name_conflict") else ""}, work_type=work_type)
 
 
+# Phase 1A: explicitly enabled, read-only preview. No task creation or Karbon writes.
+def _karbon_planner_preview_enabled(member):
+    tenants = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PLANNER_PREVIEW_TENANTS", "").split(",") if v.strip()}
+    return member.tenant_id in tenants and _karbon_pilot_dynamic_mode(member)
+
+
+def _karbon_planner_preview_row(item, email):
+    if not isinstance(item, dict):
+        return None
+    assignee = item.get("AssigneeEmailAddress")
+    if not isinstance(assignee, str) or assignee.strip().casefold() != email:
+        return None
+    status = item.get("PrimaryStatus")
+    if not isinstance(status, str) or status.replace(" ", "").casefold() not in {"planned", "readytostart", "inprogress", "waiting"}:
+        return None
+    fields = {"work_key": ("WorkItemKey", 128), "title": ("Title", 512),
+              "client_code": ("ClientUserDefinedIdentifier", 256), "client_name": ("ClientName", 512)}
+    row = {}
+    for target, (source, maximum) in fields.items():
+        value = item.get(source)
+        if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+            return None
+        row[target] = value.strip()
+    row["client_code"] = row["client_code"].upper()
+    row["status"] = status
+    for target, source in (("start_date", "StartDate"), ("deadline_date", "DeadlineDate")):
+        value = item.get(source)
+        if value is None:
+            row[target] = None
+        elif isinstance(value, str) and len(value) <= 40:
+            try:
+                row[target] = datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+            except ValueError:
+                return None
+        else:
+            return None
+    return row
+
+
+@app.get("/api/integrations/karbon/planner-preview", include_in_schema=False)
+def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Bounded, on-demand preview for a verified direct assignee only."""
+    def response(available=False, reason="not_authorised", items=None, partial=False):
+        return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial}, headers={"Cache-Control": "no-store"})
+    if not _karbon_planner_preview_enabled(current_member):
+        return response(reason="disabled")
+    if not json.loads(_karbon_pilot_availability_gate(current_member, db).body).get("available"):
+        return response()
+    _enforce_rate_limit(db, f"karbon-planner-preview-member:{current_member.tenant_id}:{current_member.id}", 2, 60)
+    _enforce_rate_limit(db, f"karbon-planner-preview-tenant:{current_member.tenant_id}", 6, 60)
+    try:
+        headers = _karbon_headers(db)
+        identity = _karbon_pilot_dynamic_identity(db, current_member, headers)
+        if not identity:
+            return response(reason="identity_unverified")
+        safe_email = current_member.email.strip().replace("'", "''")
+        with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as client:
+            upstream = client.get("https://api.karbonhq.com/v3/WorkItems", params={"$filter": f"AssigneeEmailAddress eq '{safe_email}'", "$orderby": "DeadlineDate", "$top": 100})
+            if upstream.status_code != 200:
+                return response(reason="karbon_lookup_failed")
+            body = upstream.json()
+    except (HTTPException, httpx.HTTPError, ValueError):
+        return response(reason="karbon_lookup_failed")
+    if not isinstance(body, dict) or not isinstance(body.get("value"), list) or len(body["value"]) > 100:
+        return response(reason="karbon_invalid_response")
+    db.refresh(current_member)
+    user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
+    if (not user or user.status != "active" or not user.email or not current_member.email or
+            user.email.strip().casefold() != identity[0] or current_member.email.strip().casefold() != identity[0]):
+        return response()
+    if not _karbon_planner_preview_enabled(current_member) or not json.loads(_karbon_pilot_availability_gate(current_member, db).body).get("available"):
+        return response()
+    candidates = [row for item in body["value"] if (row := _karbon_planner_preview_row(item, identity[0]))]
+    codes = {row["client_code"] for row in candidates}
+    keys = {row["work_key"] for row in candidates}
+    if not keys:
+        return response(True, "available", partial=bool(body.get("@odata.nextLink")))
+    clients = db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id,
+        models.Client.id != _unassigned_client_id(current_member.tenant_id), func.upper(models.Client.code).in_(codes)).populate_existing().all()
+    by_code = {}
+    for client in clients:
+        by_code.setdefault(client.code.upper(), []).append(client)
+    mapped = {key for (key,) in db.query(models.KarbonPilotTaskMapping.work_key).filter(
+        models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
+        models.KarbonPilotTaskMapping.work_key.in_(keys)).all()}
+    output = []
+    seen = set()
+    for row in candidates:
+        matches = by_code.get(row["client_code"], [])
+        if len(matches) != 1 or not _karbon_pilot_dynamic_client_allowed(current_member, matches[0]):
+            continue
+        client = matches[0]
+        if client.name.strip().casefold() != row["client_name"].casefold():
+            continue
+        if row["work_key"] in seen:
+            continue
+        seen.add(row["work_key"])
+        output.append({**row, "client_id": client.id, "client_name": client.name, "already_linked": row["work_key"] in mapped})
+    output.sort(key=lambda row: (row["deadline_date"] or "9999-12-31", row["title"].casefold()))
+    return response(True, "available", output, partial=bool(body.get("@odata.nextLink")))
+
+
 # Tenant-scoped configuration in existing settings storage. The ordinary task
 # creation endpoint and template engine do not consult these integration rules.
 _KARBON_TEMPLATE_RULES_KEY = "karbon_pilot_work_type_rules"
