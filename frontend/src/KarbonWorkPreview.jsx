@@ -5,13 +5,12 @@ import {deadlineStatus} from './workweekDates.js';
 import {matchesKarbonFilters,karbonStatus,refreshDue} from './karbonWorkFilters.js';
 import './karbonWorkPreview.css';
 import {commonKarbonStatuses} from './karbonBulkStatuses.js';
-import PlannerTour,{karbonTourSteps} from './PlannerTour.jsx';
 
 const dateLabel=day=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${day}T12:00:00Z`));
 const MAX_BATCH=10;
 const GROUP_RENDER_BATCH=12;
 const statusLabel=raw=>String(raw).replace(/\s/g,'').toLowerCase()==='completed'?'Completed':karbonStatus(raw);
-export default function KarbonWorkPreview({today,query,onQueryChange,onBack,filters,setFilters,closedGroups,setClosedGroups,onUnavailable,clients=[],onImported=()=>{},onRefreshTasks=()=>{},renderTaskForm=null}) {
+export default function KarbonWorkPreview({today,query,onQueryChange,onBack,filters,setFilters,closedGroups,setClosedGroups,onUnavailable,clients=[],onImported=()=>{},onRefreshTasks=()=>{},renderTaskForm=null,onTourInfo}) {
   const [result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[lastLoaded,setLastLoaded]=useState(null),[showLinked,setShowLinked]=useState(false);
   const [linkRow,setLinkRow]=useState(null),[clientQuery,setClientQuery]=useState(''),[targetId,setTargetId]=useState(''),[linkBusy,setLinkBusy]=useState(false),[message,setMessage]=useState('');
   const [selected,setSelected]=useState([]),[destination,setDestination]=useState('available'),[day,setDay]=useState(today);
@@ -48,6 +47,7 @@ export default function KarbonWorkPreview({today,query,onQueryChange,onBack,filt
   function updateBatch(next){batchRef.current=next;setBatch(next);}
   const current=batch?.items[batch.index];
   const blocked=comparing||busy||linkBusy||planBusy||!!batch||!!linkRow;
+  useEffect(()=>{onTourInfo?.({ready:!!result,allowStatus:result?.allow_status_changes===true,allowClose:result?.allow_submit_close===true,error:!result&&!busy?error:''});},[onTourInfo,result,busy,error]);
   const maySelect=row=>selectionMode==='status'&&result?.allow_status_changes?true:mayPlan(row);
   const mayPlan=row=>!!renderTaskForm&&!row.already_planned&&(row.client_linked||(!row.already_linked&&!!row.client_identity&&!!result?.diagnostics));
   async function load(force=false,automatic=false){
@@ -252,7 +252,7 @@ export default function KarbonWorkPreview({today,query,onQueryChange,onBack,filt
   const fresh=age!==null&&age<5;
   const syncLabel=busy?'Syncing…':!online?'Offline':syncFailed?'Sync failed':result?.partial?'Partial sync':lastLoaded?(fresh?'Synced':'Not recently synced'):'Not synced';
   const ageLabel=age===null?'':age<1?'Just now':age===1?'1 minute ago':age<60?`${age} minutes ago`:`${Math.floor(age/60)}h ${age%60}m ago`;
-  return <section className="ww-lane ww-planned-list kw-compact"><div className="kw-header"><div className="kw-heading"><button type="button" className="cb-btn cb-btn-sm kw-back" onClick={onBack} disabled={blocked||!!linkRow}><ArrowLeft size={15}/> Back to Planner</button><h1>Karbon work</h1><PlannerTour scope=".kw-compact" disabled={!result||blocked} steps={karbonTourSteps({allowStatus:result?.allow_status_changes===true,allowClose:result?.allow_submit_close===true})}/></div><div className="ww-search kw-search"><Search size={15}/><input aria-label="Search Karbon work" placeholder="Search client or task" value={query} onChange={e=>onQueryChange(e.target.value)}/></div><div className="kw-sync"><span role="status" className={`kw-sync-state ${!busy&&online&&!syncFailed&&!result?.partial&&fresh?'kw-sync-ok':!busy&&(syncFailed||result?.partial||!fresh)?'kw-sync-warn':''}`}>{syncLabel}</span>{lastLoaded&&<small title={lastLoaded.toLocaleString()}>Last synced {ageLabel}{result?.cached?' · cached':''}</small>}<button type="button" className="cb-btn cb-btn-sm" onClick={()=>load(true)} disabled={blocked||!!linkRow||!online}>{busy?'Syncing…':'Sync now'}</button>{result?.diagnostics&&<button type="button" className="cb-btn cb-btn-sm" onClick={()=>diagnosticsDialog.current?.showModal()}>Diagnostics</button>}</div></div>
+  return <section className="ww-lane ww-planned-list kw-compact"><div className="kw-header"><div className="kw-heading"><button type="button" className="cb-btn cb-btn-sm kw-back" onClick={onBack} disabled={blocked||!!linkRow}><ArrowLeft size={15}/> Back to Planner</button><h1>Karbon work</h1></div><div className="ww-search kw-search"><Search size={15}/><input aria-label="Search Karbon work" placeholder="Search client or task" value={query} onChange={e=>onQueryChange(e.target.value)}/></div><div className="kw-sync"><span role="status" className={`kw-sync-state ${!busy&&online&&!syncFailed&&!result?.partial&&fresh?'kw-sync-ok':!busy&&(syncFailed||result?.partial||!fresh)?'kw-sync-warn':''}`}>{syncLabel}</span>{lastLoaded&&<small title={lastLoaded.toLocaleString()}>Last synced {ageLabel}{result?.cached?' · cached':''}</small>}<button type="button" className="cb-btn cb-btn-sm" onClick={()=>load(true)} disabled={blocked||!!linkRow||!online}>{busy?'Syncing…':'Sync now'}</button>{result?.diagnostics&&<button type="button" className="cb-btn cb-btn-sm" onClick={()=>diagnosticsDialog.current?.showModal()}>Diagnostics</button>}</div></div>
     {result&&<div className="kw-filters">
       <div className="kw-status" role="group" aria-label="Karbon status">{statuses.map(v=><button key={v} type="button" className={`cb-btn kw-status-card ${filters.status===v?'cb-btn-primary':''}`} aria-pressed={filters.status===v} disabled={blocked} onClick={()=>changeFilter('status',v)}><strong>{counts[v]}</strong><span>{v}</span></button>)}</div>
       <div className="kw-unified-toolbar"><div className="kw-filter-row">{[
