@@ -1,0 +1,48 @@
+import {useEffect,useRef,useState} from 'react';
+import {api,getToken} from './api.js';
+
+export default function KarbonPlannerSettings({readOnly=false}) {
+  const [config,setConfig]=useState(null),[enabled,setEnabled]=useState(false),[ids,setIds]=useState([]);
+  const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+  const alive=useRef(false),lock=useRef(false);
+  function apply(data){setConfig(data);setEnabled(data.enabled===true);setIds(data.member_ids||[]);}
+  async function load(){
+    const token=getToken();setError('');setMessage('');
+    try{const data=await api.getKarbonPlannerSettings();if(alive.current&&token===getToken())apply(data);}
+    catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not load Karbon work settings');}
+  }
+  useEffect(()=>{alive.current=true;load();return()=>{alive.current=false;};},[]);
+  async function save(){
+    if(!config||readOnly||lock.current)return;
+    lock.current=true;setBusy(true);setError('');setMessage('');const token=getToken();
+    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version});if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved. Reopen Planner to apply the change.');}}
+    catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not save Karbon work settings');}
+    finally{lock.current=false;if(alive.current&&token===getToken())setBusy(false);}
+  }
+  const dirty=!!config&&(enabled!==config.configured_enabled||(enabled&&!config.enabled)||JSON.stringify([...ids].sort())!==JSON.stringify([...(config.member_ids||[])].sort()));
+  const shown=(config?.members||[]).filter(m=>m.name.toLowerCase().includes(search.trim().toLowerCase()));
+  return <div style={{marginTop:16,paddingTop:12,borderTop:'1px solid var(--line)'}}>
+    <div className="cb-tmpl-name">Karbon work in Planner</div>
+    <div className="cb-hint" style={{margin:'6px 0 10px'}}>Enable the Karbon work tab for selected employees. Only directly assigned, authorised work is retrieved. This does not change the Karbon Check pilot or native Automations.</div>
+    {!config&&!error&&<div className="cb-hint">Loading settings…</div>}
+    {config&&<>
+      <div className="cb-hint" style={{marginBottom:8}}>Status: <strong>{config.enabled?'Enabled':config.configured_enabled?'Inactive — approval or credentials changed':'Disabled'}</strong></div>
+      {!config.ready&&<div className="cb-hint" style={{marginBottom:8}}>{!config.connected?'Connect Karbon above first. ':''}{!config.public_access_approved?'Public-only API access must be approved by the deployment administrator. ':''}{!config.deployment_enabled?'The deployment safety switch is off.':''}</div>}
+      <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={busy||readOnly||(!config.ready&&!enabled)}/> Enable Karbon work in Planner</label>
+      <div className="cb-label" style={{marginBottom:6}}>Authorised employees ({ids.length})</div>
+      <input className="cb-input" style={{maxWidth:360,marginBottom:8}} placeholder="Search employees" value={search} onChange={e=>setSearch(e.target.value)} />
+      <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
+        <button type="button" className="cb-btn cb-btn-sm" disabled={busy||readOnly||!shown.length} onClick={()=>setIds(old=>[...new Set([...old,...shown.map(m=>m.id)])])}>Select visible</button>
+        <button type="button" className="cb-btn cb-btn-sm" disabled={busy||readOnly||!ids.length} onClick={()=>setIds([])}>Clear selection</button>
+      </div>
+      <div style={{maxHeight:220,overflowY:'auto',border:'1px solid var(--line)',borderRadius:6,padding:8,maxWidth:520}}>
+        {shown.map(m=><label key={m.id} style={{display:'flex',gap:8,alignItems:'center',padding:'5px 2px'}}><input type="checkbox" checked={ids.includes(m.id)} disabled={busy||readOnly} onChange={e=>setIds(old=>e.target.checked?[...old,m.id]:old.filter(id=>id!==m.id))}/>{m.name}</label>)}
+        {!shown.length&&<div className="cb-hint">No matching employees.</div>}
+      </div>
+      <div className="cb-hint" style={{margin:'8px 0'}}>Confirm that the configured Karbon API credentials exclude private and hidden work before enabling. Changing credentials invalidates the saved approval.</div>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" className="cb-btn cb-btn-primary" disabled={busy||readOnly||!dirty||(enabled&&(!config.ready||!ids.length))} onClick={save}>{busy?'Saving…':'Save Karbon work settings'}</button><button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={load}>Reload settings</button></div>
+    </>}
+    {!config&&error&&<button type="button" className="cb-btn cb-btn-sm" onClick={load}>Retry</button>}
+    {error&&<div className="cb-error" role="alert" style={{marginTop:8}}>{error}</div>}{message&&<div className="cb-hint" role="status" style={{marginTop:8}}>{message}</div>}
+  </div>;
+}

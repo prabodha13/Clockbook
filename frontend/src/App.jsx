@@ -14,6 +14,7 @@ import {
   Calendar as CalendarIcon, Video, Edit3, Ban, MoreVertical, HeartHandshake, Search, HelpCircle,
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
 } from "lucide-react";
+import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
@@ -5524,6 +5525,7 @@ function SettingsView({
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
               <KarbonWorkTypeRules key={activeWorkspaceId} templates={templates} />
+              {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} />}
             </div>
 
             <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0 16px" }} />

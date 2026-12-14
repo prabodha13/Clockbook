@@ -68,6 +68,8 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
+  getKarbonPlannerSettings: () => request("/integrations/karbon/planner-settings", {cache:"no-store"}),
+  saveKarbonPlannerSettings: payload => request("/integrations/karbon/planner-settings", {method:"PUT",body:JSON.stringify(payload)}),
   getKarbonPlannerAvailability: () => request("/integrations/karbon/planner-availability", {cache:"no-store"}, 8000),
   getKarbonPlannerPreview: () => request("/integrations/karbon/planner-preview", {cache:"no-store"}, 35000),
   getPlanner: (includeWork = true) => request(includeWork ? "/planner" : "/planner?include_work=false", {cache:"no-store"}),
