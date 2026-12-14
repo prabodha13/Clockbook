@@ -157,3 +157,18 @@
 /* Keep expand/collapse beside planning controls, wrapping as a single group on narrow screens. */
 .kw-compact .kw-unified-toolbar .kw-group-controls{margin-left:auto;flex:0 0 auto;align-items:center;flex-wrap:nowrap;gap:8px}
 .kw-compact .kw-unified-toolbar .kw-group-controls>button{padding:0 8px;white-space:nowrap}
+
+/* Compact bulk toolbar: reserve stable widths for both action modes. */
+.kw-dedicated-page .kw-compact .kw-unified-toolbar{gap:8px 8px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row{gap:6px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row label{width:116px;min-width:116px;flex:0 0 116px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls{gap:6px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-select-first{flex:0 0 96px;width:96px;min-width:96px;max-width:96px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-deselect{flex:0 0 84px;width:84px;min-width:84px;max-width:84px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-selection-count{flex:0 0 102px;width:102px;min-width:102px;max-width:102px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>select.ww-input{flex:0 0 126px;width:126px;min-width:126px;max-width:126px;text-overflow:ellipsis}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>select.kw-action-mode{flex:0 0 146px;width:146px;min-width:146px;max-width:146px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>.kw-plan-button{flex:0 0 144px;width:144px;min-width:144px;max-width:144px}
+.kw-compact .kw-unified-toolbar .kw-group-controls{gap:6px}
+/* Keep the column heading visible within the actual scrolling lane. */
+.kw-compact .ww-lane-body>.kw-list-heading{position:sticky;top:0;z-index:3;background:var(--surface,#fff);box-sizing:border-box;min-height:30px;border-bottom:1px solid var(--line,#dbe2dd)}
