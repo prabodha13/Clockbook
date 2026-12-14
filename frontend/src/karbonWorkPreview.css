@@ -95,3 +95,13 @@
 .kw-link-dialog-body{display:flex;flex-direction:column;gap:9px;padding:16px 18px;min-height:0;overflow:auto;overscroll-behavior:contain}.kw-link-dialog-body>small,.kw-link-source small{font-size:12px;color:var(--ink-soft,#64746b)}
 .kw-link-source{padding:10px 12px;border-radius:6px;background:rgba(90,125,100,.08);display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}.kw-link-dialog-body>label{font-size:13px;font-weight:600}.kw-link-dialog-body>.cb-input{width:100%;box-sizing:border-box}
 .kw-link-results{max-height:240px;min-height:65px;overflow:auto;border:1px solid var(--line,#dbe2dd);border-radius:6px;overscroll-behavior:contain}.kw-link-option{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;border-bottom:1px solid var(--line,#dbe2dd);font-size:13px}.kw-link-option:last-child{border-bottom:0}.kw-link-option:hover,.kw-link-option-selected{background:rgba(90,125,100,.10)}.kw-link-option input{flex:none;accent-color:#245740}.kw-link-option span{min-width:0;overflow-wrap:anywhere}.kw-link-option small{display:block;color:var(--ink-soft,#64746b);font-size:11px;margin-top:2px}.kw-link-dialog-footer{justify-content:flex-end;border-top:1px solid var(--line,#dbe2dd);flex-wrap:wrap}
+
+/* Keep linking controls and results stable as searches and refreshes finish. */
+.kw-link-dialog{height:min(640px,85vh);max-height:85vh;scrollbar-gutter:stable}
+.kw-link-dialog-body{flex:1;scrollbar-gutter:stable}
+.kw-link-results{height:220px;min-height:220px;max-height:220px;flex:none;scrollbar-gutter:stable;overflow-y:scroll}
+.kw-link-result-status{min-height:32px;display:flex;align-items:center}
+.kw-link-dialog-footer .kw-add-link{margin-right:auto}
+.kw-add-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.kw-add-code .cb-input{flex:1;min-width:120px}
+@media(max-height:650px){.kw-link-results{height:150px;min-height:150px;max-height:150px}}
