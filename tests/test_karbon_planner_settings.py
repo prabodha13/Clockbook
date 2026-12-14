@@ -42,7 +42,7 @@ class SettingsTests(unittest.TestCase):
         self.public=Mock(return_value=True); self.binding=Mock(return_value='bound')
         self.permission=Mock();self.view=Mock(return_value=settings_view())
         self.planner=Mock();self.snapshot_model=MagicMock()
-        self.env=get_funcs({'_karbon_planner_policy','_karbon_planner_preview_enabled','_require_karbon_planner_manager','save_karbon_planner_settings'},dict(os=os,json=json,HTTPException=HTTPException,IntegrityError=IntegrityError,StaleDataError=StaleDataError,PERMISSION_MANAGE_INTEGRATIONS='manage_integrations',KARBON_PLANNER_POLICY_KEY='karbon_planner_policy',_karbon_planner_policy_row=self.saved,_karbon_pilot_dynamic_mode=self.public,_karbon_planner_credential_binding=self.binding,_require_delegated_admin_permission=self.permission,_karbon_planner_settings_view=self.view,models=NS(TenantSetting=NS,KarbonPlannerSnapshot=self.snapshot_model),planner=self.planner,JSONResponse=lambda data,headers:data))
+        self.env=get_funcs({'_karbon_planner_policy','_karbon_planner_preview_enabled','_require_karbon_planner_manager','_require_karbon_planner_settings_manager','save_karbon_planner_settings'},dict(os=os,json=json,HTTPException=HTTPException,IntegrityError=IntegrityError,StaleDataError=StaleDataError,PERMISSION_MANAGE_INTEGRATIONS='manage_integrations',PERMISSION_MANAGE_KARBON_PLANNER='manage_karbon_planner',KARBON_PLANNER_POLICY_KEY='karbon_planner_policy',_karbon_planner_policy_row=self.saved,_karbon_pilot_dynamic_mode=self.public,_karbon_planner_credential_binding=self.binding,_require_delegated_admin_permission=self.permission,_karbon_planner_settings_view=self.view,models=NS(TenantSetting=NS,KarbonPlannerSnapshot=self.snapshot_model),planner=self.planner,JSONResponse=lambda data,headers:data))
         self.enabled=self.env['_karbon_planner_preview_enabled'];self.save=self.env['save_karbon_planner_settings']
         self.switch=patch.dict(os.environ,{'CLOCKBOOK_KARBON_PILOT_ENABLED':'1','CLOCKBOOK_KARBON_PLANNER_PREVIEW_TENANTS':'ignored'});self.switch.start();self.addCleanup(self.switch.stop)
     def test_missing_policy_defaults_off(self):
@@ -65,10 +65,40 @@ class SettingsTests(unittest.TestCase):
         self.binding.side_effect=HTTPException(503);self.assertFalse(self.enabled(self.member,self.db))
     def test_malformed_policy_denied(self):
         self.saved.return_value=NS(value='{"enabled":true,"member_ids":"m1"}');self.assertFalse(self.enabled(self.member,self.db))
-    def test_pod_admin_denied(self):
+    def test_pod_admin_cannot_disable_workspace(self):
         self.member.role='admin';self.member.pod_id='p1'
         with self.assertRaises(HTTPException) as e:self.save({'enabled':False,'member_ids':[],'version':2},self.member,self.db)
         self.assertEqual(e.exception.status_code,403);self.db.commit.assert_not_called()
+    def test_settings_uses_separate_permission(self):
+        self.env['_require_karbon_planner_settings_manager'](self.member)
+        self.permission.assert_called_once_with(self.member,'manage_karbon_planner')
+    def test_unrestricted_delegate_can_save(self):
+        self.member.role='admin'
+        self.save({'enabled':True,'member_ids':['m1','m2'],'version':2,'allow_status_changes':True},self.member,self.db)
+        self.assertTrue(json.loads(self.saved.return_value.value)['allow_status_changes'])
+    def test_delegate_cannot_change_native_automations(self):
+        self.member.role='admin'
+        with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['m1'],'version':2,'native_automations_enabled':False},self.member,self.db)
+        self.assertEqual(e.exception.status_code,403);self.db.commit.assert_not_called()
+    def test_pod_membership_preserves_other_pods_and_super_admin(self):
+        self.member.role='admin';self.member.pod_id='p1';self.saved.return_value=row(ids=['m1','other-pod','super'])
+        self.save({'enabled':True,'member_ids':['m2'],'version':2},self.member,self.db)
+        data=json.loads(self.saved.return_value.value)
+        self.assertEqual(data['member_ids'],['m2','other-pod','super']);self.assertEqual(data['credential_binding'],'bound')
+        self.snapshot_model.member_id.in_.assert_called_once_with({'m1'})
+    def test_pod_cannot_change_write_permissions(self):
+        self.member.role='admin';self.member.pod_id='p1'
+        with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['m1'],'version':2,'allow_status_changes':True},self.member,self.db)
+        self.assertEqual(e.exception.status_code,403);self.db.commit.assert_not_called()
+    def test_pod_cannot_reapprove_rotated_credentials(self):
+        self.member.role='admin';self.member.pod_id='p1';self.binding.return_value='rotated'
+        with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['m1','m2'],'version':2},self.member,self.db)
+        self.assertEqual(e.exception.status_code,409);self.db.commit.assert_not_called()
+    def test_pod_cannot_add_outside_scope(self):
+        self.member.role='admin';self.member.pod_id='p1'
+        with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['other-pod'],'version':2},self.member,self.db)
+        self.assertEqual(e.exception.status_code,403);self.db.commit.assert_not_called()
+
     def test_out_of_scope_member_denied(self):
         with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['other-tenant'],'version':2},self.member,self.db)
         self.assertEqual(e.exception.status_code,403);self.db.commit.assert_not_called()

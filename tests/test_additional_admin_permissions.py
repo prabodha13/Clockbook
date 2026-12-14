@@ -304,3 +304,28 @@ def test_tracked_time_is_hidden_from_admin_until_explicitly_granted():
         assert visible[0]["tracked_hours"] == 0.25
     finally:
         s.close()
+
+
+def test_karbon_planner_permission_is_independent_and_admin_only():
+    s = database.SessionLocal()
+    try:
+        tenant = _tenant(s, 'tenant_karbon_planner_permission')
+        owner = _member(s, tenant.id, 'kp-owner@example.com', 'super_admin')
+        admin = _member(s, tenant.id, 'kp-admin@example.com', 'admin')
+        staff = _member(s, tenant.id, 'kp-staff@example.com', 'member')
+        permission = main.PERMISSION_MANAGE_KARBON_PLANNER
+        with pytest.raises(HTTPException) as denied:
+            main._require_karbon_planner_settings_manager(admin)
+        assert denied.value.status_code == 403
+        admin = main.update_member_additional_permissions(admin.id, schemas.MemberAdditionalPermissionsUpdate(permissions=[permission], expected_version=admin.version), current_member=owner, db=s)
+        main._require_karbon_planner_settings_manager(admin)
+        main._require_karbon_planner_settings_manager(owner)
+        with pytest.raises(HTTPException):
+            main._require_karbon_planner_manager(admin)
+        with pytest.raises(HTTPException):
+            main.update_member_additional_permissions(staff.id, schemas.MemberAdditionalPermissionsUpdate(permissions=[permission], expected_version=staff.version), current_member=owner, db=s)
+        admin = main.update_member_additional_permissions(admin.id, schemas.MemberAdditionalPermissionsUpdate(permissions=[], expected_version=admin.version), current_member=owner, db=s)
+        with pytest.raises(HTTPException):
+            main._require_karbon_planner_settings_manager(admin)
+    finally:
+        s.close()
