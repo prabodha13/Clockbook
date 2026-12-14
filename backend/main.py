@@ -8628,6 +8628,8 @@ def _karbon_planner_preview_row(item, email):
     code = item.get("ClientUserDefinedIdentifier")
     row["client_code"] = code.strip().upper() if isinstance(code, str) and len(code) <= 256 else ""
     row["status"] = status
+    work_type = item.get("WorkType")
+    row["work_type"] = work_type.strip() if isinstance(work_type, str) and len(work_type) <= 160 else ""
     row["client_identity"] = _karbon_planner_client_identity(item)
     for target, source in (("start_date", "StartDate"), ("deadline_date", "DeadlineDate")):
         value = item.get(source)

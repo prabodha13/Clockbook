@@ -247,7 +247,7 @@ def register(app, core):
 
 def cache_projection(item, email):
     """Only the fields consumed by the preview are persisted, never credentials or full API objects."""
-    keys = ('WorkItemKey','Title','ClientName','ClientKey','ClientType','ClientUserDefinedIdentifier','PrimaryStatus','AssigneeEmailAddress','StartDate','DeadlineDate','DueDate')
+    keys = ('WorkItemKey','Title','ClientName','ClientKey','ClientType','ClientUserDefinedIdentifier','PrimaryStatus','WorkType','AssigneeEmailAddress','StartDate','DeadlineDate','DueDate')
     if not isinstance(item, dict):
         return None
     assignee = item.get('AssigneeEmailAddress')
