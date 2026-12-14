@@ -8573,13 +8573,14 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
 _KARBON_PLANNER_ACTIVE_STATUSES = ("Planned", "Ready To Start", "In Progress", "Waiting")
 
 
-def _karbon_planner_fetch_pages(client, safe_email):
+def _karbon_planner_fetch_pages(client, safe_email, statuses=_KARBON_PLANNER_ACTIVE_STATUSES):
     # Bound on-demand requests and elapsed time; never follow a foreign URL.
     endpoint = "https://api.karbonhq.com/v3/WorkItems"
     rows, pages, partial = [], 0, False
     end = time.monotonic() + 24
-    for status in _KARBON_PLANNER_ACTIVE_STATUSES:
-        params = {"$filter": f"AssigneeEmailAddress eq '{safe_email}' and PrimaryStatus eq '{status}'",
+    for status in statuses:
+        condition = f"AssigneeEmailAddress eq '{safe_email}'" + (f" and PrimaryStatus eq '{status}'" if status else "")
+        params = {"$filter": condition,
                   "$orderby": "DeadlineDate", "$top": 100}
         url, offset, visited = endpoint, 0, set()
         while True:
@@ -8610,7 +8611,7 @@ def _karbon_planner_fetch_pages(client, safe_email):
             elif len(batch) == 100:
                 # Some responses omit the cursor even for a full page.
                 url = endpoint
-                params = {"$filter": f"AssigneeEmailAddress eq '{safe_email}' and PrimaryStatus eq '{status}'",
+                params = {"$filter": condition,
                           "$orderby": "DeadlineDate", "$top": 100, "$skip": offset}
             else:
                 break
@@ -8807,17 +8808,21 @@ def _karbon_planner_client_resolution(member, row, matches):
 
 
 @app.get("/api/integrations/karbon/planner-preview", include_in_schema=False)
-def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), refresh: bool = True):
+def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), refresh: bool = True, compare_statuses: bool = False):
     """Bounded on-demand synchronisation; cache never grants permission to import."""
     cached = False
     fetched_at = None
+    catalogue = None
+    if compare_statuses:
+        _require_karbon_planner_manager(current_member)
+        refresh = True
     def response(available=False, reason="not_authorised", items=None, partial=False, diagnostics=None):
         if diagnostics is not None:
             try:
                 _require_karbon_planner_manager(current_member)
             except HTTPException:
                 diagnostics = None
-        return JSONResponse({"available": available, "reason": reason, "items": items or [], "allow_status_changes": available and karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_status_changes"), "allow_submit_close": available and karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_submit_close"), "partial": partial, "cached": cached, "fetched_at": fetched_at.isoformat() + "Z" if fetched_at else None, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"available": available, "reason": reason, "items": items or [], "allow_status_changes": available and karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_status_changes"), "allow_submit_close": available and karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_submit_close"), "status_catalogue": catalogue, "partial": partial, "cached": cached, "fetched_at": fetched_at.isoformat() + "Z" if fetched_at else None, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
     if not _karbon_planner_preview_enabled(current_member, db):
         return response(reason="disabled")
     if not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
@@ -8847,7 +8852,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             safe_email = current_member.email.strip().replace("'", "''")
             fetched_at = datetime.utcnow()
             with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as client:
-                items, pages, partial = _karbon_planner_fetch_pages(client, safe_email)
+                items, pages, partial = _karbon_planner_fetch_pages(client, safe_email, (None,) if compare_statuses else _KARBON_PLANNER_ACTIVE_STATUSES)
     except HTTPException as exc:
         if exc.status_code == 429:
             raise
@@ -8866,7 +8871,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             return response(reason="disabled")
     except HTTPException:
         return response(reason="disabled")
-    if not cached and not partial:
+    if not cached and not partial and not compare_statuses:
         # Only a full successful fetch replaces the previous snapshot.
         karbon_planning.write_snapshot(db, current_member, credentials_at_start, identity[0], items, pages, fetched_at)
     diagnostics = dict(returned=len(items), pages=pages, status_counts={}, due_date_fallback=0, assignment_mismatch=0, status_excluded=0,
@@ -8936,6 +8941,13 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     diagnostics["eligible_without_deadline"] = sum(row["deadline_date"] is None for row in output)
     diagnostics["due_date_fallback"] = sum(row["deadline_source"] == "DueDate" for row in output)
     output.sort(key=lambda row: (row["deadline_date"] or "9999-12-31", row["title"].casefold()))
+    diagnostics["comparison_without_status_filter"] = compare_statuses
+    diagnostics["visible_secondary_counts"] = {}
+    for row in output:
+        label = row["status"] + " / " + (row.get("secondary_status") or "(none)")
+        diagnostics["visible_secondary_counts"][label] = diagnostics["visible_secondary_counts"].get(label, 0) + 1
+    if karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_status_changes"):
+        catalogue = karbon_planning.status_catalogue(sys.modules[__name__], db, current_member, credentials_at_start)
     return response(True, "available", output, partial=partial, diagnostics=diagnostics)
 
 

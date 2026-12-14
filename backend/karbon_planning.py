@@ -176,6 +176,53 @@ def normal_status(value):
     return STATUS_VALUES.get(value.replace(' ', '').casefold()) if isinstance(value, str) else None
 
 
+# Cache only the status catalogue, scoped to the workspace and credential binding.
+# A process restart causes one fresh read; no polling or schema migration.
+from threading import Lock
+from time import monotonic
+_status_cache = {}
+_status_cache_lock = Lock()
+
+def parse_status_catalogue(data):
+    groups = {}
+    for group in data['WorkStatuses']:
+        primary = normal_status(group.get('Name'))
+        if not primary:
+            continue
+        groups[primary] = [(c['WorkStatusKey'], c['Name']) for c in group.get('Children', [])
+                           if c.get('Type') == 'Secondary' and isinstance(c.get('WorkStatusKey'), str) and isinstance(c.get('Name'), str)]
+    result = {}
+    for work in data['WorkTypes']:
+        available = {k.lower(): v for k,v in work['AvailableStatuses'].items()}
+        primaries = {normal_status(v) for v in available['primary']}
+        keys = set(available['secondary'])
+        result[work['Name']] = {primary: [name for key,name in children if key in keys]
+                                for primary,children in groups.items() if primary in primaries}
+    return result
+
+def status_catalogue(core, db, member, binding):
+    key = (member.tenant_id, binding)
+    with _status_cache_lock:
+        now = monotonic()
+        existing = _status_cache.get(key)
+        if existing and now-existing[0] < existing[2]:
+            return existing[1]
+        try:
+            with httpx.Client(timeout=5.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
+                response = http.get('https://api.karbonhq.com/v3/TenantSettings')
+                response.raise_for_status()
+                catalogue = parse_status_catalogue(response.json())
+            ttl = 86400
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            catalogue, ttl = None, 60
+        # Discard previous credentials and expired entries.
+        for old in list(_status_cache):
+            if old[0] == key[0] or now-_status_cache[old][0] >= _status_cache[old][2]:
+                _status_cache.pop(old, None)
+        _status_cache[key] = (now, catalogue, ttl)
+        return catalogue
+
+
 def write_allowed(core, db, member, permission):
     return (core._karbon_planner_preview_enabled(member, db) and
             core._karbon_planner_policy(core._karbon_planner_policy_row(db, member.tenant_id)).get(permission) is True)
@@ -225,7 +272,7 @@ def _record_completion_note(db, tenant_id, actor_id, key, headers, email, name):
     return outcome
 
 
-def change_status(core, db, member, key, target, permission, expected=None, task_id=None):
+def change_status(core, db, member, key, target, permission, expected=None, task_id=None, secondary=None, expected_secondary=None, check_secondary=False):
     if not write_allowed(core, db, member, permission):
         raise HTTPException(403, 'Karbon status changes are disabled')
     target = normal_status(target)
@@ -235,11 +282,18 @@ def change_status(core, db, member, key, target, permission, expected=None, task
         raise HTTPException(422, 'Invalid Karbon work key')
     _charge_work_action(core, db, member)
     _lock(core, db, member, key, template_lock=False)
-    row, binding, _ = _live_work(core, db, member, key, status_action=True, rate_limit=False)
+    row, binding, work_type = _live_work(core, db, member, key, status_action=True, rate_limit=False)
     if not write_allowed(core, db, member, permission) or binding != core._karbon_planner_credential_binding(db):
         raise HTTPException(403, 'Karbon permissions or connection changed')
     client = _resolve_client(core, db, member, row, binding, allow_unmatched=True)
     previous = normal_status(row['status'])
+    old_secondary = row.get('_secondary_status')
+    if check_secondary and (normal_status(expected) != previous or (expected_secondary or None) != (old_secondary or None)):
+        raise HTTPException(409, 'Karbon secondary status changed; sync again')
+    if secondary is not None:
+        catalogue = status_catalogue(core, db, member, binding)
+        if not catalogue or secondary not in catalogue.get(work_type, {}).get(target, []):
+            raise HTTPException(422, 'Secondary status is not configured for this work type')
     if previous == 'Completed' and target != 'Completed':
         raise HTTPException(409, 'Completed work cannot be reopened from ClockBook')
     if expected is not None and normal_status(expected) != previous and previous != target:
@@ -253,15 +307,15 @@ def change_status(core, db, member, key, target, permission, expected=None, task
         raise HTTPException(409, 'Review reassigned tasks in Karbon before closing this work')
     if target == 'Completed' and any(t.status != 'submitted' or not t.submitted_at or any(not x.get('end') for x in t.segments or []) for t in tasks):
         raise HTTPException(409, 'Submit every linked task before closing this Karbon work item')
-    if previous == target:
+    if previous == target and (secondary == old_secondary or (secondary is None and not check_secondary)):
         db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=member.tenant_id, member_id=member.id).delete(synchronize_session=False)
         db.commit()
-        return {'status': target}
+        return {'status': target, **({'secondary_status': old_secondary} if check_secondary else {})}
     # A primary-only PATCH clears secondary status. UI explicitly confirms this effect.
-    audit = {'previous': previous, 'new': target, 'previous_secondary': row.get('_secondary_status')}
+    audit = {'previous': previous, 'new': target, 'previous_secondary': old_secondary, **({'new_secondary': secondary} if check_secondary or secondary is not None else {})}
     try:
         with httpx.Client(timeout=8.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
-            response = http.patch(f'https://api.karbonhq.com/v3/WorkItems/{key}', json={'PrimaryStatus': target})
+            response = http.patch(f'https://api.karbonhq.com/v3/WorkItems/{key}', json={'PrimaryStatus': target, **({'SecondaryStatus': secondary} if secondary is not None else {})})
         if response.status_code not in (200, 204):
             raise HTTPException(409 if response.status_code == 409 else 502, 'Karbon did not confirm the change; sync before retrying')
         if response.status_code == 200:
@@ -278,7 +332,7 @@ def change_status(core, db, member, key, target, permission, expected=None, task
         with httpx.Client(timeout=8.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
             verified = http.get(f'https://api.karbonhq.com/v3/WorkItems/{key}')
             actual = verified.json() if verified.status_code == 200 else None
-        if not isinstance(actual, dict) or actual.get('WorkItemKey') != key or normal_status(actual.get('PrimaryStatus')) != target:
+        if not isinstance(actual, dict) or actual.get('WorkItemKey') != key or normal_status(actual.get('PrimaryStatus')) != target or (actual.get('SecondaryStatus') or None) != secondary:
             raise HTTPException(502, 'Karbon update not verified; sync before retrying')
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, 'Karbon update not verified; sync before retrying')
@@ -286,7 +340,7 @@ def change_status(core, db, member, key, target, permission, expected=None, task
     # Invalidate the actor snapshot, preventing a later cached read from restoring the old status.
     db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=member.tenant_id, member_id=member.id).delete(synchronize_session=False)
     note_args = None
-    if target == 'Completed':
+    if target == 'Completed' and previous != 'Completed':
         try:
             if write_allowed(core, db, member, 'record_completion_notes') and binding == core._karbon_planner_credential_binding(db):
                 note_args = (member.tenant_id, member.id, key, core._karbon_headers(db), row['_verified_email'], member.name or row['_verified_email'])
@@ -296,15 +350,17 @@ def change_status(core, db, member, key, target, permission, expected=None, task
     # The status audit and completion are durable before the optional note is attempted.
     if note_args:
         outcome = _record_completion_note(db, *note_args)
-        return {'status': target, 'completion_note': outcome}
-    return {'status': target}
+        return {'status': target, **({'secondary_status': actual.get('SecondaryStatus')} if check_secondary else {}), 'completion_note': outcome}
+    return {'status': target, **({'secondary_status': actual.get('SecondaryStatus')} if check_secondary else {})}
 
 def register(app, core):
     @app.post('/api/integrations/karbon/work-status', include_in_schema=False)
     def update_status(payload: dict, member=Depends(core.get_current_member), db=Depends(core.get_db)):
-        if payload.get('confirm_clear_secondary') is not True or not normal_status(payload.get('expected_status')):
+        if payload.get('secondary_status') is not None and (not isinstance(payload['secondary_status'], str) or not payload['secondary_status'] or len(payload['secondary_status']) > 256 or 'expected_secondary' not in payload):
+            raise HTTPException(422, 'Invalid secondary status selection')
+        if (payload.get('secondary_status') is None and payload.get('confirm_clear_secondary') is not True) or not normal_status(payload.get('expected_status')):
             raise HTTPException(422, 'Confirm the status change and secondary status reset')
-        return change_status(core, db, member, payload.get('work_key'), payload.get('status'), 'allow_status_changes', payload.get('expected_status'))
+        return change_status(core, db, member, payload.get('work_key'), payload.get('status'), 'allow_status_changes', payload.get('expected_status'), secondary=payload.get('secondary_status'), expected_secondary=payload.get('expected_secondary'), check_secondary='expected_secondary' in payload)
 
     @app.get('/api/integrations/karbon/task-close/{task_id}', include_in_schema=False)
     def close_capability(task_id: str, member=Depends(core.get_current_member), db=Depends(core.get_db)):
