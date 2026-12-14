@@ -1931,9 +1931,10 @@ def get_meeting_now(current_member: models.Member = Depends(get_current_member),
 
     now = datetime.utcnow()
     # A generous look-back window so an already-in-progress meeting is still found, the
-    # precise "is this actually happening right now" check happens below regardless
+    # precise upcoming or in-progress meeting check happens below regardless
     time_min = (now - timedelta(hours=6)).isoformat() + "Z"
-    time_max = (now + timedelta(minutes=1)).isoformat() + "Z"
+    reminder_cutoff = now + timedelta(minutes=2)
+    time_max = reminder_cutoff.isoformat() + "Z"
     try:
         resp = httpx.get(
             "https://www.googleapis.com/calendar/v3/calendars/primary/events",
@@ -1959,14 +1960,14 @@ def get_meeting_now(current_member: models.Member = Depends(get_current_member),
             continue  # an all-day event, not a timed meeting
         start_dt = parse_utc_naive(start)
         end_dt = parse_utc_naive(end)
-        if start_dt and end_dt and start_dt <= now <= end_dt:
+        if start_dt and end_dt and start_dt <= reminder_cutoff and now <= end_dt:
             already_tracked = db.query(models.TaskInstance.id).filter(
                 models.TaskInstance.owner_id == current_member.id,
                 models.TaskInstance.source_calendar_event_id == event.get("id"),
             ).first()
             if already_tracked:
                 continue
-            return {"connected": True, "meeting": {"id": event.get("id"), "summary": event.get("summary") or "Meeting"}}
+            return {"connected": True, "meeting": {"id": event.get("id"), "summary": event.get("summary") or "Meeting", "starts_at": start_dt.isoformat() + "Z"}}
 
     return {"connected": True, "meeting": None}
 
