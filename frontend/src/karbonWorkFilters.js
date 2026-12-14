@@ -15,9 +15,8 @@ export function matchesKarbonFilters(row,f,today,query=''){
  const weekday=new Date(`${today}T12:00:00Z`).getUTCDay(),end=shift(today,(7-weekday)%7);
  switch(f.deadline){case 'overdue':return d<today;case 'today':return d===today;case 'tomorrow':return d===shift(today,1);case 'week':return d>=today&&d<=end;case 'next':return d>end&&d<=shift(end,7);case 'future':return d>shift(end,7);default:return true;}
 }
-export function refreshDue(state,now,resume=false,lastLoaded){
- if(!state.lastAttempt)return true;
- if(state.failures){const wait=Math.min(30,5*2**Math.min(state.failures-1,3))*60000;return now-state.lastAttempt>=wait;}
- if(resume)return now-(lastLoaded||state.lastSuccess||state.lastAttempt)>=300000&&now-state.lastAttempt>=60000;
- return now-state.lastAttempt>=900000;
+// Automatic retrieval on first visible visit, or reconnect after a failed attempt.
+// No timed or visibility-triggered refresh of an already loaded list.
+export function refreshDue(state,eventType){
+ return !state.lastAttempt || (eventType==='online' && state.failures>0);
 }

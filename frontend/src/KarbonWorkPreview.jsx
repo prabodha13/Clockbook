@@ -12,6 +12,8 @@ export default function KarbonWorkPreview({today,query,onUnavailable,clients=[],
   const [selected,setSelected]=useState([]),[destination,setDestination]=useState('available'),[day,setDay]=useState(today);
   const [batch,setBatch]=useState(null),[context,setContext]=useState(null),[planBusy,setPlanBusy]=useState(false);
   const diagnosticsDialog=useRef(null);
+  const [syncFailed,setSyncFailed]=useState(false),[clock,setClock]=useState(()=>Date.now());
+  useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),60000);return()=>clearInterval(timer);},[]);
   const [online,setOnline]=useState(()=>navigator.onLine!==false);
   useEffect(()=>{const update=()=>setOnline(navigator.onLine!==false);window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};},[]);
   const [filters,setFilters]=useState({status:'All work',deadline:'all',type:'all',start:'all',mapping:'all'}),[closedGroups,setClosedGroups]=useState({});
@@ -31,16 +33,16 @@ export default function KarbonWorkPreview({today,query,onUnavailable,clients=[],
       if(!live.current||token!==getToken())return;
       if(!data?.available){
         if(data?.reason!=='karbon_lookup_failed'){setResult(null);setLastLoaded(null);setSelected([]);}
-        refreshState.current.failures++;
+        refreshState.current.failures++;setSyncFailed(true);
         if(data?.reason==='disabled'){onUnavailable();return;}
         if(data?.reason==='not_authorised'){setError('Karbon work is not available for this session. Check your access or try again.');return;}
         setError(data?.reason==='identity_unverified'?'Your Karbon identity could not be verified. Ask an administrator to check your account.':'Karbon work could not be retrieved. Check the integration and try again.');return;
       }
       const stamp=data.fetched_at?new Date(data.fetched_at):new Date();
       refreshState.current.lastSuccess=Date.now();refreshState.current.failures=data.partial?refreshState.current.failures+1:0;
-      setResult(data);setLastLoaded(stamp);
+      setResult(data);setLastLoaded(stamp);setSyncFailed(false);setClock(Date.now());
       setSelected(old=>old.filter(k=>data.items.some(r=>r.work_key===k&&!r.already_planned&&(r.client_linked||(!r.already_linked&&r.client_identity&&data.diagnostics)))));
-    }catch(e){if(live.current&&token===getToken()){refreshState.current.failures++;if(e.status===401||e.status===403){setResult(null);setLastLoaded(null);setSelected([]);}setError(e.status===429?'Please wait before refreshing again.':'Could not retrieve Karbon work. Previously loaded results, if any, may be out of date.');}}
+    }catch(e){if(live.current&&token===getToken()){refreshState.current.failures++;setSyncFailed(true);if(e.status===401||e.status===403){setResult(null);setLastLoaded(null);setSelected([]);}setError(e.status===429?'Please wait before refreshing again.':'Could not retrieve Karbon work. Previously loaded results, if any, may be out of date.');}}
     finally{lock.current=false;if(live.current&&token===getToken())setBusy(false);}
   }
   latest.current={load,blocked:blocked||!!linkRow,lastLoaded};
@@ -48,13 +50,12 @@ export default function KarbonWorkPreview({today,query,onUnavailable,clients=[],
     let active=true;
     const tick=(event)=>{
       if(!active||document.visibilityState==='hidden'||navigator.onLine===false||latest.current.blocked)return;
-      const state=refreshState.current, resume=event?.type==='visibilitychange'||event?.type==='online';
-      if(refreshDue(state,Date.now(),resume,latest.current.lastLoaded?.getTime()))latest.current.load(false,true);
+      const state=refreshState.current;
+      if(refreshDue(state,event?.type))latest.current.load(false,true);
     };
     tick();
-    const timer=setInterval(tick,30000);
     document.addEventListener('visibilitychange',tick);window.addEventListener('online',tick);
-    return()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick);};
+    return()=>{active=false;document.removeEventListener('visibilitychange',tick);window.removeEventListener('online',tick);};
   },[]);
   function changeFilter(key,value){setFilters(old=>({...old,[key]:value}));}
   function openLink(row){setLinkRow(row);setClientQuery(row.client_name);setTargetId('');setError('');}
@@ -149,8 +150,11 @@ export default function KarbonWorkPreview({today,query,onUnavailable,clients=[],
   },[rows]);
   const queuedCount=context?.mapped_tasks?.filter(t=>t.status==='todo').length||0;
   const planLabel=batch?.day?dateLabel(batch.day):'Available work';
-  const syncLabel=busy?'Syncing…':!online?'Offline':error?'Check sync status':result?.partial?'Partial sync':lastLoaded?'Synced':'Not synced';
-  return <section className="ww-lane ww-planned-list kw-compact"><div className="kw-header"><div className="kw-heading"><strong>Karbon work</strong><small>Plan assigned work · No changes in Karbon</small></div><div className="kw-sync"><span role="status" className={`kw-sync-state ${!busy&&online&&!error&&!result?.partial&&lastLoaded?'kw-sync-ok':''}`}>{syncLabel}</span>{lastLoaded&&<small title={lastLoaded.toLocaleString()}>Last synced {lastLoaded.toLocaleTimeString()}{result?.cached?' · cached':''}</small>}<button type="button" className="cb-btn cb-btn-sm" onClick={()=>load(true)} disabled={blocked||!!linkRow||!online}>{busy?'Syncing…':'Sync now'}</button>{result?.diagnostics&&<button type="button" className="cb-btn cb-btn-sm" onClick={()=>diagnosticsDialog.current?.showModal()}>Diagnostics</button>}</div></div>
+  const age=lastLoaded?Math.max(0,Math.floor((clock-lastLoaded.getTime())/60000)):null;
+  const fresh=age!==null&&age<5;
+  const syncLabel=busy?'Syncing…':!online?'Offline':syncFailed?'Sync failed':result?.partial?'Partial sync':lastLoaded?(fresh?'Synced':'Not recently synced'):'Not synced';
+  const ageLabel=age===null?'':age<1?'Just now':age===1?'1 minute ago':age<60?`${age} minutes ago`:`${Math.floor(age/60)}h ${age%60}m ago`;
+  return <section className="ww-lane ww-planned-list kw-compact"><div className="kw-header"><div className="kw-heading"><strong>Karbon work</strong><small>Plan assigned work · No changes in Karbon</small></div><div className="kw-sync"><span role="status" className={`kw-sync-state ${!busy&&online&&!syncFailed&&!result?.partial&&fresh?'kw-sync-ok':!busy&&(syncFailed||result?.partial||!fresh)?'kw-sync-warn':''}`}>{syncLabel}</span>{lastLoaded&&<small title={lastLoaded.toLocaleString()}>Last synced {ageLabel}{result?.cached?' · cached':''}</small>}<button type="button" className="cb-btn cb-btn-sm" onClick={()=>load(true)} disabled={blocked||!!linkRow||!online}>{busy?'Syncing…':'Sync now'}</button>{result?.diagnostics&&<button type="button" className="cb-btn cb-btn-sm" onClick={()=>diagnosticsDialog.current?.showModal()}>Diagnostics</button>}</div></div>
     {result&&!batch&&<div className="kw-filters">
       <div className="kw-status" role="group" aria-label="Karbon status">{statuses.map(v=><button key={v} type="button" className={`cb-btn kw-status-card ${filters.status===v?'cb-btn-primary':''}`} aria-pressed={filters.status===v} disabled={blocked} onClick={()=>changeFilter('status',v)}><strong>{counts[v]}</strong><span>{v}</span></button>)}</div>
       <div className="kw-filter-row">{[
@@ -159,10 +163,10 @@ export default function KarbonWorkPreview({today,query,onUnavailable,clients=[],
         ['start','Start date',[['all','All start dates'],['current','Current work'],['upcoming','Upcoming work']]],
         ['mapping','Client mapping',[['all','All clients'],['linked','Linked clients'],['unlinked','Unlinked clients']]]
       ].map(([key,label,opts])=><label key={key}>{label}<select className="ww-input" aria-label={label} value={filters[key]} disabled={blocked} onChange={e=>changeFilter(key,e.target.value)}>{opts.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>)}
-      <button type="button" className="cb-btn cb-btn-sm" disabled={blocked} onClick={()=>setFilters({status:'All work',deadline:'all',type:'all',start:'all',mapping:'all'})}>Clear filters</button></div>
-      <div className="kw-group-controls"><label className="ww-weekends" title="Include work already linked to ClockBook, including imported work"><input type="checkbox" checked={showLinked} disabled={blocked} onChange={e=>{setShowLinked(e.target.checked);setSelected([]);}}/> Include imported or linked work</label><button type="button" className="cb-btn cb-btn-sm" onClick={()=>setClosedGroups(old=>({...old,...Object.fromEntries(groups.map(g=>[groupKey(g[0]),false]))}))}>Expand all</button><button type="button" className="cb-btn cb-btn-sm" onClick={()=>setClosedGroups(old=>({...old,...Object.fromEntries(groups.map(g=>[groupKey(g[0]),true]))}))}>Collapse all</button></div>
+      <button type="button" className="cb-btn cb-btn-sm" disabled={blocked} onClick={()=>setFilters({status:'All work',deadline:'all',type:'all',start:'all',mapping:'all'})}>Clear filters</button><label className="ww-weekends" title="Include work already linked to ClockBook, including imported work"><input type="checkbox" checked={showLinked} disabled={blocked} onChange={e=>{setShowLinked(e.target.checked);setSelected([]);}}/> Include imported or linked work</label></div>
+
     </div>}
-    {result&&!batch&&<div className="ww-bulk kw-planning-controls"><button type="button" className="cb-btn cb-btn-sm" disabled={blocked||!rows.some(mayPlan)} onClick={selectVisible}>Select up to {MAX_BATCH} visible</button><button type="button" className="cb-btn cb-btn-sm" disabled={blocked||!selected.length} onClick={()=>setSelected([])}>Deselect all</button><strong>{visibleSelected.length} selected{selected.length>visibleSelected.length?` (${selected.length-visibleSelected.length} hidden by filters)`:''}</strong><select className="ww-input" aria-label="Planning destination" value={destination} disabled={blocked} onChange={e=>setDestination(e.target.value)}><option value="available">Available work</option><option value="date">Choose date</option></select>{destination==='date'&&<input className="ww-input" type="date" aria-label="Plan date" min={today} value={day} onChange={e=>setDay(e.target.value)} disabled={blocked}/>}<button type="button" className="cb-btn cb-btn-primary" disabled={blocked||!visibleSelected.length||(destination==='date'&&(!day||day<today))} onClick={begin}>Plan selected work</button></div>}
+    {result&&!batch&&<div className="ww-bulk kw-planning-controls"><button type="button" className="cb-btn cb-btn-sm" disabled={blocked||!rows.some(mayPlan)} onClick={selectVisible}>Select up to {MAX_BATCH} visible</button><button type="button" className="cb-btn cb-btn-sm" disabled={blocked||!selected.length} onClick={()=>setSelected([])}>Deselect all</button><strong>{visibleSelected.length} selected{selected.length>visibleSelected.length?` (${selected.length-visibleSelected.length} hidden by filters)`:''}</strong><select className="ww-input" aria-label="Planning destination" value={destination} disabled={blocked} onChange={e=>setDestination(e.target.value)}><option value="available">Available work</option><option value="date">Choose date</option></select>{destination==='date'&&<input className="ww-input" type="date" aria-label="Plan date" min={today} value={day} onChange={e=>setDay(e.target.value)} disabled={blocked}/>}<button type="button" className="cb-btn cb-btn-primary" disabled={blocked||!visibleSelected.length||(destination==='date'&&(!day||day<today))} onClick={begin}>Plan selected work</button><div className="kw-group-controls"><button type="button" className="cb-btn cb-btn-sm" onClick={()=>setClosedGroups(old=>({...old,...Object.fromEntries(groups.map(g=>[groupKey(g[0]),false]))}))}>Expand all</button><button type="button" className="cb-btn cb-btn-sm" onClick={()=>setClosedGroups(old=>({...old,...Object.fromEntries(groups.map(g=>[groupKey(g[0]),true]))}))}>Collapse all</button></div></div>}
     {message&&<div role="status" className="cb-hint">{message}</div>}
     {batch&&<div style={{padding:12,border:'1px solid var(--line)',borderRadius:6}}><strong>Planning work {batch.index+1} of {batch.items.length}</strong><div>{current?.title} · {planLabel}</div><small>{batch.imported} already added. Each work item is saved independently; skipped work stays in Karbon work.</small><div className="ww-bulk"><button type="button" className="cb-btn cb-btn-sm" disabled={planBusy||linkBusy} onClick={cancelBatch}>Stop batch</button><button type="button" className="cb-btn cb-btn-sm" disabled={planBusy||linkBusy} onClick={skipCurrent}>Skip work item</button>{!context&&!linkRow&&!planBusy&&<button type="button" className="cb-btn cb-btn-sm" onClick={()=>prepare(batch)}>Retry verification</button>}</div>{planBusy&&<small>Verifying or saving work…</small>}{context?.reuse_existing&&<div><strong>{queuedCount} existing queued task(s) found</strong><p className="cb-hint">Reuse these tasks instead of creating duplicates. Running, paused and completed tasks are retained unchanged.</p><button type="button" className="cb-btn cb-btn-primary" disabled={planBusy||!queuedCount} onClick={()=>submitCurrent([],true).catch(e=>{if(live.current)setError(e.message||'Could not plan existing work.');})}>Plan existing tasks</button></div>}</div>}
     {linkRow&&<div style={{padding:12,border:'1px solid var(--line)',borderRadius:6}}>
