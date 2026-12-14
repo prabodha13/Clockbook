@@ -3305,7 +3305,10 @@ function LearningReferenceEditor({ label, items, onChange }) {
   );
 }
 
-function CompleteModal({ task, now, roles, taskTypes, clients, learningCategories = [], currentUser, onClose, onSubmit }) {
+function CompleteModal({ task, now, roles, taskTypes, clients, learningCategories = [], currentUser, onClose, onSubmit, karbonCloseEnabled=false }) {
+  const [closeTaskId,setCloseTaskId]=useState(null);
+  const canClose=karbonCloseEnabled&&closeTaskId===task.id;
+  useEffect(()=>{let active=true;const token=getToken();setCloseTaskId(null);if(karbonCloseEnabled)api.getKarbonCloseCapability(task.id).then(r=>{if(active&&token===getToken()&&r.available===true)setCloseTaskId(task.id);}).catch(()=>{});return()=>{active=false;};},[task.id,karbonCloseEnabled]);
   const [note, setNote] = useState(task.note || "");
   const [endCount, setEndCount] = useState(task.end_count != null ? String(task.end_count) : "");
   const [busy, setBusy] = useState(false);
@@ -3593,6 +3596,37 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
           >
             <CheckCircle2 size={14} />Submit
           </button>
+          {canClose&&<button
+            className="cb-btn cb-btn-primary" disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
+              || (isLearningTask && (!learningCategory || !learningTopic.trim() || learningNoteTooShort || learningNoteTooLong))
+              || (periodRequired && (!periodType
+                || (periodType === "daily" && !periodStart)
+                || (periodType === "custom" && (!periodStart || !periodEnd))
+                || (periodType === "year" && !periodYear)
+                || (!["daily", "custom", "year"].includes(periodType) && (!periodYear || !periodNumber))
+                || (isWeeklyBookkeeping && !periodStart)))}
+            onClick={async () => {
+              if(!window.confirm("Submit time and mark the linked Karbon work completed? Any existing secondary status will be cleared."))return;
+              setBusy(true);
+              await onSubmit(
+                task.id, note, needsCount ? parseInt(endCount, 10) : null, isAdjusted ? editedSeconds : null,
+                needsRole ? role : null, needsTaskType ? taskType : null, needsClient ? clientId : null,
+                needsPeriod ? {
+                  type: periodType, year: periodYear ? parseInt(periodYear, 10) : null,
+                  number: periodNumber ? parseInt(periodNumber, 10) : null, start: periodStart || null, end: periodEnd || null,
+                } : null,
+                isLearningTask ? {
+                  category: learningCategory, topic: learningTopic.trim(), whatILearned: whatILearned.trim(),
+                  tdmReferences: tdmReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
+                  articleReferences: articleReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
+                } : null,
+                needsReductionDate ? reductionWorkDate : null, true
+              );
+              setBusy(false);
+            }}
+          >
+            <CheckCircle2 size={14} />Submit &amp; Close Karbon Work
+          </button>}
         </div>
       </div>
     </div>
@@ -12944,7 +12978,7 @@ export default function App() {
     try {
       const result = await api.getIntegrationStatus();
       if (token !== getToken()) return null;
-      setIntegrationStatus({ karbon_connected: !!result?.karbon_connected, calamari_connected: !!result?.calamari_connected, karbon_planner_enabled: !!result?.karbon_planner_enabled });
+      setIntegrationStatus({ karbon_connected: !!result?.karbon_connected, calamari_connected: !!result?.calamari_connected, karbon_planner_enabled: !!result?.karbon_planner_enabled, karbon_submit_close: !!result?.karbon_submit_close });
       return result;
     } catch (_) {
       if (token === getToken()) setIntegrationStatus({ karbon_connected: false, calamari_connected: false });
@@ -14497,7 +14531,8 @@ export default function App() {
     }
   }
 
-  async function submitCompletion(taskId, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning, reductionWorkDate) {
+  async function submitCompletion(taskId, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning, reductionWorkDate, closeKarbon=false) {
+    const token=getToken();
     const wasRunning = tasks.find((task) => task.id === taskId)?.status === "running";
     try {
       const updated = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning, reductionWorkDate);
@@ -14505,6 +14540,10 @@ export default function App() {
       if (wasRunning) startNoTrackCountdownFromClosedTask(updated);
       setCompletingTask(null);
       showToast("Task submitted");
+      if(closeKarbon && token===getToken()){
+        try{await api.closeKarbonTask(taskId);if(token===getToken())showToast("Time submitted and Karbon work closed");}
+        catch(err){if(token===getToken())showToast(`Time saved. Karbon closure not confirmed: ${err.message}. Sync Karbon work before retrying.`,true);}
+      }
     } catch (err) {
       showToast(err.message, true);
     }
@@ -15443,7 +15482,7 @@ export default function App() {
           onClose={() => setCompletingTask(null)} onConfirm={finishAdHocMeeting}
         />
       ) : completingTask ? (
-        <CompleteModal task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} />
+        <CompleteModal task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={integrationStatus.karbon_submit_close===true} />
       ) : null}
       {showAddMember && (
         <InviteMemberModal onClose={() => setShowAddMember(false)} onInvite={addTeammate} currentUser={effectiveCurrentUser} />

@@ -3,9 +3,10 @@ import {api,getToken} from './api.js';
 
 export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
   const [config,setConfig]=useState(null),[enabled,setEnabled]=useState(false),[ids,setIds]=useState([]),[nativeEnabled,setNativeEnabled]=useState(true);
+  const [allowStatus,setAllowStatus]=useState(false),[allowClose,setAllowClose]=useState(false);
   const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const alive=useRef(false),lock=useRef(false);
-  function apply(data){setConfig(data);setEnabled(data.enabled===true);setIds(data.member_ids||[]);setNativeEnabled(data.native_automations_enabled!==false);}
+  function apply(data){setConfig(data);setEnabled(data.enabled===true);setIds(data.member_ids||[]);setNativeEnabled(data.native_automations_enabled!==false);setAllowStatus(data.allow_status_changes===true);setAllowClose(data.allow_submit_close===true);}
   async function load(){
     const token=getToken();setError('');setMessage('');
     try{const data=await api.getKarbonPlannerSettings();if(alive.current&&token===getToken())apply(data);}
@@ -16,11 +17,11 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
     if(!config||readOnly||lock.current)return;
     if(nativeEnabled!==config.native_automations_enabled && !window.confirm(nativeEnabled?"Resume native Automations? Existing schedules retain their dates, so due occurrences may be generated.":"Pause native Automations for this workspace? Existing tasks and schedules will be retained, but no new recurring work will be released."))return;
     lock.current=true;setBusy(true);setError('');setMessage('');const token=getToken();
-    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version,native_automations_enabled:nativeEnabled});if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved.');if(onSaved)await onSaved();}}
+    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version,native_automations_enabled:nativeEnabled,allow_status_changes:allowStatus,allow_submit_close:allowClose});if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved.');if(onSaved)await onSaved();}}
     catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not save Karbon work settings');}
     finally{lock.current=false;if(alive.current&&token===getToken())setBusy(false);}
   }
-  const dirty=!!config&&(nativeEnabled!==(config.native_automations_enabled!==false)||enabled!==config.configured_enabled||(enabled&&!config.enabled)||JSON.stringify([...ids].sort())!==JSON.stringify([...(config.member_ids||[])].sort()));
+  const dirty=!!config&&(allowStatus!==(config.allow_status_changes===true)||allowClose!==(config.allow_submit_close===true)||nativeEnabled!==(config.native_automations_enabled!==false)||enabled!==config.configured_enabled||(enabled&&!config.enabled)||JSON.stringify([...ids].sort())!==JSON.stringify([...(config.member_ids||[])].sort()));
   const shown=(config?.members||[]).filter(m=>m.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <div style={{marginTop:16,paddingTop:12,borderTop:'1px solid var(--line)'}}>
     <div className="cb-tmpl-name">Karbon work in Planner</div>
@@ -32,6 +33,9 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={busy||readOnly||(!config.ready&&!enabled)}/> Enable Karbon work in Planner</label>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:4}}><input type="checkbox" checked={nativeEnabled} disabled={busy||readOnly} onChange={e=>setNativeEnabled(e.target.checked)}/> Enable native ClockBook Automations</label>
       <div className="cb-hint" style={{marginBottom:12}}>When disabled, native recurring releases stop. Existing schedules, generated work and recorded time are retained. Re-enabling may generate due occurrences; review schedule dates first.</div>
+      <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowStatus} disabled={busy||readOnly} onChange={e=>setAllowStatus(e.target.checked)}/> Allow Karbon work status changes</label>
+      <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowClose} disabled={busy||readOnly} onChange={e=>setAllowClose(e.target.checked)}/> Allow Submit &amp; Close Karbon Work</label>
+      <div className="cb-hint" style={{marginBottom:10}}>These permissions apply only to authorised employees listed below. Status changes write directly to Karbon.</div>
       <div className="cb-label" style={{marginBottom:6}}>Authorised employees ({ids.length})</div>
       <input className="cb-input" style={{maxWidth:360,marginBottom:8}} placeholder="Search employees" value={search} onChange={e=>setSearch(e.target.value)} />
       <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
