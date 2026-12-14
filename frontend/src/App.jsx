@@ -4743,7 +4743,7 @@ function KarbonWorkTypeRules({ templates }) {
       const data = await api.getKarbonWorkTypes(refresh);
       if (catalogueAlive.current) setWorkTypes(data.work_types);
     } catch (err) {
-      if (catalogueAlive.current) { setWorkTypes([]); setCatalogueError(err.message || "Could not load Karbon work types."); }
+      if (catalogueAlive.current) { setCatalogueError(err.message || "Could not load Karbon work types."); }
     } finally { if (catalogueAlive.current) setCatalogueBusy(false); }
   }
   useEffect(() => {
@@ -4771,12 +4771,12 @@ function KarbonWorkTypeRules({ templates }) {
     <div className="cb-tmpl-name">Karbon work type mapping</div>
     <div className="cb-hint" style={{margin: "6px 0 10px"}}>Select a work type retrieved from Karbon. Mandatory mappings require the selected ClockBook template. Suggested mappings preselect it. Unmapped work types remain selectable. Applies only to Karbon-initiated tasks.</div>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:10,flexWrap:"wrap"}}>
-      <span className="cb-hint" role="status">{catalogueBusy ? "Loading Karbon work types…" : catalogueError || `${workTypes.length} work types retrieved from Karbon`}</span>
+      <span className="cb-hint" role="status">{catalogueBusy ? "Loading Karbon work types…" : catalogueError || (workTypes.length ? `${workTypes.length} saved Karbon work types` : "No saved work types. Click Refresh work types to retrieve them.")}</span>
       <button type="button" className="cb-btn cb-btn-sm" disabled={catalogueBusy || busy} onClick={() => loadCatalogue(true)}>Refresh work types</button>
     </div>
     <form onSubmit={save}>
       {rules.map((rule, i) => <div key={i} style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", alignItems: "center", gap: 8, marginBottom: 8}}>
-        <select className="cb-select" style={{minWidth:0}} aria-label="Karbon work type" title={rule.work_type} value={rule.work_type} required disabled={busy || catalogueBusy || !!catalogueError} onChange={e => edit(i, {work_type: e.target.value})}>
+        <select className="cb-select" style={{minWidth:0}} aria-label="Karbon work type" title={rule.work_type} value={rule.work_type} required disabled={busy || catalogueBusy} onChange={e => edit(i, {work_type: e.target.value})}>
           <option value="">Select Karbon work type</option>
           {rule.work_type && !workTypes.includes(rule.work_type) && <option value={rule.work_type}>{rule.work_type} (saved mapping)</option>}
           {workTypes.map(name => <option key={name} value={name} disabled={rules.some((r,j) => j !== i && r.work_type.toLowerCase() === name.toLowerCase())}>{name}</option>)}
