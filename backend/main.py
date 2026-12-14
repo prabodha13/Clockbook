@@ -1837,15 +1837,20 @@ def google_oauth_callback(code: str = None, state: str = None, error: str = None
     if not refresh_token:
         return RedirectResponse(url="/?calendar=error")
 
-    db.info["tenant_id"] = tenant_id
-    member = db.query(models.Member).filter(models.Member.id == member_id, models.Member.tenant_id == current_member.tenant_id).first()
-    if member:
-        try:
-            member.google_refresh_token = "enc:v1:" + _encrypt_secret(refresh_token)
-            db.commit()
-        except HTTPException:
-            db.rollback()
+    try:
+        db.info["tenant_id"] = tenant_id
+        member = db.query(models.Member).filter(
+            models.Member.id == member_id, models.Member.tenant_id == tenant_id
+        ).first()
+        if not member:
             return RedirectResponse(url="/?calendar=error")
+        member.google_refresh_token = "enc:v1:" + _encrypt_secret(refresh_token)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        # Do not log exception text: it may contain OAuth credentials or SQL parameters.
+        logger.warning("Google Calendar connection storage failed (%s)", type(exc).__name__)
+        return RedirectResponse(url="/?calendar=error")
 
     return RedirectResponse(url="/?calendar=connected")
 
