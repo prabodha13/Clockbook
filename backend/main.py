@@ -1469,7 +1469,7 @@ def instance_heartbeat(current_member: models.Member = Depends(get_current_membe
     return {"ok": True}
 
 
-def _karbon_pilot_availability_gate(current_member: models.Member, db: Session, *, charge_availability: bool = False):
+def _karbon_pilot_availability_gate(current_member: models.Member, db: Session, *, charge_availability: bool = False, planner: bool = False):
     """Read-only pilot gate; internal rechecks do not consume a public request budget."""
     def result(available=False, reason="not_ready"):
         return JSONResponse({"protocol": 1, "available": bool(available), "reason": reason}, headers={"Cache-Control": "no-store"})
@@ -1478,7 +1478,10 @@ def _karbon_pilot_availability_gate(current_member: models.Member, db: Session, 
     if os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") != "1":
         return result(reason="pilot_disabled")
     allowed = {entry.strip() for entry in os.environ.get("CLOCKBOOK_KARBON_PILOT_ALLOWLIST", "").split(",") if entry.strip()}
-    if f"{current_member.tenant_id}:{current_member.id}" not in allowed:
+    if planner:
+        if not _karbon_planner_preview_enabled(current_member, db):
+            return result(reason="not_authorised")
+    elif f"{current_member.tenant_id}:{current_member.id}" not in allowed:
         return result(reason="not_authorised")
     token = db.info.get("session_token")
     instance_id = db.info.get("clockbook_instance_id")
@@ -8438,10 +8441,110 @@ def _karbon_pilot_work_lookup(payload, current_member, db, *, include_work_type=
         "clockbook_client_name": matches[0].name if match in ("matched", "name_conflict") else ""}, work_type=work_type)
 
 
-# Phase 1A: explicitly enabled, read-only preview. No task creation or Karbon writes.
-def _karbon_planner_preview_enabled(member):
-    tenants = {v.strip() for v in os.environ.get("CLOCKBOOK_KARBON_PLANNER_PREVIEW_TENANTS", "").split(",") if v.strip()}
-    return member.tenant_id in tenants and _karbon_pilot_dynamic_mode(member)
+# Permanent, tenant-scoped Planner policy; independent of the triage pilot allowlist.
+KARBON_PLANNER_POLICY_KEY = "karbon_planner_policy"
+
+
+def _karbon_planner_policy_row(db, tenant_id):
+    return db.query(models.TenantSetting).filter(
+        models.TenantSetting.tenant_id == tenant_id,
+        models.TenantSetting.key == KARBON_PLANNER_POLICY_KEY,
+    ).populate_existing().first()
+
+
+def _karbon_planner_policy(row):
+    try:
+        data = json.loads(row.value) if row else {}
+        if not isinstance(data, dict) or type(data.get("enabled")) is not bool or not isinstance(data.get("member_ids"), list) or any(not isinstance(v, str) for v in data["member_ids"]):
+            return {"enabled": False, "member_ids": [], "credential_binding": ""}
+        return data
+    except (ValueError, TypeError):
+        return {"enabled": False, "member_ids": [], "credential_binding": ""}
+
+
+def _karbon_planner_credential_binding(db):
+    # A replacement or disconnect invalidates approval, even for legacy environment credentials.
+    token, access_key, _ = _karbon_credentials(db)
+    return hashlib.sha256(json.dumps([token, access_key, _integration_revision(db, "karbon")], separators=(",", ":")).encode()).hexdigest()
+
+
+def _karbon_planner_preview_enabled(member, db):
+    if os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") != "1" or not _karbon_pilot_dynamic_mode(member):
+        return False
+    policy = _karbon_planner_policy(_karbon_planner_policy_row(db, member.tenant_id))
+    if not policy["enabled"] or member.id not in policy["member_ids"]:
+        return False
+    try:
+        return policy.get("credential_binding") == _karbon_planner_credential_binding(db)
+    except HTTPException:
+        return False
+
+
+def _require_karbon_planner_manager(member):
+    _require_delegated_admin_permission(member, PERMISSION_MANAGE_INTEGRATIONS)
+    if member.role != "super_admin" and member.pod_id:
+        raise HTTPException(403, "Workspace-wide integration access is required")
+
+
+def _karbon_planner_settings_view(db, member):
+    row = _karbon_planner_policy_row(db, member.tenant_id)
+    policy = _karbon_planner_policy(row)
+    try:
+        binding = _karbon_planner_credential_binding(db)
+    except HTTPException:
+        binding = ""
+    ready = bool(binding and _karbon_pilot_dynamic_mode(member) and os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") == "1")
+    members = db.query(models.Member).filter(models.Member.tenant_id == member.tenant_id, models.Member.user_id.isnot(None)).order_by(models.Member.name).all()
+    if member.role != "super_admin":
+        members = [m for m in members if m.role != "super_admin"]
+    return {"enabled": bool(policy["enabled"] and ready and policy.get("credential_binding") == binding),
+            "configured_enabled": policy["enabled"], "member_ids": [m.id for m in members if m.id in policy["member_ids"]],
+            "members": [{"id": m.id, "name": m.name} for m in members], "ready": ready,
+            "connected": bool(binding), "public_access_approved": _karbon_pilot_dynamic_mode(member),
+            "deployment_enabled": os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") == "1",
+            "version": row.version if row else 0}
+
+
+@app.get("/api/integrations/karbon/planner-settings")
+def get_karbon_planner_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_karbon_planner_manager(current_member)
+    return JSONResponse(_karbon_planner_settings_view(db, current_member), headers={"Cache-Control": "no-store"})
+
+
+@app.put("/api/integrations/karbon/planner-settings")
+def save_karbon_planner_settings(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_karbon_planner_manager(current_member)
+    enabled, ids, version = payload.get("enabled"), payload.get("member_ids"), payload.get("version")
+    if (type(enabled) is not bool or type(version) is not int or not isinstance(ids, list) or len(ids) > 1000
+            or any(not isinstance(v, str) or not v or len(v) > 128 for v in ids) or len(ids) != len(set(ids))):
+        raise HTTPException(422, "Invalid Karbon work settings")
+    row = _karbon_planner_policy_row(db, current_member.tenant_id)
+    if version != (row.version if row else 0):
+        raise HTTPException(409, "Settings changed. Reload and try again.")
+    view = _karbon_planner_settings_view(db, current_member)
+    if not set(ids) <= {m["id"] for m in view["members"]}:
+        raise HTTPException(403, "One or more employees are outside your scope")
+    if enabled and (not view["ready"] or not ids):
+        raise HTTPException(409, "Connect Karbon, obtain public-only access approval and select employees before enabling")
+    # A delegated manager cannot alter a super admin's existing membership or tenant-wide switch.
+    if current_member.role != "super_admin":
+        existing = _karbon_planner_policy(row)
+        visible_ids = {m["id"] for m in view["members"]}
+        if any(v not in visible_ids for v in existing["member_ids"]):
+            raise HTTPException(403, "A workspace super administrator must manage this policy")
+    data = {"enabled": enabled, "member_ids": sorted(ids),
+            "credential_binding": _karbon_planner_credential_binding(db) if enabled else ""}
+    value = json.dumps(data, sort_keys=True)
+    if row:
+        row.value = value
+    else:
+        db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=KARBON_PLANNER_POLICY_KEY, value=value))
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, "Settings changed. Reload and try again.")
+    return JSONResponse(_karbon_planner_settings_view(db, current_member), headers={"Cache-Control": "no-store"})
 
 
 def _karbon_planner_preview_row(item, email):
@@ -8481,8 +8584,8 @@ def _karbon_planner_preview_row(item, email):
 def karbon_planner_availability(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Local-only capability check; never calls Karbon or returns credentials."""
     available = False
-    if _karbon_planner_preview_enabled(current_member):
-        if json.loads(_karbon_pilot_availability_gate(current_member, db).body).get("available"):
+    if _karbon_planner_preview_enabled(current_member, db):
+        if json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
             try:
                 _karbon_credentials(db)
                 available = True
@@ -8496,13 +8599,14 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     """Bounded, on-demand preview for a verified direct assignee only."""
     def response(available=False, reason="not_authorised", items=None, partial=False):
         return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial}, headers={"Cache-Control": "no-store"})
-    if not _karbon_planner_preview_enabled(current_member):
+    if not _karbon_planner_preview_enabled(current_member, db):
         return response(reason="disabled")
-    if not json.loads(_karbon_pilot_availability_gate(current_member, db).body).get("available"):
+    if not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
         return response()
     _enforce_rate_limit(db, f"karbon-planner-preview-member:{current_member.tenant_id}:{current_member.id}", 2, 60)
     _enforce_rate_limit(db, f"karbon-planner-preview-tenant:{current_member.tenant_id}", 6, 60)
     try:
+        credentials_at_start = _karbon_planner_credential_binding(db)
         headers = _karbon_headers(db)
         identity = _karbon_pilot_dynamic_identity(db, current_member, headers)
         if not identity:
@@ -8522,8 +8626,13 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     if (not user or user.status != "active" or not user.email or not current_member.email or
             user.email.strip().casefold() != identity[0] or current_member.email.strip().casefold() != identity[0]):
         return response()
-    if not _karbon_planner_preview_enabled(current_member) or not json.loads(_karbon_pilot_availability_gate(current_member, db).body).get("available"):
+    if not _karbon_planner_preview_enabled(current_member, db) or not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
         return response()
+    try:
+        if credentials_at_start != _karbon_planner_credential_binding(db):
+            return response(reason="disabled")
+    except HTTPException:
+        return response(reason="disabled")
     candidates = [row for item in body["value"] if (row := _karbon_planner_preview_row(item, identity[0]))]
     codes = {row["client_code"] for row in candidates}
     keys = {row["work_key"] for row in candidates}
