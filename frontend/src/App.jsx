@@ -3381,7 +3381,7 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
 
   return (
     <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="cb-modal" style={isLearningTask ? { maxWidth: 760 } : undefined}>
+      <div className="cb-modal" style={isLearningTask ? { maxWidth: 760 } : canClose ? { maxWidth: 480 } : undefined}>
         <div className="cb-modal-head">
           <div className="cb-modal-title">Complete task</div>
           <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
@@ -3564,7 +3564,38 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
             <textarea spellCheck={false} lang="en" className="cb-textarea" rows={2} placeholder="Anything worth flagging for this entry" value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
         </div>
-        <div className="cb-modal-foot">
+        <div className="cb-modal-foot" style={canClose ? { alignItems: "center", gap: 8 } : undefined}>
+          {canClose&&<button
+            className="cb-btn" style={{ marginRight: "auto" }} disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
+              || (isLearningTask && (!learningCategory || !learningTopic.trim() || learningNoteTooShort || learningNoteTooLong))
+              || (periodRequired && (!periodType
+                || (periodType === "daily" && !periodStart)
+                || (periodType === "custom" && (!periodStart || !periodEnd))
+                || (periodType === "year" && !periodYear)
+                || (!["daily", "custom", "year"].includes(periodType) && (!periodYear || !periodNumber))
+                || (isWeeklyBookkeeping && !periodStart)))}
+            onClick={async () => {
+              if(!window.confirm("Submit time and mark the linked Karbon work completed? Any existing secondary status will be cleared."))return;
+              setBusy(true);
+              await onSubmit(
+                task.id, note, needsCount ? parseInt(endCount, 10) : null, isAdjusted ? editedSeconds : null,
+                needsRole ? role : null, needsTaskType ? taskType : null, needsClient ? clientId : null,
+                needsPeriod ? {
+                  type: periodType, year: periodYear ? parseInt(periodYear, 10) : null,
+                  number: periodNumber ? parseInt(periodNumber, 10) : null, start: periodStart || null, end: periodEnd || null,
+                } : null,
+                isLearningTask ? {
+                  category: learningCategory, topic: learningTopic.trim(), whatILearned: whatILearned.trim(),
+                  tdmReferences: tdmReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
+                  articleReferences: articleReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
+                } : null,
+                needsReductionDate ? reductionWorkDate : null, true
+              );
+              setBusy(false);
+            }}
+          >
+            <CheckCircle2 size={14} />Submit &amp; Close
+          </button>}
           <button className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
           <button
             className="cb-btn cb-btn-primary" disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
@@ -3596,37 +3627,7 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
           >
             <CheckCircle2 size={14} />Submit
           </button>
-          {canClose&&<button
-            className="cb-btn cb-btn-primary" disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
-              || (isLearningTask && (!learningCategory || !learningTopic.trim() || learningNoteTooShort || learningNoteTooLong))
-              || (periodRequired && (!periodType
-                || (periodType === "daily" && !periodStart)
-                || (periodType === "custom" && (!periodStart || !periodEnd))
-                || (periodType === "year" && !periodYear)
-                || (!["daily", "custom", "year"].includes(periodType) && (!periodYear || !periodNumber))
-                || (isWeeklyBookkeeping && !periodStart)))}
-            onClick={async () => {
-              if(!window.confirm("Submit time and mark the linked Karbon work completed? Any existing secondary status will be cleared."))return;
-              setBusy(true);
-              await onSubmit(
-                task.id, note, needsCount ? parseInt(endCount, 10) : null, isAdjusted ? editedSeconds : null,
-                needsRole ? role : null, needsTaskType ? taskType : null, needsClient ? clientId : null,
-                needsPeriod ? {
-                  type: periodType, year: periodYear ? parseInt(periodYear, 10) : null,
-                  number: periodNumber ? parseInt(periodNumber, 10) : null, start: periodStart || null, end: periodEnd || null,
-                } : null,
-                isLearningTask ? {
-                  category: learningCategory, topic: learningTopic.trim(), whatILearned: whatILearned.trim(),
-                  tdmReferences: tdmReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
-                  articleReferences: articleReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
-                } : null,
-                needsReductionDate ? reductionWorkDate : null, true
-              );
-              setBusy(false);
-            }}
-          >
-            <CheckCircle2 size={14} />Submit &amp; Close Karbon Work
-          </button>}
+          {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "right", marginTop: 2 }}>Submit &amp; Close also marks the linked Karbon work item as completed.</div>}
         </div>
       </div>
     </div>
