@@ -8635,6 +8635,8 @@ def _karbon_planner_preview_row(item, email):
     code = item.get("ClientUserDefinedIdentifier")
     row["client_code"] = code.strip().upper() if isinstance(code, str) and len(code) <= 256 else ""
     row["status"] = status
+    secondary = item.get("SecondaryStatus")
+    row["secondary_status"] = secondary if isinstance(secondary, str) and len(secondary) <= 256 else None
     work_type = item.get("WorkType")
     row["work_type"] = work_type.strip() if isinstance(work_type, str) and len(work_type) <= 160 else ""
     row["client_identity"] = _karbon_planner_client_identity(item)
@@ -8701,11 +8703,14 @@ def link_karbon_planner_client(payload: dict, current_member: models.Member = De
         raise HTTPException(403, "Workspace-wide administrator required")
     work_key, client_id = payload.get("work_key"), payload.get("client_id")
     expected_identity = payload.get("client_identity")
+    create_new = payload.get("create_new") is True
+    if create_new and client_id is not None:
+        raise HTTPException(422, "Choose either an existing client or Add & Link")
     if expected_identity is not None and (not isinstance(expected_identity, str) or len(expected_identity) != 64 or any(c not in "0123456789abcdef" for c in expected_identity)):
         raise HTTPException(422, "Invalid expected client identity")
     if (not isinstance(work_key, str) or not 1 <= len(work_key) <= 128 or not work_key.isascii()
             or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in work_key)
-            or not isinstance(client_id, str) or not 1 <= len(client_id) <= 128):
+            or (not create_new and (not isinstance(client_id, str) or not 1 <= len(client_id) <= 128))):
         raise HTTPException(422, "Invalid client mapping")
     def check_gate():
         _require_karbon_planner_manager(current_member)
@@ -8739,26 +8744,47 @@ def link_karbon_planner_client(payload: dict, current_member: models.Member = De
     check_gate()
     if binding != _karbon_planner_credential_binding(db):
         raise HTTPException(409, "Karbon connection changed")
-    target = db.query(models.Client).filter_by(tenant_id=current_member.tenant_id, id=client_id).populate_existing().first()
-    if not target or target.id == _unassigned_client_id(current_member.tenant_id) or not _karbon_pilot_dynamic_client_allowed(current_member, target):
-        raise HTTPException(403, "Select an authorised existing client")
+    key = _karbon_planner_link_key(binding, row["client_identity"])
+    if engine.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"{current_member.tenant_id}:{key}"})
+    saved = db.query(models.TenantSetting).filter_by(tenant_id=current_member.tenant_id, key=key).populate_existing().first()
     matches = db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id, models.Client.id != _unassigned_client_id(current_member.tenant_id), func.upper(models.Client.code) == row["client_code"]).populate_existing().all() if row["client_code"] else []
     existing, reason, visible = _karbon_planner_client_resolution(current_member, row, matches)
-    if not visible or (existing and existing.id != target.id):
-        raise HTTPException(409, "Client mapping conflicts with existing access or exact match")
+    if not visible:
+        raise HTTPException(409, "Client mapping conflicts with existing access")
     if db.query(models.KarbonPilotTaskMapping).filter_by(tenant_id=current_member.tenant_id, work_key=work_key).first():
         raise HTTPException(409, "Work is already linked; existing task history must not be changed")
-    key = _karbon_planner_link_key(binding, row["client_identity"])
-    saved = db.query(models.TenantSetting).filter_by(tenant_id=current_member.tenant_id, key=key).populate_existing().first()
-    if saved and saved.value != target.id:
-        raise HTTPException(409, "This Karbon client already has a different mapping. Review before changing it.")
-    if not saved:
-        db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=key, value=target.id))
-        try:
-            db.commit()
-        except (IntegrityError, StaleDataError):
-            db.rollback()
-            raise HTTPException(409, "Client mapping changed. Refresh and review.")
+    if create_new:
+        if saved or matches:
+            raise HTTPException(409, "A client with this Karbon mapping or code already exists. Select the existing client instead.")
+        supplied = payload.get("client_code")
+        if supplied is not None and (not isinstance(supplied, str) or len(supplied) > 256):
+            raise HTTPException(422, "Invalid client code")
+        code = normalize_client_code(row["client_code"] or supplied)
+        if engine.dialect.name == "postgresql":
+            db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"{current_member.tenant_id}:karbon-client-name:{row['client_name'].casefold()}"})
+        check_client_code_available(db, current_member.tenant_id, code)
+        if db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id, func.lower(func.trim(models.Client.name)) == row["client_name"].strip().lower()).first():
+            raise HTTPException(409, "A client with this name already exists. Link the existing client instead.")
+        target = models.Client(tenant_id=current_member.tenant_id, name=row["client_name"], code=code)
+        db.add(target)
+    else:
+        target = db.query(models.Client).filter_by(tenant_id=current_member.tenant_id, id=client_id).populate_existing().first()
+        if not target or target.id == _unassigned_client_id(current_member.tenant_id) or not _karbon_pilot_dynamic_client_allowed(current_member, target):
+            raise HTTPException(403, "Select an authorised existing client")
+        if existing and existing.id != target.id:
+            raise HTTPException(409, "Client mapping conflicts with existing exact match")
+        if saved and saved.value != target.id:
+            raise HTTPException(409, "This Karbon client already has a different mapping. Review before changing it.")
+    try:
+        if create_new:
+            db.flush()
+        if not saved:
+            db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=key, value=target.id))
+        db.commit()
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, "Client or mapping changed. Refresh and review.")
     return JSONResponse({"client_identity": row["client_identity"], "client_id": target.id, "client_name": target.name}, headers={"Cache-Control": "no-store"})
 
 

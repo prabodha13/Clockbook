@@ -245,6 +245,15 @@ def change_status(core, db, member, key, target, permission, expected=None, task
                 raise HTTPException(502, 'Karbon returned a different status; sync before retrying')
     except httpx.HTTPError:
         raise HTTPException(502, 'Karbon change could not be confirmed; sync before retrying')
+    # A successful HTTP response alone is not sufficient to claim the new status.
+    try:
+        with httpx.Client(timeout=8.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
+            verified = http.get(f'https://api.karbonhq.com/v3/WorkItems/{key}')
+            actual = verified.json() if verified.status_code == 200 else None
+        if not isinstance(actual, dict) or actual.get('WorkItemKey') != key or normal_status(actual.get('PrimaryStatus')) != target:
+            raise HTTPException(502, 'Karbon update not verified; sync before retrying')
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, 'Karbon update not verified; sync before retrying')
     db.add(models.AuditEvent(tenant_id=member.tenant_id, actor_member_id=member.id, action='karbon_status_change', entity_type='KarbonWorkItem', entity_id=key, changes=audit))
     # Invalidate the actor snapshot, preventing a later cached read from restoring the old status.
     db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=member.tenant_id, member_id=member.id).delete(synchronize_session=False)
@@ -439,7 +448,7 @@ def register(app, core):
 
 def cache_projection(item, email):
     """Only the fields consumed by the preview are persisted, never credentials or full API objects."""
-    keys = ('WorkItemKey','Title','ClientName','ClientKey','ClientType','ClientUserDefinedIdentifier','PrimaryStatus','WorkType','AssigneeEmailAddress','StartDate','DeadlineDate','DueDate')
+    keys = ('WorkItemKey','Title','ClientName','ClientKey','ClientType','ClientUserDefinedIdentifier','PrimaryStatus','SecondaryStatus','WorkType','AssigneeEmailAddress','StartDate','DeadlineDate','DueDate')
     if not isinstance(item, dict):
         return None
     assignee = item.get('AssigneeEmailAddress')
