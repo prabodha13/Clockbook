@@ -8985,6 +8985,14 @@ def _karbon_template_policy(db, member, work_type):
     return {"mode": rule["mode"], "work_type": work_type, "template_id": template.id}
 
 
+@app.get("/api/integrations/karbon/work-types")
+def get_karbon_work_types(refresh: bool = False, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_INTEGRATIONS, "You do not have permission to manage integrations")
+    binding = _karbon_planner_credential_binding(db)
+    names = karbon_planning.work_type_catalogue(sys.modules[__name__], db, current_member, binding, refresh)
+    return JSONResponse({"work_types": names}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/integrations/karbon/work-type-rules")
 def get_karbon_work_type_rules(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_INTEGRATIONS, "You do not have permission to manage integrations")

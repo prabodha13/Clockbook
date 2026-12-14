@@ -223,6 +223,45 @@ def status_catalogue(core, db, member, binding):
         return catalogue
 
 
+# Separate catalogue: settings users do not need Planner pilot authorisation.
+_work_type_cache = {}
+_work_type_cache_lock = Lock()
+
+
+def work_type_catalogue(core, db, member, binding, refresh=False):
+    key = (member.tenant_id, binding)
+    with _work_type_cache_lock:
+        now = monotonic()
+        existing = _work_type_cache.get(key)
+        if not refresh and existing and now - existing[0] < 300:
+            return existing[1]
+        try:
+            with httpx.Client(timeout=5.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
+                response = http.get('https://api.karbonhq.com/v3/TenantSettings')
+                response.raise_for_status()
+                rows = response.json()['WorkTypes']
+            if not isinstance(rows, list):
+                raise ValueError('Invalid catalogue')
+            names = []
+            for row in rows:
+                name = row['Name']
+                if not isinstance(name, str) or not name.strip() or len(name.strip()) > 160:
+                    raise ValueError('Invalid work type')
+                names.append(name.strip())
+            if len({n.casefold() for n in names}) != len(names):
+                raise ValueError('Ambiguous work types')
+            if core._karbon_planner_credential_binding(db) != binding:
+                raise HTTPException(409, 'Karbon connection changed. Reload settings.')
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(502, 'Could not retrieve Karbon work types. Retry or refresh the connection.')
+        for old in list(_work_type_cache):
+            if old[0] == key[0] or now - _work_type_cache[old][0] >= 300:
+                _work_type_cache.pop(old, None)
+        names.sort(key=str.casefold)
+        _work_type_cache[key] = (now, names)
+        return names
+
+
 def write_allowed(core, db, member, permission):
     return (core._karbon_planner_preview_enabled(member, db) and
             core._karbon_planner_policy(core._karbon_planner_policy_row(db, member.tenant_id)).get(permission) is True)
