@@ -2,6 +2,8 @@
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import json
+import logging
+from html import escape
 import re
 from fastapi import Depends, HTTPException
 from sqlalchemy import func, text
@@ -197,6 +199,32 @@ def linked_tasks(core, db, member, key, client):
     return parent, mappings, tasks
 
 
+def _record_completion_note(db, tenant_id, actor_id, key, headers, email, name):
+    """Best effort, once per confirmed transition; never retry ambiguous POSTs."""
+    outcome = 'failed_or_unconfirmed'
+    try:
+        payload = {'Subject': 'Work completed via ClockBook',
+                   'Body': f'Marked as Completed by {escape(name)} through ClockBook.',
+                   'AuthorEmailAddress': email,
+                   'Timelines': [{'EntityType': 'WorkItem', 'EntityKey': key}]}
+        with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as http:
+            response = http.post('https://api.karbonhq.com/v3/Notes', json=payload)
+        if response.status_code in (200, 201, 204):
+            outcome = 'created'
+    except Exception:
+        # No exception details or response bodies: these may contain credentials/client data.
+        logging.getLogger(__name__).warning('Karbon completion note request failed or unconfirmed')
+    try:
+        db.add(models.AuditEvent(tenant_id=tenant_id, actor_member_id=actor_id,
+            action='karbon_completion_note', entity_type='KarbonWorkItem', entity_id=key,
+            changes={'outcome': outcome}))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logging.getLogger(__name__).warning('Karbon completion note audit could not be saved')
+    return outcome
+
+
 def change_status(core, db, member, key, target, permission, expected=None, task_id=None):
     if not write_allowed(core, db, member, permission):
         raise HTTPException(403, 'Karbon status changes are disabled')
@@ -257,7 +285,18 @@ def change_status(core, db, member, key, target, permission, expected=None, task
     db.add(models.AuditEvent(tenant_id=member.tenant_id, actor_member_id=member.id, action='karbon_status_change', entity_type='KarbonWorkItem', entity_id=key, changes=audit))
     # Invalidate the actor snapshot, preventing a later cached read from restoring the old status.
     db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=member.tenant_id, member_id=member.id).delete(synchronize_session=False)
+    note_args = None
+    if target == 'Completed':
+        try:
+            if write_allowed(core, db, member, 'record_completion_notes') and binding == core._karbon_planner_credential_binding(db):
+                note_args = (member.tenant_id, member.id, key, core._karbon_headers(db), row['_verified_email'], member.name or row['_verified_email'])
+        except Exception:
+            logging.getLogger(__name__).warning('Karbon completion note preparation failed')
     db.commit()
+    # The status audit and completion are durable before the optional note is attempted.
+    if note_args:
+        outcome = _record_completion_note(db, *note_args)
+        return {'status': target, 'completion_note': outcome}
     return {'status': target}
 
 def register(app, core):

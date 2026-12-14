@@ -8509,6 +8509,7 @@ def _karbon_planner_settings_view(db, member):
             "native_automations_enabled": policy.get("native_automations_enabled", True) is not False,
             "allow_status_changes": policy.get("allow_status_changes") is True,
             "allow_submit_close": policy.get("allow_submit_close") is True,
+            "record_completion_notes": policy.get("record_completion_notes") is True,
             "version": row.version if row else 0}
 
 
@@ -8543,12 +8544,13 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
         visible_ids = {m["id"] for m in view["members"]}
         if any(v not in visible_ids for v in existing["member_ids"]):
             raise HTTPException(403, "A workspace super administrator must manage this policy")
-    for permission in ("allow_status_changes", "allow_submit_close"):
+    for permission in ("allow_status_changes", "allow_submit_close", "record_completion_notes"):
         if permission in payload and type(payload[permission]) is not bool:
             raise HTTPException(422, "Invalid Karbon write permission")
     data = {"enabled": enabled, "member_ids": sorted(ids),
             "allow_status_changes": payload.get("allow_status_changes", view["allow_status_changes"]),
             "allow_submit_close": payload.get("allow_submit_close", view["allow_submit_close"]),
+            "record_completion_notes": payload.get("record_completion_notes", view["record_completion_notes"]),
             "native_automations_enabled": native_enabled if type(native_enabled) is bool else view["native_automations_enabled"],
             "credential_binding": _karbon_planner_credential_binding(db) if enabled else ""}
     value = json.dumps(data, sort_keys=True)
