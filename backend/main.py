@@ -1077,6 +1077,7 @@ PERMISSION_MANAGE_LEARNING_CATEGORIES = "manage_learning_categories"
 PERMISSION_MANAGE_DELEGATION_EXCLUSIONS = "manage_delegation_exclusions"
 PERMISSION_MANAGE_WORKSPACE_BRANDING = "manage_workspace_branding"
 PERMISSION_MANAGE_INTEGRATIONS = "manage_integrations"
+PERMISSION_MANAGE_KARBON_PLANNER = "manage_karbon_planner"
 PERMISSION_MANAGE_AUDIT_RECORDING = "manage_audit_recording"
 PERMISSION_MANAGE_SUPER_ADMINS = "manage_super_admins"
 PERMISSION_VIEW_TRACKED_TIME = "view_tracked_time"
@@ -1105,6 +1106,7 @@ DELEGATABLE_ADMIN_PERMISSIONS = {
     PERMISSION_MANAGE_DELEGATION_EXCLUSIONS,
     PERMISSION_MANAGE_WORKSPACE_BRANDING,
     PERMISSION_MANAGE_INTEGRATIONS,
+    PERMISSION_MANAGE_KARBON_PLANNER,
     PERMISSION_MANAGE_AUDIT_RECORDING,
     PERMISSION_MANAGE_SUPER_ADMINS,
     PERMISSION_VIEW_TRACKED_TIME,
@@ -8490,6 +8492,10 @@ def _require_karbon_planner_manager(member):
         raise HTTPException(403, "Workspace-wide integration access is required")
 
 
+def _require_karbon_planner_settings_manager(member):
+    _require_delegated_admin_permission(member, PERMISSION_MANAGE_KARBON_PLANNER)
+
+
 def _karbon_planner_settings_view(db, member):
     row = _karbon_planner_policy_row(db, member.tenant_id)
     policy = _karbon_planner_policy(row)
@@ -8500,8 +8506,10 @@ def _karbon_planner_settings_view(db, member):
     ready = bool(binding and _karbon_pilot_dynamic_mode(member) and os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") == "1")
     members = db.query(models.Member).filter(models.Member.tenant_id == member.tenant_id, models.Member.user_id.isnot(None)).order_by(models.Member.name).all()
     if member.role != "super_admin":
-        members = [m for m in members if m.role != "super_admin"]
-    return {"enabled": bool(policy["enabled"] and ready and policy.get("credential_binding") == binding),
+        members = [m for m in members if m.role != "super_admin" and (not member.pod_id or m.pod_id == member.pod_id)]
+    return {"can_manage_workspace_policy": member.role == "super_admin" or not member.pod_id,
+            "can_manage_native_automations": member.role == "super_admin",
+            "enabled": bool(policy["enabled"] and ready and policy.get("credential_binding") == binding),
             "configured_enabled": policy["enabled"], "member_ids": [m.id for m in members if m.id in policy["member_ids"]],
             "members": [{"id": m.id, "name": m.name} for m in members], "ready": ready,
             "connected": bool(binding), "public_access_approved": _karbon_pilot_dynamic_mode(member),
@@ -8515,13 +8523,13 @@ def _karbon_planner_settings_view(db, member):
 
 @app.get("/api/integrations/karbon/planner-settings")
 def get_karbon_planner_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    _require_karbon_planner_manager(current_member)
+    _require_karbon_planner_settings_manager(current_member)
     return JSONResponse(_karbon_planner_settings_view(db, current_member), headers={"Cache-Control": "no-store"})
 
 
 @app.put("/api/integrations/karbon/planner-settings")
 def save_karbon_planner_settings(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    _require_karbon_planner_manager(current_member)
+    _require_karbon_planner_settings_manager(current_member)
     enabled, ids, version = payload.get("enabled"), payload.get("member_ids"), payload.get("version")
     planner.lock_native_policy(db, current_member.tenant_id)
     native_enabled = payload.get("native_automations_enabled")
@@ -8536,23 +8544,38 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
     view = _karbon_planner_settings_view(db, current_member)
     if not set(ids) <= {m["id"] for m in view["members"]}:
         raise HTTPException(403, "One or more employees are outside your scope")
-    if enabled and (not view["ready"] or not ids):
-        raise HTTPException(409, "Connect Karbon, obtain public-only access approval and select employees before enabling")
-    # A delegated manager cannot alter a super admin's existing membership or tenant-wide switch.
-    if current_member.role != "super_admin":
-        existing = _karbon_planner_policy(row)
-        visible_ids = {m["id"] for m in view["members"]}
-        if any(v not in visible_ids for v in existing["member_ids"]):
-            raise HTTPException(403, "A workspace super administrator must manage this policy")
+    existing = _karbon_planner_policy(row)
+    visible_ids = {m["id"] for m in view["members"]}
+    pod_scoped = current_member.role != "super_admin" and bool(current_member.pod_id)
     for permission in ("allow_status_changes", "allow_submit_close", "record_completion_notes"):
         if permission in payload and type(payload[permission]) is not bool:
             raise HTTPException(422, "Invalid Karbon write permission")
-    data = {"enabled": enabled, "member_ids": sorted(ids),
-            "allow_status_changes": payload.get("allow_status_changes", view["allow_status_changes"]),
-            "allow_submit_close": payload.get("allow_submit_close", view["allow_submit_close"]),
-            "record_completion_notes": payload.get("record_completion_notes", view["record_completion_notes"]),
-            "native_automations_enabled": native_enabled if type(native_enabled) is bool else view["native_automations_enabled"],
-            "credential_binding": _karbon_planner_credential_binding(db) if enabled else ""}
+    if current_member.role != "super_admin" and "native_automations_enabled" in payload and native_enabled != view["native_automations_enabled"]:
+        raise HTTPException(403, "Native Automations settings require a super administrator")
+    if pod_scoped:
+        # Membership only: never change workspace switches, write permissions or credential approval.
+        if enabled != existing["enabled"] or any(k in payload and payload[k] != view[k] for k in ("allow_status_changes", "allow_submit_close", "record_completion_notes")):
+            raise HTTPException(403, "Pod administrators cannot change workspace-wide Karbon settings")
+        ids = sorted(set(ids) | (set(existing["member_ids"]) - visible_ids))
+        data = dict(existing, member_ids=ids)
+        # Do not reactivate invalidated approval or grant access without an active policy.
+        added = set(ids) - set(existing["member_ids"])
+        if added and (not existing["enabled"] or not view["ready"] or existing.get("credential_binding") != _karbon_planner_credential_binding(db)):
+            raise HTTPException(409, "A workspace administrator must enable and approve Karbon work first")
+        if enabled and not ids:
+            raise HTTPException(409, "At least one authorised employee is required while Karbon work is enabled")
+    else:
+        if enabled and (not view["ready"] or not ids):
+            raise HTTPException(409, "Connect Karbon, obtain public-only access approval and select employees before enabling")
+        # Preserve the existing protection for super-admin membership.
+        if current_member.role != "super_admin" and any(v not in visible_ids for v in existing["member_ids"]):
+            raise HTTPException(403, "A workspace super administrator must manage this policy")
+        data = {"enabled": enabled, "member_ids": sorted(ids),
+                "allow_status_changes": payload.get("allow_status_changes", view["allow_status_changes"]),
+                "allow_submit_close": payload.get("allow_submit_close", view["allow_submit_close"]),
+                "record_completion_notes": payload.get("record_completion_notes", view["record_completion_notes"]),
+                "native_automations_enabled": native_enabled if type(native_enabled) is bool else view["native_automations_enabled"],
+                "credential_binding": _karbon_planner_credential_binding(db) if enabled else ""}
     value = json.dumps(data, sort_keys=True)
     if row:
         row.value = value
@@ -8560,7 +8583,9 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
         db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=KARBON_PLANNER_POLICY_KEY, value=value))
     try:
         snapshots = db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=current_member.tenant_id)
-        if enabled:
+        if pod_scoped:
+            snapshots = snapshots.filter(models.KarbonPlannerSnapshot.member_id.in_(visible_ids - set(ids)))
+        elif enabled:
             snapshots = snapshots.filter(~models.KarbonPlannerSnapshot.member_id.in_(ids))
         snapshots.delete(synchronize_session=False)
         db.commit()
