@@ -1,0 +1,39 @@
+import {useEffect,useMemo,useRef,useState} from 'react';
+import {api,getToken} from './api.js';
+import {deadlineStatus} from './workweekDates.js';
+
+const dateLabel=day=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${day}T12:00:00Z`));
+export default function KarbonWorkPreview({today,query,onUnavailable}) {
+  const [result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[lastLoaded,setLastLoaded]=useState(null),[showLinked,setShowLinked]=useState(false);
+  const live=useRef(true),lock=useRef(false);
+  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
+  async function load(){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setError('');setResult(null);setLastLoaded(null);
+    const token=getToken();
+    try{
+      const data=await api.getKarbonPlannerPreview();
+      if(!live.current||token!==getToken())return;
+      if(!data?.available){
+        if(['disabled','not_authorised'].includes(data?.reason)){onUnavailable();return;}
+        setError(data?.reason==='identity_unverified'?'Your Karbon identity could not be verified. Ask an administrator to check your account.':'Karbon work could not be retrieved. Check the integration and try again.');return;
+      }
+      setResult(data);setLastLoaded(new Date());
+    }catch(e){if(live.current&&token===getToken())setError(e.status===429?'Please wait before refreshing again.':'Could not retrieve Karbon work. Try again later.');}
+    finally{lock.current=false;if(live.current&&token===getToken())setBusy(false);}
+  }
+  const rows=useMemo(()=>{
+    const q=query.trim().toLowerCase();
+    return (result?.items||[]).filter(r=>(showLinked||!r.already_linked)&&(!q||`${r.client_name} ${r.title} ${r.client_code}`.toLowerCase().includes(q)));
+  },[result,query,showLinked]);
+  const groups=useMemo(()=>{
+    const g=new Map();for(const row of rows){if(!g.has(row.client_id))g.set(row.client_id,[]);g.get(row.client_id).push(row);}return [...g.values()];
+  },[rows]);
+  return <section className="ww-lane ww-planned-list"><div className="ww-lane-heading"><div className="ww-lane-head"><strong>Karbon work</strong><small>Read-only preview</small></div><small className="ww-day-date">Directly assigned, authorised work items. Nothing is added to Planner yet.</small></div>
+    <div className="ww-bulk"><button type="button" className="cb-btn cb-btn-primary" onClick={load} disabled={busy}>{busy?'Loading…':result?'Refresh Karbon work':'Load Karbon work'}</button><label className="ww-weekends"><input type="checkbox" checked={showLinked} onChange={e=>setShowLinked(e.target.checked)}/> Show already linked work</label>{lastLoaded&&<small>Retrieved {lastLoaded.toLocaleTimeString()}</small>}</div>
+    {error&&<div className="ww-error" role="alert">{error}</div>}
+    {result?.partial&&<div className="ww-error" role="status">Preview is limited to the first 100 results. More items may exist in Karbon.</div>}
+    <div className="ww-lane-body">{!result&&!busy&&!error&&<div className="ww-empty">Load your assigned Karbon work to test the integration.</div>}{result&&<small>{rows.length} work items shown</small>}{result&&!rows.length&&<div className="ww-empty">No matching work items.</div>}
+    {groups.map(group=><details className="ww-client" key={group[0].client_id} open><summary><span>{group[0].client_name}</span><small>{group.length} work {group.length===1?'item':'items'}</small></summary>{group.map(row=>{const status=row.deadline_date?deadlineStatus(row.deadline_date,today,null):{};return <div key={row.work_key} className={`ww-work ${status.overdue?'ww-work-late':status.soon?'ww-work-soon':''}`} style={{padding:10}}><strong>{row.title}</strong><div className="ww-work-meta" style={{paddingLeft:0}}><small>{row.already_linked?'Already linked · ':''}{row.start_date&&row.start_date>today?'Upcoming':'Current work'} · {row.status}</small>{row.start_date&&<small>Start: {dateLabel(row.start_date)}</small>}<small className={status.overdue?'ww-overdue':status.soon?'ww-risk':''}>{row.deadline_date?`${status.overdue?'Overdue':row.deadline_date===today?'Due today':'Due'} · ${dateLabel(row.deadline_date)}`:'No deadline'}</small></div></div>;})}</details>)}
+    </div></section>;
+}
