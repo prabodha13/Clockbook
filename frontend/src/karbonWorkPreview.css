@@ -20,3 +20,13 @@
 .kw-compact .kw-planning-controls .kw-group-controls{margin-left:auto;align-items:center;gap:6px}
 .kw-compact .kw-sync-warn{color:#94601b}
 @media(max-width:700px){.kw-compact .kw-filter-row .ww-weekends{margin-left:0}.kw-compact .kw-planning-controls .kw-group-controls{margin-left:0}}
+
+/* Dedicated Karbon workspace: only its own header, with weekly Planner chrome hidden. */
+.kw-dedicated-page>.kw-compact{flex:1;min-height:0;max-height:none;width:100%;box-sizing:border-box;padding:8px 10px}
+.cb-content:has(> .kw-dedicated-page){padding-top:10px;padding-bottom:10px}
+.kw-dedicated-page .kw-header{gap:8px 14px;align-items:center}
+.kw-dedicated-page .kw-heading{align-items:center;gap:12px}
+.kw-dedicated-page .kw-heading h1{font-size:19px;line-height:1.25;margin:0;font-weight:650}
+.kw-dedicated-page .kw-back{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.kw-dedicated-page .kw-search{flex:1;min-width:150px;max-width:340px;padding:5px 8px;margin-left:auto}
+@media(max-width:800px){.kw-dedicated-page .kw-search{max-width:none;margin-left:0}.kw-dedicated-page .kw-sync{width:auto}.kw-dedicated-page .kw-compact{max-height:none}}
