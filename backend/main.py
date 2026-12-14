@@ -8614,6 +8614,7 @@ def _karbon_planner_preview_row(item, email):
     code = item.get("ClientUserDefinedIdentifier")
     row["client_code"] = code.strip().upper() if isinstance(code, str) and len(code) <= 256 else ""
     row["status"] = status
+    row["client_identity"] = _karbon_planner_client_identity(item)
     for target, source in (("start_date", "StartDate"), ("deadline_date", "DeadlineDate")):
         value = item.get(source)
         if target == "deadline_date":
@@ -8644,6 +8645,93 @@ def karbon_planner_availability(current_member: models.Member = Depends(get_curr
             except HTTPException:
                 pass
     return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
+
+
+def _karbon_planner_client_identity(item):
+    # A Karbon client key is meaningful within its entity type and account.
+    key, kind = item.get("ClientKey"), item.get("ClientType")
+    if (not isinstance(key, str) or not 1 <= len(key) <= 128 or not key.isascii()
+            or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in key)
+            or kind not in ("Contact", "Organization", "ClientGroup")):
+        return None
+    return hashlib.sha256(json.dumps([kind, key], separators=(",", ":")).encode()).hexdigest()
+
+
+def _karbon_planner_link_key(binding, identity):
+    return "karbon_planner_client:" + hashlib.sha256((binding + ":" + identity).encode()).hexdigest()
+
+
+def _karbon_planner_saved_resolution(member, row, matches, saved):
+    client, reason, visible = _karbon_planner_client_resolution(member, row, matches)
+    if reason == "client_access_excluded" or saved is None:
+        return client, reason, visible
+    # Never let an explicit mapping override a conflicting exact match or scope.
+    if not _karbon_pilot_dynamic_client_allowed(member, saved) or (client and client.id != saved.id):
+        return None, "client_access_excluded", False
+    return saved, None, True
+
+
+@app.post("/api/integrations/karbon/planner-client-link", include_in_schema=False)
+def link_karbon_planner_client(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_karbon_planner_manager(current_member)
+    if current_member.role not in ("admin", "super_admin"):
+        raise HTTPException(403, "Workspace-wide administrator required")
+    work_key, client_id = payload.get("work_key"), payload.get("client_id")
+    if (not isinstance(work_key, str) or not 1 <= len(work_key) <= 128 or not work_key.isascii()
+            or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in work_key)
+            or not isinstance(client_id, str) or not 1 <= len(client_id) <= 128):
+        raise HTTPException(422, "Invalid client mapping")
+    def check_gate():
+        _require_karbon_planner_manager(current_member)
+        if not _karbon_planner_preview_enabled(current_member, db) or not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
+            raise HTTPException(403, "Karbon work is not authorised")
+    check_gate()
+    _enforce_rate_limit(db, f"karbon-planner-link-member:{current_member.tenant_id}:{current_member.id}", 8, 60)
+    _enforce_rate_limit(db, f"karbon-planner-link-tenant:{current_member.tenant_id}", 16, 60)
+    try:
+        binding = _karbon_planner_credential_binding(db)
+        headers = _karbon_headers(db)
+        identity = _karbon_pilot_dynamic_identity(db, current_member, headers)
+        if not identity:
+            raise HTTPException(403, "Karbon identity could not be verified")
+        with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as http:
+            res = http.get(f"https://api.karbonhq.com/v3/WorkItems/{work_key}")
+            if res.status_code != 200:
+                raise HTTPException(502, "Karbon work could not be verified")
+            item = res.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Karbon work could not be verified")
+    row = _karbon_planner_preview_row(item, identity[0])
+    if not row or row["work_key"] != work_key or not row["client_identity"]:
+        raise HTTPException(409, "Assigned outstanding work with a stable client key is required")
+    db.refresh(current_member)
+    user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
+    if not user or user.status != "active" or not user.email or not current_member.email or user.email.strip().casefold() != identity[0] or current_member.email.strip().casefold() != identity[0]:
+        raise HTTPException(403, "Karbon identity changed")
+    check_gate()
+    if binding != _karbon_planner_credential_binding(db):
+        raise HTTPException(409, "Karbon connection changed")
+    target = db.query(models.Client).filter_by(tenant_id=current_member.tenant_id, id=client_id).populate_existing().first()
+    if not target or target.id == _unassigned_client_id(current_member.tenant_id) or not _karbon_pilot_dynamic_client_allowed(current_member, target):
+        raise HTTPException(403, "Select an authorised existing client")
+    matches = db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id, models.Client.id != _unassigned_client_id(current_member.tenant_id), func.upper(models.Client.code) == row["client_code"]).populate_existing().all() if row["client_code"] else []
+    existing, reason, visible = _karbon_planner_client_resolution(current_member, row, matches)
+    if not visible or (existing and existing.id != target.id):
+        raise HTTPException(409, "Client mapping conflicts with existing access or exact match")
+    if db.query(models.KarbonPilotTaskMapping).filter_by(tenant_id=current_member.tenant_id, work_key=work_key).first():
+        raise HTTPException(409, "Work is already linked; existing task history must not be changed")
+    key = _karbon_planner_link_key(binding, row["client_identity"])
+    saved = db.query(models.TenantSetting).filter_by(tenant_id=current_member.tenant_id, key=key).populate_existing().first()
+    if saved and saved.value != target.id:
+        raise HTTPException(409, "This Karbon client already has a different mapping. Review before changing it.")
+    if not saved:
+        db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=key, value=target.id))
+        try:
+            db.commit()
+        except (IntegrityError, StaleDataError):
+            db.rollback()
+            raise HTTPException(409, "Client mapping changed. Refresh and review.")
+    return JSONResponse({"client_identity": row["client_identity"], "client_id": target.id, "client_name": target.name}, headers={"Cache-Control": "no-store"})
 
 
 def _karbon_planner_client_resolution(member, row, matches):
@@ -8735,11 +8823,18 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     mapped = {key for (key,) in db.query(models.KarbonPilotTaskMapping.work_key).filter(
         models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
         models.KarbonPilotTaskMapping.work_key.in_(keys)).all()}
+    link_keys = {row["client_identity"]: _karbon_planner_link_key(credentials_at_start, row["client_identity"]) for row in candidates if row["client_identity"]}
+    link_values = {r.key: r.value for r in db.query(models.TenantSetting).filter(models.TenantSetting.tenant_id == current_member.tenant_id, models.TenantSetting.key.in_(link_keys.values())).all()} if link_keys else {}
+    linked_clients = {c.id: c for c in db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id, models.Client.id.in_(set(link_values.values())), models.Client.id != _unassigned_client_id(current_member.tenant_id)).populate_existing().all()} if link_values else {}
     output = []
     seen = set()
     for row in candidates:
         matches = by_code.get(row["client_code"], [])
-        client, reason, visible = _karbon_planner_client_resolution(current_member, row, matches)
+        saved_id = link_values.get(link_keys.get(row["client_identity"]))
+        saved = linked_clients.get(saved_id)
+        client, reason, visible = _karbon_planner_saved_resolution(current_member, row, matches, saved)
+        if saved_id and not saved:
+            client, reason, visible = None, "client_access_excluded", False
         if reason:
             diagnostics[reason] += 1
         if not visible:
@@ -9108,6 +9203,7 @@ def get_integration_status(current_member: models.Member = Depends(get_current_m
     return {
         "karbon_connected": _karbon_connected_for_workspace(db),
         "calamari_connected": _calamari_connected_for_workspace(db),
+        "karbon_planner_enabled": _karbon_planner_preview_enabled(current_member, db),
     }
 
 
