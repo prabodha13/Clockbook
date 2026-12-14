@@ -353,7 +353,11 @@ def imported_karbon_work(db, actor, core):
                 key = lineage.get(key)
         if links:
             output.append(dict(id=w.id, name=w.name, client_id=w.client_id, source='karbon', planned_date=w.start_date,
-                               due_date=w.due_date, period_start=None, period_end=None, tasks=links))
+                               due_date=w.due_date, period_start=None, period_end=None, tasks=links,
+                               # Only expose the external key for the actor's own complete group.
+                               # The return endpoint still revalidates live assignment and all history.
+                               karbon_work_key=w.work_key if {link['task_id'] for link in links} == {link.get('task_id') for link in w.task_links or []}
+                               and all(link['owner_id'] == actor.id for link in links) else None))
     return output
 
 
