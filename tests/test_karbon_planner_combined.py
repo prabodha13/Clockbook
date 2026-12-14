@@ -163,7 +163,7 @@ def test_templates_group_and_preserve_period_and_deadline(kp):
 
 @pytest.mark.parametrize('overrides',[
     {'bank_account_id':None}, {'bank_account_id':'foreign-bank'}, {'role':'missing-role'},
-    {'period_type':None}, {'period_number':13}, {'owner_id':'other-employee'}, {'source_calendar_event_id':'fake'}])
+    {'period_number':13}, {'owner_id':'other-employee'}, {'source_calendar_event_id':'fake'}])
 def test_invalid_template_batch_rolls_back_everything(kp,overrides):
     bad=dict(kp.template_task,**overrides)
     r=kp.plan([kp.template_task2,bad],day=kp.today)
@@ -271,3 +271,30 @@ def test_native_automation_switch_stops_and_resumes_releases(kp):
     with database.SessionLocal() as db:
         db.info['tenant_id']=kp.tenant
         assert db.query(models.TaskInstance).count()==1 and db.get(models.PlannerSchedule,sid).state=='ended'
+
+
+def test_deferred_template_period_required_individually_at_completion(kp):
+    deferred = dict(kp.template_task, period_type=None, period_year=None, period_number=None)
+    r = kp.plan([deferred, kp.template_task2], day=kp.today)
+    assert r.status_code == 201, r.text
+    required, optional = r.json()
+    assert required['period_required'] and required['period_type'] is None
+    assert not optional['period_required']
+    url = f"/api/tasks/{required['id']}/submit"
+    assert kp.api.post(url, headers=kp.headers, json={'note':'Done'}).status_code == 400
+    r = kp.api.post(url, headers=kp.headers, json={'note':'Done','period_type':'monthly','period_year':2026,'period_number':11})
+    assert r.status_code == 200, r.text
+    assert r.json()['period_number'] == 11
+    r = kp.api.post(f"/api/tasks/{optional['id']}/submit", headers=kp.headers, json={'note':'Done'})
+    assert r.status_code == 200, r.text
+
+
+def test_deferred_custom_period_required_at_completion(kp):
+    r = kp.plan([dict(kp.base, task_type='Bookkeeping')], day=kp.today)
+    assert r.status_code == 201, r.text
+    task = r.json()[0]
+    assert task['period_required'] and task['period_type'] is None
+    url = f"/api/tasks/{task['id']}/submit"
+    assert kp.api.post(url, headers=kp.headers, json={'note':'Done'}).status_code == 400
+    r = kp.api.post(url, headers=kp.headers, json={'note':'Done','period_type':'monthly','period_year':2026,'period_number':12})
+    assert r.status_code == 200, r.text
