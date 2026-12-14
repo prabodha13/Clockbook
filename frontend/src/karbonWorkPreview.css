@@ -145,7 +145,11 @@
 .kw-compact .kw-secondary-toolbar .kw-group-controls{margin-left:auto;align-items:center}
 .kw-compact .ww-lane-body{scrollbar-gutter:stable}
 .kw-compact .kw-list-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;min-height:24px}
-.kw-compact .kw-list-heading>span{width:220px;text-align:left;font-size:12px;font-weight:600;color:var(--ink-soft,#64746b)}
+.kw-compact .kw-list-heading>span{flex:0 0 220px;width:220px;text-align:center;font-size:12px;font-weight:600;color:var(--ink-soft,#64746b)}
 .kw-compact .kw-deadline-late{background:#fdf0f0;border-color:#dfa6a6}
 .kw-compact .kw-deadline-soon{background:#fff5e5;border-color:#d9b778}
 @media(max-width:700px){.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row,.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls{flex-wrap:wrap;flex:1 1 100%}}
+
+/* Match the right edge of the nested work rows; keep linked-work actions before the status column. */
+.kw-compact .kw-list-heading{padding-right:16px}
+.kw-compact .kw-status-select{order:1;margin-left:auto;box-sizing:border-box;text-overflow:ellipsis}
