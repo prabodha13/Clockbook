@@ -31,6 +31,7 @@ import models
 import schemas
 import activity_trends as trends
 import planner
+import karbon_planning
 
 CLOCKBOOK_VERSION = (os.environ.get("CLOCKBOOK_VERSION") or os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "unknown").strip()
 STARTUP_MIGRATION_LOCK_KEY = 424242017
@@ -826,7 +827,7 @@ def _ensure_quick_meeting_idempotency_invariant():
 async def lifespan(app: FastAPI):
     # The additive pilot table is created under the existing startup lock below.
     Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
-                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__, models.PlannerScheduleTemplate.__table__)])
+                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__, models.PlannerScheduleTemplate.__table__, models.KarbonPlannerWork.__table__, models.KarbonPlannerSnapshot.__table__)])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -842,6 +843,8 @@ async def lifespan(app: FastAPI):
         models.PlannerSchedule.__table__.create(bind=engine, checkfirst=True)
         models.PlannerWorkItem.__table__.create(bind=engine, checkfirst=True)
         models.PlannerScheduleTemplate.__table__.create(bind=engine, checkfirst=True)
+        models.KarbonPlannerWork.__table__.create(bind=engine, checkfirst=True)
+        models.KarbonPlannerSnapshot.__table__.create(bind=engine, checkfirst=True)
         with engine.begin() as conn:
             planner.ensure_preset_usage_column(conn)
             if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
@@ -3160,6 +3163,7 @@ def delete_member(member_id: str, current_member: models.Member = Depends(get_cu
         raise HTTPException(400, "This person has tracked tasks and cannot be deleted")
     user_id = member.user_id
     db.query(models.Session).filter(models.Session.member_id == member_id).delete()
+    db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=current_member.tenant_id, member_id=member_id).delete(synchronize_session=False)
     db.delete(member)
     db.flush()
     if user_id:
@@ -8502,6 +8506,7 @@ def _karbon_planner_settings_view(db, member):
             "members": [{"id": m.id, "name": m.name} for m in members], "ready": ready,
             "connected": bool(binding), "public_access_approved": _karbon_pilot_dynamic_mode(member),
             "deployment_enabled": os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") == "1",
+            "native_automations_enabled": policy.get("native_automations_enabled", True) is not False,
             "version": row.version if row else 0}
 
 
@@ -8515,6 +8520,10 @@ def get_karbon_planner_settings(current_member: models.Member = Depends(get_curr
 def save_karbon_planner_settings(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     _require_karbon_planner_manager(current_member)
     enabled, ids, version = payload.get("enabled"), payload.get("member_ids"), payload.get("version")
+    planner.lock_native_policy(db, current_member.tenant_id)
+    native_enabled = payload.get("native_automations_enabled")
+    if "native_automations_enabled" in payload and type(native_enabled) is not bool:
+        raise HTTPException(422, "Invalid native Automations setting")
     if (type(enabled) is not bool or type(version) is not int or not isinstance(ids, list) or len(ids) > 1000
             or any(not isinstance(v, str) or not v or len(v) > 128 for v in ids) or len(ids) != len(set(ids))):
         raise HTTPException(422, "Invalid Karbon work settings")
@@ -8533,6 +8542,7 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
         if any(v not in visible_ids for v in existing["member_ids"]):
             raise HTTPException(403, "A workspace super administrator must manage this policy")
     data = {"enabled": enabled, "member_ids": sorted(ids),
+            "native_automations_enabled": native_enabled if type(native_enabled) is bool else view["native_automations_enabled"],
             "credential_binding": _karbon_planner_credential_binding(db) if enabled else ""}
     value = json.dumps(data, sort_keys=True)
     if row:
@@ -8540,6 +8550,10 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
     else:
         db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=KARBON_PLANNER_POLICY_KEY, value=value))
     try:
+        snapshots = db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=current_member.tenant_id)
+        if enabled:
+            snapshots = snapshots.filter(~models.KarbonPlannerSnapshot.member_id.in_(ids))
+        snapshots.delete(synchronize_session=False)
         db.commit()
     except (IntegrityError, StaleDataError):
         db.rollback()
@@ -8677,6 +8691,9 @@ def link_karbon_planner_client(payload: dict, current_member: models.Member = De
     if current_member.role not in ("admin", "super_admin"):
         raise HTTPException(403, "Workspace-wide administrator required")
     work_key, client_id = payload.get("work_key"), payload.get("client_id")
+    expected_identity = payload.get("client_identity")
+    if expected_identity is not None and (not isinstance(expected_identity, str) or len(expected_identity) != 64 or any(c not in "0123456789abcdef" for c in expected_identity)):
+        raise HTTPException(422, "Invalid expected client identity")
     if (not isinstance(work_key, str) or not 1 <= len(work_key) <= 128 or not work_key.isascii()
             or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in work_key)
             or not isinstance(client_id, str) or not 1 <= len(client_id) <= 128):
@@ -8704,6 +8721,8 @@ def link_karbon_planner_client(payload: dict, current_member: models.Member = De
     row = _karbon_planner_preview_row(item, identity[0])
     if not row or row["work_key"] != work_key or not row["client_identity"]:
         raise HTTPException(409, "Assigned outstanding work with a stable client key is required")
+    if expected_identity is not None and row["client_identity"] != expected_identity:
+        raise HTTPException(409, "Karbon client changed; refresh before linking")
     db.refresh(current_member)
     user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
     if not user or user.status != "active" or not user.email or not current_member.email or user.email.strip().casefold() != identity[0] or current_member.email.strip().casefold() != identity[0]:
@@ -8751,31 +8770,52 @@ def _karbon_planner_client_resolution(member, row, matches):
 
 
 @app.get("/api/integrations/karbon/planner-preview", include_in_schema=False)
-def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    """Bounded, on-demand preview for a verified direct assignee only."""
+def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), refresh: bool = True):
+    """Bounded on-demand synchronisation; cache never grants permission to import."""
+    cached = False
+    fetched_at = None
     def response(available=False, reason="not_authorised", items=None, partial=False, diagnostics=None):
         if diagnostics is not None:
             try:
                 _require_karbon_planner_manager(current_member)
             except HTTPException:
                 diagnostics = None
-        return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial, "cached": cached, "fetched_at": fetched_at.isoformat() + "Z" if fetched_at else None, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
     if not _karbon_planner_preview_enabled(current_member, db):
         return response(reason="disabled")
     if not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
         return response()
-    _enforce_rate_limit(db, f"karbon-planner-preview-member:{current_member.tenant_id}:{current_member.id}", 2, 60)
-    _enforce_rate_limit(db, f"karbon-planner-preview-tenant:{current_member.tenant_id}", 6, 60)
     try:
         credentials_at_start = _karbon_planner_credential_binding(db)
-        headers = _karbon_headers(db)
-        identity = _karbon_pilot_dynamic_identity(db, current_member, headers)
-        if not identity:
+        user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
+        email = (user.email or "").strip().casefold() if user and user.status == "active" else ""
+        if not email or not current_member.email or current_member.email.strip().casefold() != email:
             return response(reason="identity_unverified")
-        safe_email = current_member.email.strip().replace("'", "''")
-        with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as client:
-            items, pages, partial = _karbon_planner_fetch_pages(client, safe_email)
-    except (HTTPException, httpx.HTTPError, ValueError):
+        snapshot = karbon_planning.read_snapshot(db, current_member, credentials_at_start, email, datetime.utcnow()) if not refresh else None
+        if snapshot:
+            # Prior live identity check is at most five minutes old. Local permission,
+            # credential, client and mapping checks below still run on every read.
+            identity = (email, None)
+            items, pages, partial = snapshot.items, snapshot.pages, False
+            fetched_at, cached = snapshot.fetched_at, True
+        else:
+            # Rate-limit only external refreshes, never a local snapshot read.
+            _enforce_rate_limit(db, f"karbon-planner-preview-member:{current_member.tenant_id}:{current_member.id}", 2, 60)
+            _enforce_rate_limit(db, f"karbon-planner-preview-tenant:{current_member.tenant_id}", 6, 60)
+            credentials_at_start = _karbon_planner_credential_binding(db)
+            headers = _karbon_headers(db)
+            identity = _karbon_pilot_dynamic_identity(db, current_member, headers)
+            if not identity:
+                return response(reason="identity_unverified")
+            safe_email = current_member.email.strip().replace("'", "''")
+            fetched_at = datetime.utcnow()
+            with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as client:
+                items, pages, partial = _karbon_planner_fetch_pages(client, safe_email)
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            raise
+        return response(reason="karbon_lookup_failed")
+    except (httpx.HTTPError, ValueError):
         return response(reason="karbon_lookup_failed")
     db.refresh(current_member)
     user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
@@ -8789,6 +8829,9 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             return response(reason="disabled")
     except HTTPException:
         return response(reason="disabled")
+    if not cached and not partial:
+        # Only a full successful fetch replaces the previous snapshot.
+        karbon_planning.write_snapshot(db, current_member, credentials_at_start, identity[0], items, pages, fetched_at)
     diagnostics = dict(returned=len(items), pages=pages, status_counts={}, due_date_fallback=0, assignment_mismatch=0, status_excluded=0,
                        missing_or_invalid_fields=0, client_not_found=0, client_ambiguous=0,
                        client_access_excluded=0, client_name_conflict=0, duplicates=0,
@@ -8823,6 +8866,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     mapped = {key for (key,) in db.query(models.KarbonPilotTaskMapping.work_key).filter(
         models.KarbonPilotTaskMapping.tenant_id == current_member.tenant_id,
         models.KarbonPilotTaskMapping.work_key.in_(keys)).all()}
+    planned = {key for (key,) in db.query(models.KarbonPlannerWork.work_key).filter(models.KarbonPlannerWork.tenant_id == current_member.tenant_id, models.KarbonPlannerWork.work_key.in_(keys)).all()}
     link_keys = {row["client_identity"]: _karbon_planner_link_key(credentials_at_start, row["client_identity"]) for row in candidates if row["client_identity"]}
     link_values = {r.key: r.value for r in db.query(models.TenantSetting).filter(models.TenantSetting.tenant_id == current_member.tenant_id, models.TenantSetting.key.in_(link_keys.values())).all()} if link_keys else {}
     linked_clients = {c.id: c for c in db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id, models.Client.id.in_(set(link_values.values())), models.Client.id != _unassigned_client_id(current_member.tenant_id)).populate_existing().all()} if link_values else {}
@@ -8849,7 +8893,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
         output.append({**row, "client_id": client.id if client else None,
                        "client_name": client.name if client else row["client_name"],
                        "client_linked": client is not None,
-                       "already_linked": row["work_key"] in mapped})
+                       "already_linked": row["work_key"] in mapped, "already_planned": row["work_key"] in planned})
     diagnostics["eligible"] = len(output)
     diagnostics["already_linked"] = sum(row["already_linked"] for row in output)
     diagnostics["eligible_without_deadline"] = sum(row["deadline_date"] is None for row in output)
@@ -9243,6 +9287,7 @@ def save_karbon_integration(payload: schemas.KarbonIntegrationSave, current_memb
     _set_setting_value(db, "karbon_access_key_encrypted", _encrypt_secret(access_key))
     _set_setting_value(db, "karbon_config_mode", "settings")
     new_revision = _bump_integration_revision(db, "karbon", revision)
+    db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=current_member.tenant_id).delete(synchronize_session=False)
     db.commit()
     return {"connected": True, "source": "settings", "application_id_hint": application_id[-4:], "access_key_hint": access_key[-4:], "version": new_revision}
 
@@ -9263,6 +9308,7 @@ def disconnect_karbon_integration(expected_version: int | None = None, current_m
     _set_setting_value(db, "karbon_access_key_encrypted", "")
     _set_setting_value(db, "karbon_config_mode", "disabled")
     new_revision = _bump_integration_revision(db, "karbon", revision)
+    db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=current_member.tenant_id).delete(synchronize_session=False)
     db.commit()
     return {"connected": False, "source": "settings", "version": new_revision}
 
@@ -11320,6 +11366,7 @@ def _ensure_tenant_perspectives(db, tenant_id):
 
 import sys
 planner.register(app, sys.modules[__name__])
+karbon_planning.register(app, sys.modules[__name__])
 
 if os.path.isdir("dist"):
     app.mount("/assets", StaticFiles(directory="dist/assets"), name="assets")

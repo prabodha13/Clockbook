@@ -578,3 +578,31 @@ class PlannerScheduleTemplate(TenantScopedMixin, VersionedMixin, Base):
     archived = Column(Boolean, nullable=False, default=False)
     # Legacy templates have unknown usage and are conservatively protected.
     used = Column(Boolean, nullable=False, default=False, server_default=true())
+
+
+class KarbonPlannerWork(TenantScopedMixin, Base):
+    """Imported work has its own lifecycle, independent of native recurring schedules."""
+    __tablename__ = "karbon_planner_work"
+    __table_args__ = (UniqueConstraint("tenant_id", "work_key", name="uq_karbon_planner_work_key"),)
+    id = Column(String, primary_key=True, default=lambda: gen_id("kwork"))
+    work_key = Column(String, nullable=False)
+    client_id = Column(String, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    start_date = Column(Date, nullable=True)
+    due_date = Column(Date, nullable=True)
+    task_links = Column(JSON, nullable=False, default=list)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class KarbonPlannerSnapshot(TenantScopedMixin, Base):
+    """Short-lived, bounded, per-assignee snapshot; never a source of import authority."""
+    __tablename__ = "karbon_planner_snapshots"
+    __table_args__ = (UniqueConstraint("tenant_id", "member_id", name="uq_karbon_planner_snapshot_member"),)
+    id = Column(String, primary_key=True, default=lambda: gen_id("ksnap"))
+    member_id = Column(String, nullable=False)
+    binding = Column(String, nullable=False)
+    email = Column(String, nullable=False)
+    scope = Column(String, nullable=False)
+    fetched_at = Column(DateTime, nullable=False)
+    items = Column(JSON, nullable=False, default=list)
+    pages = Column(Integer, nullable=False, default=0)

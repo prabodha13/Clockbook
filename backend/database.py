@@ -78,7 +78,7 @@ _AUDIT_EXCLUDED_FIELDS = {
 }
 _AUDIT_EXCLUDED_TYPES = {
     "AuditEvent", "Session", "RateLimitBucket", "GoogleOAuthState", "LoginEvent", "ClockStartEvent",
-    "ActivePresenceInterval", "TimeIntegrityAuditEntry", "LockedTimeCorrection"
+    "ActivePresenceInterval", "TimeIntegrityAuditEntry", "LockedTimeCorrection", "KarbonPlannerSnapshot"
 }
 
 def _audit_safe(value):

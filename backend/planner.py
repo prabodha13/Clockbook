@@ -1,5 +1,6 @@
 """Native Planner. Release creates ordinary tasks atomically; no timer changes."""
 import calendar
+import json
 import re
 import threading
 from datetime import date, datetime, timedelta
@@ -204,11 +205,34 @@ def release(db,schedule,actor,core):
     db.commit()
 
 
+def lock_native_policy(db, tenant_id):
+    # Same transaction lock used by the workspace setting and native generation.
+    if db.bind.dialect.name == 'postgresql':
+        db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'), {'key': 'planner-native-policy:' + tenant_id})
+
+
+def native_automations_enabled(db, tenant_id):
+    row = db.query(models.TenantSetting).filter_by(tenant_id=tenant_id, key='karbon_planner_policy').populate_existing().first()
+    try:
+        data = json.loads(row.value) if row else {}
+        return not (isinstance(data, dict) and data.get('native_automations_enabled') is False)
+    except (TypeError, ValueError):
+        return True
+
+
+def require_native_enabled(db, tenant_id):
+    lock_native_policy(db, tenant_id)
+    if not native_automations_enabled(db, tenant_id):
+        raise HTTPException(409, 'Native Automations are disabled in workspace integration settings')
+
+
 def run_due(core):
     # Discover globally using a separate unscoped session; each release is tenant-scoped.
     with SessionLocal() as db:
         ids=db.query(models.PlannerSchedule.id,models.PlannerSchedule.tenant_id).join(models.Tenant,models.Tenant.id==models.PlannerSchedule.tenant_id).filter(models.Tenant.status=='active',models.PlannerSchedule.state=='active',models.PlannerSchedule.next_date<=datetime.utcnow().date()+timedelta(days=1)).all()
+    disabled_tenants = set()
     for sid,tenant in ids:
+        if tenant in disabled_tenants: continue
         for _ in range(10): # bounded catch-up per cycle
             with SessionLocal() as db:
                 db.info['tenant_id']=tenant
@@ -216,6 +240,10 @@ def run_due(core):
                     if db.bind.dialect.name=='postgresql': db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'),{'key':'planner:'+sid})
                     s=db.get(models.PlannerSchedule,sid)
                     if not s or s.state!='active': break
+                    lock_native_policy(db, tenant)
+                    if not native_automations_enabled(db, tenant):
+                        disabled_tenants.add(tenant)
+                        break
                     actor=db.get(models.Member,s.creator_id)
                     if not actor: raise HTTPException(400,'Schedule creator no longer exists')
                     if s.next_date>local_today(actor): break
@@ -274,6 +302,61 @@ def expanded_links(db, initial):
     return result
 
 
+def imported_karbon_work(db, actor, core):
+    """Local imported work only; no Karbon calls and no invented deadline/period."""
+    # Restrict candidate parents by current client visibility before reading task links.
+    q = db.query(models.KarbonPlannerWork).join(models.Client, models.Client.id == models.KarbonPlannerWork.client_id).filter(
+        models.KarbonPlannerWork.tenant_id == actor.tenant_id, models.Client.tenant_id == actor.tenant_id)
+    if actor.role != 'super_admin' and not (actor.role == 'admin' and not actor.pod_id):
+        q = q.filter((models.Client.pod_id == actor.pod_id) | models.Client.pod_id.is_(None))
+    parents = q.order_by(models.KarbonPlannerWork.created_at.desc()).all()
+    if not parents:
+        return []
+    # Batch-load task and reassignment data instead of issuing a query per task.
+    root_ids = {link['task_id'] for w in parents for link in (w.task_links or []) if link.get('task_id')}
+    lineage, seen, frontier = {}, set(), set(root_ids)
+    while frontier:
+        batch_ids = list(frontier - seen)
+        if not batch_ids: break
+        seen.update(batch_ids)
+        next_ids = set()
+        for offset in range(0, len(batch_ids), 500):
+            batch = batch_ids[offset:offset+500]
+            events = db.query(models.AuditEvent.entity_id, models.AuditEvent.changes).filter(
+                models.AuditEvent.tenant_id == actor.tenant_id, models.AuditEvent.entity_type == 'TaskInstance',
+                models.AuditEvent.action == 'task_reassignment_split', models.AuditEvent.entity_id.in_(batch)).all()
+            for key, changes in events:
+                if isinstance(changes, dict) and isinstance(changes.get('new_task_id'), str):
+                    lineage[key] = changes['new_task_id']
+                    next_ids.add(lineage[key])
+        frontier = next_ids - seen
+    rows = {}
+    ids = list(seen)
+    for offset in range(0, len(ids), 500):
+        batch = ids[offset:offset+500]
+        for task, owner in db.query(models.TaskInstance, models.Member).join(models.Member, models.Member.id == models.TaskInstance.owner_id).filter(
+                models.TaskInstance.tenant_id == actor.tenant_id, models.Member.tenant_id == actor.tenant_id, models.TaskInstance.id.in_(batch)).all():
+            if task.status == 'deleted' or not visible_member(actor, owner, core): continue
+            if actor.role == 'admin' and actor.pod_id and task.status == 'submitted' and task.submitted_pod_id != actor.pod_id: continue
+            rows[task.id] = task
+    output = []
+    for w in parents:
+        links, handled = [], set()
+        for link in w.task_links or []:
+            key = link.get('task_id')
+            while key and key not in handled:
+                handled.add(key)
+                task = rows.get(key)
+                if task and task.client_id == w.client_id:
+                    links.append(dict(task_id=task.id, owner_id=task.owner_id, name=task.name, hours=0, status=task.status,
+                                      actual_hours=core._insights_task_seconds(task)/3600))
+                key = lineage.get(key)
+        if links:
+            output.append(dict(id=w.id, name=w.name, client_id=w.client_id, source='karbon', planned_date=w.start_date,
+                               due_date=w.due_date, period_start=None, period_end=None, tasks=links))
+    return output
+
+
 def is_planner_task(db, task):
     """Recognise original and reassigned tasks, including changed client IDs."""
     ids = {task.id}
@@ -290,6 +373,9 @@ def is_planner_task(db, task):
         current = previous[0]
         ids.add(current)
     for (links,) in db.query(models.PlannerWorkItem.task_links).filter_by(tenant_id=task.tenant_id).yield_per(100):
+        if any(link.get('task_id') in ids for link in (links or [])):
+            return True
+    for (links,) in db.query(models.KarbonPlannerWork.task_links).filter_by(tenant_id=task.tenant_id).yield_per(100):
         if any(link.get('task_id') in ids for link in (links or [])):
             return True
     return False
@@ -415,6 +501,7 @@ def ensure_no_matching_schedule(db, actor, p, release_date, exclude_id=None):
 
 
 def prepare_schedule(db, actor, p, core, guard_duplicates=False):
+    require_native_enabled(db, actor.tenant_id)
     validate(db, actor, p, core)
     p.anchor_day = p.start_date.day
     release_date = first_release(p, local_today(actor))
@@ -447,10 +534,12 @@ def register(app,core):
                 if task and actor.role=='admin' and actor.pod_id and task.status=='submitted' and task.submitted_pod_id!=actor.pod_id: continue
                 links.append(dict(link,owner_id=task.owner_id,status=task.status,actual_hours=core._insights_task_seconds(task)/3600))
             if links: works.append(dict(id=w.id,name=w.name,client_id=w.client_id,planned_date=w.planned_date,due_date=w.due_date,period_start=w.period_start,period_end=w.period_end,tasks=links))
+        if include_work:
+            works.extend(imported_karbon_work(db, actor, core))
         # Include the latest release date for restart forms, without mutating history.
         latest=dict(db.query(models.PlannerWorkItem.schedule_id,func.max(models.PlannerWorkItem.planned_date)).filter_by(
             tenant_id=actor.tenant_id).group_by(models.PlannerWorkItem.schedule_id).all()) if schedules else {}
-        return {'schedules':[dict(serialize(s),last_generated_date=latest.get(s.id)) for s in schedules],'work_items':works}
+        return {'schedules':[dict(serialize(s),last_generated_date=latest.get(s.id)) for s in schedules],'work_items':works,'native_automations_enabled':native_automations_enabled(db,actor.tenant_id)}
 
     @app.post('/api/planner',status_code=201)
     def create(p:Plan,actor=Depends(core.get_current_member),db=Depends(get_db)):
@@ -559,6 +648,7 @@ def register(app,core):
     @app.post('/api/planner/{sid}/restart')
     def restart(sid:str,p:Plan,version:int,actor=Depends(core.get_current_member),db=Depends(get_db)):
         s=managed(db,actor,sid,version)
+        require_native_enabled(db, actor.tenant_id)
         if s.state!='ended': raise HTTPException(409,'Only ended schedules can be restarted')
         if s.client_id!=p.client_id: raise HTTPException(400,'Restart must use the original client; duplicate to change client')
         validate(db,actor,p,core)
@@ -578,7 +668,9 @@ def register(app,core):
         elif s.state=='ended':
             if state!='archived': raise HTTPException(409,'Use Restart to reopen an ended schedule')
         elif state=='archived': raise HTTPException(409,'End the schedule before archiving')
-        if state=='active': validate(db,actor,Plan.model_validate(s.spec),core); s.creator_id=actor.id; s.error=''
+        if state=='active':
+            require_native_enabled(db, actor.tenant_id)
+            validate(db,actor,Plan.model_validate(s.spec),core); s.creator_id=actor.id; s.error=''
         s.state=state; db.commit(); return serialize(s)
 
     @app.post('/api/planner/{sid}/duplicate',status_code=201)
