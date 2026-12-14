@@ -69,3 +69,14 @@
 .kw-compact .ww-client>summary>.kw-client-mapping{margin:0 0 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 0 auto}
 .kw-compact .ww-client>summary>.kw-client-mapping>span{margin:0;white-space:nowrap}
 @media(max-width:480px){.kw-compact .ww-client>summary>.kw-client-mapping{flex-basis:100%;justify-content:flex-end}}
+
+/* Reserve a stable selection counter slot so selecting 0-10 items cannot shift the destination controls. */
+.kw-compact .kw-planning-controls > strong{
+  box-sizing:border-box;
+  flex:0 0 124px;
+  width:124px;
+  min-width:124px;
+  max-width:124px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:break-word;
+}
