@@ -8604,14 +8604,15 @@ def _karbon_planner_preview_row(item, email):
     if not isinstance(status, str) or status.replace(" ", "").casefold() not in {"planned", "readytostart", "inprogress", "waiting"}:
         return None
     fields = {"work_key": ("WorkItemKey", 128), "title": ("Title", 512),
-              "client_code": ("ClientUserDefinedIdentifier", 256), "client_name": ("ClientName", 512)}
+              "client_name": ("ClientName", 512)}
     row = {}
     for target, (source, maximum) in fields.items():
         value = item.get(source)
         if not isinstance(value, str) or not value.strip() or len(value) > maximum:
             return None
         row[target] = value.strip()
-    row["client_code"] = row["client_code"].upper()
+    code = item.get("ClientUserDefinedIdentifier")
+    row["client_code"] = code.strip().upper() if isinstance(code, str) and len(code) <= 256 else ""
     row["status"] = status
     for target, source in (("start_date", "StartDate"), ("deadline_date", "DeadlineDate")):
         value = item.get(source)
@@ -8643,6 +8644,22 @@ def karbon_planner_availability(current_member: models.Member = Depends(get_curr
             except HTTPException:
                 pass
     return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
+
+
+def _karbon_planner_client_resolution(member, row, matches):
+    # Unknown client scope cannot be established for restricted employees.
+    # Public-only Karbon approval and verified direct assignment are mandatory
+    # upstream, even for workspace-wide administrators.
+    if any(not _karbon_pilot_dynamic_client_allowed(member, c) for c in matches):
+        return None, "client_access_excluded", False
+    if len(matches) != 1:
+        reason = "client_not_found" if not matches else "client_ambiguous"
+    elif matches[0].name.strip().casefold() != row["client_name"].casefold():
+        reason = "client_name_conflict"
+    else:
+        return matches[0], None, True
+    wide = member.role == "super_admin" or (member.role == "admin" and not member.pod_id)
+    return None, reason, wide
 
 
 @app.get("/api/integrations/karbon/planner-preview", include_in_schema=False)
@@ -8687,7 +8704,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     diagnostics = dict(returned=len(items), pages=pages, status_counts={}, due_date_fallback=0, assignment_mismatch=0, status_excluded=0,
                        missing_or_invalid_fields=0, client_not_found=0, client_ambiguous=0,
                        client_access_excluded=0, client_name_conflict=0, duplicates=0,
-                       eligible=0, already_linked=0, eligible_without_deadline=0)
+                       eligible=0, matched=0, unmatched_visible=0, unmatched_scope_excluded=0, already_linked=0, eligible_without_deadline=0)
     candidates = []
     for item in items:
         if isinstance(item, dict) and isinstance(item.get("AssigneeEmailAddress"), str) and item["AssigneeEmailAddress"].strip().casefold() == identity[0]:
@@ -8706,7 +8723,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             diagnostics["status_excluded"] += 1
         else:
             diagnostics["missing_or_invalid_fields"] += 1
-    codes = {row["client_code"] for row in candidates}
+    codes = {row["client_code"] for row in candidates if row["client_code"]}
     keys = {row["work_key"] for row in candidates}
     if not keys:
         return response(True, "available", partial=partial, diagnostics=diagnostics)
@@ -8722,21 +8739,22 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     seen = set()
     for row in candidates:
         matches = by_code.get(row["client_code"], [])
-        if len(matches) != 1:
-            diagnostics["client_not_found" if not matches else "client_ambiguous"] += 1
-            continue
-        if not _karbon_pilot_dynamic_client_allowed(current_member, matches[0]):
-            diagnostics["client_access_excluded"] += 1
-            continue
-        client = matches[0]
-        if client.name.strip().casefold() != row["client_name"].casefold():
-            diagnostics["client_name_conflict"] += 1
+        client, reason, visible = _karbon_planner_client_resolution(current_member, row, matches)
+        if reason:
+            diagnostics[reason] += 1
+        if not visible:
+            if reason != "client_access_excluded":
+                diagnostics["unmatched_scope_excluded"] += 1
             continue
         if row["work_key"] in seen:
             diagnostics["duplicates"] += 1
             continue
         seen.add(row["work_key"])
-        output.append({**row, "client_id": client.id, "client_name": client.name, "already_linked": row["work_key"] in mapped})
+        diagnostics["matched" if client else "unmatched_visible"] += 1
+        output.append({**row, "client_id": client.id if client else None,
+                       "client_name": client.name if client else row["client_name"],
+                       "client_linked": client is not None,
+                       "already_linked": row["work_key"] in mapped})
     diagnostics["eligible"] = len(output)
     diagnostics["already_linked"] = sum(row["already_linked"] for row in output)
     diagnostics["eligible_without_deadline"] = sum(row["deadline_date"] is None for row in output)
