@@ -6,3 +6,11 @@
 .kw-filter-row,.kw-group-controls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 .kw-filter-row label{display:flex;flex-direction:column;gap:3px;font-size:12px;min-width:125px}
 .kw-work-meta{display:flex!important;flex-wrap:wrap;gap:4px 14px!important;align-items:center}
+/* Compact Karbon-only controls; leave the weekly Planner unchanged. */
+.kw-compact .kw-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;padding:2px 4px 6px;border-bottom:1px solid var(--line,#dbe2dd);flex:none}
+.kw-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px}.kw-heading small,.kw-sync small{font-size:11px;color:var(--ink-soft,#64746b)}
+.kw-sync{display:flex;align-items:center;flex-wrap:wrap;gap:6px}.kw-sync-state{font-size:12px;font-weight:600}.kw-sync-ok{color:#287653}
+.kw-compact .kw-filters{padding:6px 2px 3px;gap:5px}.kw-compact .kw-status{gap:6px}.kw-compact .kw-status-card{min-height:44px;padding:4px 6px!important;gap:0}.kw-compact .kw-status-card strong{font-size:19px}.kw-compact .kw-status-card span{font-size:11px}
+.kw-compact .kw-filter-row,.kw-compact .kw-group-controls{gap:5px 8px}.kw-compact .kw-filter-row label{gap:1px;min-width:110px;font-size:11px}.kw-compact .ww-input{min-height:30px;padding:4px 6px}.kw-compact .kw-planning-controls{min-height:30px;margin:2px 0 5px;gap:6px}.kw-compact .kw-group-controls .ww-weekends{margin-right:auto}.kw-compact .ww-lane-body{padding-top:2px}
+.kw-diagnostics{box-sizing:border-box;width:min(680px,calc(100vw - 32px));max-height:80vh;padding:0;border:1px solid var(--line,#dbe2dd);border-radius:9px;background:var(--surface,#fff);color:var(--ink,#25332c);overflow:hidden}.kw-diagnostics[open]{display:flex;flex-direction:column}.kw-diagnostics::backdrop{background:rgba(0,0,0,.35)}.kw-diagnostics-header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line,#dbe2dd);flex:none}.kw-diagnostics-body{padding:12px 16px;overflow:auto;min-height:0;overscroll-behavior:contain}.kw-diagnostics-body dd{margin:0}.kw-diagnostics-body dl{font-size:13px}
+@media(max-width:700px){.kw-compact .kw-status{grid-template-columns:repeat(auto-fit,minmax(85px,1fr))}.kw-sync{width:100%}}
