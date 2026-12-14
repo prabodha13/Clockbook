@@ -4733,6 +4733,23 @@ function KarbonWorkTypeRules({ templates }) {
   const [revision, setRevision] = useState(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [workTypes, setWorkTypes] = useState([]);
+  const [catalogueBusy, setCatalogueBusy] = useState(false);
+  const [catalogueError, setCatalogueError] = useState("");
+  const catalogueAlive = useRef(false);
+  async function loadCatalogue(refresh = false) {
+    setCatalogueBusy(true); setCatalogueError("");
+    try {
+      const data = await api.getKarbonWorkTypes(refresh);
+      if (catalogueAlive.current) setWorkTypes(data.work_types);
+    } catch (err) {
+      if (catalogueAlive.current) { setWorkTypes([]); setCatalogueError(err.message || "Could not load Karbon work types."); }
+    } finally { if (catalogueAlive.current) setCatalogueBusy(false); }
+  }
+  useEffect(() => {
+    catalogueAlive.current = true; loadCatalogue();
+    return () => { catalogueAlive.current = false; };
+  }, []);
   useEffect(() => {
     let alive = true;
     api.getKarbonWorkTypeRules().then(r => { if (alive) { setRules(r.rules); setRevision(r.revision); } })
@@ -4752,10 +4769,18 @@ function KarbonWorkTypeRules({ templates }) {
   }
   return <div style={{marginTop: 18, maxWidth: 900}}>
     <div className="cb-tmpl-name">Karbon work type mapping</div>
-    <div className="cb-hint" style={{margin: "6px 0 10px"}}>Enter the exact Karbon work type shown in the task form. Mandatory mappings require the selected ClockBook template. Suggested mappings preselect it. Unmapped work types remain selectable. Applies only to Karbon-initiated tasks.</div>
+    <div className="cb-hint" style={{margin: "6px 0 10px"}}>Select a work type retrieved from Karbon. Mandatory mappings require the selected ClockBook template. Suggested mappings preselect it. Unmapped work types remain selectable. Applies only to Karbon-initiated tasks.</div>
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:10,flexWrap:"wrap"}}>
+      <span className="cb-hint" role="status">{catalogueBusy ? "Loading Karbon work types…" : catalogueError || `${workTypes.length} work types retrieved from Karbon`}</span>
+      <button type="button" className="cb-btn cb-btn-sm" disabled={catalogueBusy || busy} onClick={() => loadCatalogue(true)}>Refresh work types</button>
+    </div>
     <form onSubmit={save}>
-      {rules.map((rule, i) => <div key={i} style={{display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8}}>
-        <input className="cb-input" style={{flex: "1 1 180px"}} aria-label="Karbon work type" placeholder="Karbon work type" value={rule.work_type} required maxLength={160} disabled={busy} onChange={e => edit(i, {work_type: e.target.value})}/>
+      {rules.map((rule, i) => <div key={i} style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", alignItems: "center", gap: 8, marginBottom: 8}}>
+        <select className="cb-select" style={{minWidth:0}} aria-label="Karbon work type" title={rule.work_type} value={rule.work_type} required disabled={busy || catalogueBusy || !!catalogueError} onChange={e => edit(i, {work_type: e.target.value})}>
+          <option value="">Select Karbon work type</option>
+          {rule.work_type && !workTypes.includes(rule.work_type) && <option value={rule.work_type}>{rule.work_type} (saved mapping)</option>}
+          {workTypes.map(name => <option key={name} value={name} disabled={rules.some((r,j) => j !== i && r.work_type.toLowerCase() === name.toLowerCase())}>{name}</option>)}
+        </select>
         <select className="cb-select" style={{flex: "1 1 180px"}} aria-label="ClockBook template" value={rule.template_id} required disabled={busy} onChange={e => edit(i, {template_id: e.target.value})}>
           <option value="">Select template</option>
           {!templates.some(t => t.id === rule.template_id) && rule.template_id && <option value={rule.template_id}>Unavailable template — replace</option>}
@@ -4767,8 +4792,8 @@ function KarbonWorkTypeRules({ templates }) {
         <button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
       </div>)}
       <div style={{display: "flex", gap: 8}}>
-        <button type="button" className="cb-btn" disabled={!revision || busy || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_id: "", mode: "mandatory"}])}>Add mapping</button>
-        <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy}>{busy ? "Saving..." : "Save mappings"}</button>
+        <button type="button" className="cb-btn" disabled={!revision || busy || catalogueBusy || !workTypes.length || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_id: "", mode: "mandatory"}])}>Add mapping</button>
+        <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy || rules.some(r => !r.work_type || !r.template_id)}>{busy ? "Saving..." : "Save mappings"}</button>
       </div>
     </form>
     {message && <div role="status" className="cb-hint" style={{marginTop: 6}}>{message}</div>}
@@ -5603,7 +5628,7 @@ function SettingsView({
               </form>
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
-              <KarbonWorkTypeRules key={activeWorkspaceId} templates={templates} />
+              <KarbonWorkTypeRules key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
               {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
             </div>
 

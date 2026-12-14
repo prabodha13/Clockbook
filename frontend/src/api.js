@@ -332,6 +332,7 @@ export const api = {
   saveKarbonReconciliationNote: (memberId, date, note) => request("/karbon/reconciliation/note", { method: "PUT", body: JSON.stringify({ member_id: memberId, date, note }) }),
   getIntegrationStatus: () => request("/integrations/status"),
   getKarbonIntegration: () => request("/integrations/karbon"),
+  getKarbonWorkTypes: (refresh = false) => request(`/integrations/karbon/work-types?refresh=${refresh}`, { cache: "no-store" }),
   getKarbonWorkTypeRules: () => request("/integrations/karbon/work-type-rules", { cache: "no-store" }),
   saveKarbonWorkTypeRules: (rules, revision) => request("/integrations/karbon/work-type-rules", { method: "PUT", body: JSON.stringify({ rules, revision }), cache: "no-store" }),
   saveKarbonIntegration: (applicationId, accessKey, expectedVersion = null) => request("/integrations/karbon", { method: "PUT", body: JSON.stringify({ application_id: applicationId, access_key: accessKey, expected_version: expectedVersion }) }),

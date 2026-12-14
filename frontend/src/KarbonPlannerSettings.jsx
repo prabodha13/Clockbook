@@ -5,6 +5,7 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
   const [config,setConfig]=useState(null),[enabled,setEnabled]=useState(false),[ids,setIds]=useState([]),[nativeEnabled,setNativeEnabled]=useState(true);
   const [allowStatus,setAllowStatus]=useState(false),[allowClose,setAllowClose]=useState(false),[completionNotes,setCompletionNotes]=useState(false);
   const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+  const [staffOpen,setStaffOpen]=useState(false);
   const alive=useRef(false),lock=useRef(false);
   function apply(data){setConfig(data);setEnabled(data.enabled===true);setIds(data.member_ids||[]);setNativeEnabled(data.native_automations_enabled!==false);setAllowStatus(data.allow_status_changes===true);setAllowClose(data.allow_submit_close===true);setCompletionNotes(data.record_completion_notes===true);}
   async function load(){
@@ -30,15 +31,27 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
     {config&&<>
       <div className="cb-hint" style={{marginBottom:8}}>Status: <strong>{config.enabled?'Enabled':config.configured_enabled?'Inactive — approval or credentials changed':'Disabled'}</strong></div>
       {!config.ready&&<div className="cb-hint" style={{marginBottom:8}}>{!config.connected?'Connect Karbon above first. ':''}{!config.public_access_approved?'Public-only API access must be approved by the deployment administrator. ':''}{!config.deployment_enabled?'The deployment safety switch is off.':''}</div>}
+      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,320px),1fr))',gap:12,maxWidth:1000,marginBottom:12}}>
+      <div style={{border:'1px solid var(--border)',borderRadius:9,padding:12,background:'var(--surface)'}}>
+      <div className="cb-label" style={{marginBottom:10}}>Planning &amp; Automations</div>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:10}}><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={busy||readOnly||(!config.ready&&!enabled)}/> Enable Karbon work in Planner</label>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:4}}><input type="checkbox" checked={nativeEnabled} disabled={busy||readOnly} onChange={e=>setNativeEnabled(e.target.checked)}/> Enable native ClockBook Automations</label>
       <div className="cb-hint" style={{marginBottom:12}}>When disabled, native recurring releases stop. Existing schedules, generated work and recorded time are retained. Re-enabling may generate due occurrences; review schedule dates first.</div>
+      </div>
+      <div style={{border:'1px solid var(--border)',borderRadius:9,padding:12,background:'var(--surface)'}}>
+      <div className="cb-label" style={{marginBottom:10}}>Karbon write permissions</div>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowStatus} disabled={busy||readOnly} onChange={e=>setAllowStatus(e.target.checked)}/> Allow Karbon work status changes</label>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowClose} disabled={busy||readOnly} onChange={e=>setAllowClose(e.target.checked)}/> Allow Submit &amp; Close Karbon Work</label>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={completionNotes} disabled={busy||readOnly} onChange={e=>setCompletionNotes(e.target.checked)}/> Record completion notes in Karbon</label>
       <div className="cb-hint" style={{marginBottom:8}}>Add an employee-attributed note after a confirmed completion. Notes are optional and a failed note does not reverse completion or submitted time.</div>
       <div className="cb-hint" style={{marginBottom:10}}>These permissions apply only to authorised employees listed below. Status changes write directly to Karbon.</div>
-      <div className="cb-label" style={{marginBottom:6}}>Authorised employees ({ids.length})</div>
+      </div></div>
+      <div style={{maxWidth:1000,border:'1px solid var(--border)',borderRadius:9,padding:12,marginBottom:10}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}>
+        <div className="cb-label">Authorised employees ({ids.length})</div>
+        <button type="button" className="cb-btn cb-btn-sm" aria-expanded={staffOpen} onClick={()=>setStaffOpen(open=>!open)}>{staffOpen?'Hide staff':'Show staff'}</button>
+      </div>
+      {staffOpen && <div style={{marginTop:10}}>
       <input className="cb-input" style={{maxWidth:360,marginBottom:8}} placeholder="Search employees" value={search} onChange={e=>setSearch(e.target.value)} />
       <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
         <button type="button" className="cb-btn cb-btn-sm" disabled={busy||readOnly||!shown.length} onClick={()=>setIds(old=>[...new Set([...old,...shown.map(m=>m.id)])])}>Select visible</button>
@@ -47,6 +60,8 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
       <div style={{maxHeight:220,overflowY:'auto',border:'1px solid var(--line)',borderRadius:6,padding:8,maxWidth:520}}>
         {shown.map(m=><label key={m.id} style={{display:'flex',gap:8,alignItems:'center',padding:'5px 2px'}}><input type="checkbox" checked={ids.includes(m.id)} disabled={busy||readOnly} onChange={e=>setIds(old=>e.target.checked?[...old,m.id]:old.filter(id=>id!==m.id))}/>{m.name}</label>)}
         {!shown.length&&<div className="cb-hint">No matching employees.</div>}
+      </div>
+      </div>}
       </div>
       <div className="cb-hint" style={{margin:'8px 0'}}>Confirm that the configured Karbon API credentials exclude private and hidden work before enabling. Changing credentials invalidates the saved approval.</div>
       <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><button type="button" className="cb-btn cb-btn-primary" disabled={busy||readOnly||!dirty||(enabled&&(!config.ready||!ids.length))} onClick={save}>{busy?'Saving…':'Save Karbon work settings'}</button><button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={load}>Reload settings</button></div>
