@@ -1,4 +1,4 @@
-"""Planner-only Karbon import. Karbon is read-only; existing triage is unchanged."""
+"""Planner import, controlled work-status changes and safe reversal. Existing triage is unchanged."""
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import json
@@ -26,13 +26,18 @@ def _require_gate(core, db, member):
         raise HTTPException(403, 'Karbon work is not authorised')
 
 
-def _live_work(core, db, member, key):
+def _charge_work_action(core, db, member):
+    core._enforce_rate_limit(db, f'karbon-planner-plan-member:{member.tenant_id}:{member.id}', 20, 60)
+    core._enforce_rate_limit(db, f'karbon-planner-plan-tenant:{member.tenant_id}', 60, 60)
+
+
+def _live_work(core, db, member, key, *, status_action=False, rate_limit=True):
     """Never trust a preview, cached assignee, deadline or browser client id."""
     _require_gate(core, db, member)
     if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', key):
         raise HTTPException(422, 'Invalid Karbon work key')
-    core._enforce_rate_limit(db, f'karbon-planner-plan-member:{member.tenant_id}:{member.id}', 20, 60)
-    core._enforce_rate_limit(db, f'karbon-planner-plan-tenant:{member.tenant_id}', 60, 60)
+    if rate_limit:
+        _charge_work_action(core, db, member)
     try:
         binding = core._karbon_planner_credential_binding(db)
         headers = core._karbon_headers(db)
@@ -46,7 +51,11 @@ def _live_work(core, db, member, key):
             item = response.json()
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502, 'Karbon work could not be verified')
-    row = core._karbon_planner_preview_row(item, identity[0])
+    # Completed work is accepted only for idempotent status/closure confirmation.
+    completed = status_action and isinstance(item, dict) and normal_status(item.get('PrimaryStatus')) == 'Completed'
+    row = core._karbon_planner_preview_row({**item, 'PrimaryStatus': 'Waiting'} if completed else item, identity[0])
+    if completed and row:
+        row['status'] = 'Completed'
     if not row or row['work_key'] != key:
         raise HTTPException(403, 'Work is no longer directly assigned and outstanding')
     db.refresh(member)
@@ -59,10 +68,12 @@ def _live_work(core, db, member, key):
     work_type = item.get('WorkType')
     work_type = work_type.strip() if isinstance(work_type, str) and len(work_type) <= 160 else ''
     row['_verified_email'] = identity[0]
+    if status_action:
+        row['_secondary_status'] = item.get('SecondaryStatus') if isinstance(item.get('SecondaryStatus'), str) else None
     return row, binding, work_type
 
 
-def _resolve_client(core, db, member, row, binding):
+def _resolve_client(core, db, member, row, binding, *, allow_unmatched=False):
     matches = db.query(models.Client).filter(models.Client.tenant_id == member.tenant_id,
         models.Client.id != core._unassigned_client_id(member.tenant_id),
         func.upper(models.Client.code) == row['client_code']).populate_existing().all() if row['client_code'] else []
@@ -76,7 +87,7 @@ def _resolve_client(core, db, member, row, binding):
     client, _, visible = core._karbon_planner_saved_resolution(member, row, matches, saved)
     if not visible:
         raise HTTPException(403, 'Client is outside your access scope')
-    if not client:
+    if not client and not allow_unmatched:
         raise HTTPException(409, 'Link the Karbon client to an authorised ClockBook client first')
     return client
 
@@ -140,7 +151,7 @@ def _prepare(core, db, member, client, row, policy, payloads):
     return result
 
 
-def _lock(core, db, member, key):
+def _lock(core, db, member, key, *, template_lock=True):
     _require_gate(core, db, member)
     token, instance = db.info.get('session_token'), db.info.get('clockbook_instance_id')
     session = db.query(models.Session).filter_by(token=token, tenant_id=member.tenant_id, member_id=member.id).populate_existing().with_for_update().first() if token and instance else None
@@ -148,11 +159,192 @@ def _lock(core, db, member, key):
         raise HTTPException(403, 'ClockBook session is no longer available')
     # Session first, then the existing triage mapping lock, matching the triage transaction order.
     if db.get_bind().dialect.name == 'postgresql':
-        for scope in (f'karbon-planner-import:{member.tenant_id}:{key}', f'karbon-pilot:{member.tenant_id}:{member.id}:{key}', f'karbon-template-rules:{member.tenant_id}'):
+        scopes = [f'karbon-planner-import:{member.tenant_id}:{key}', f'karbon-pilot:{member.tenant_id}:{member.id}:{key}']
+        if template_lock:
+            scopes.append(f'karbon-template-rules:{member.tenant_id}')
+        for scope in scopes:
             db.execute(text('SELECT pg_advisory_xact_lock(hashtext(:scope))'), {'scope': scope})
 
 
+
+STATUS_VALUES = {'planned': 'Planned', 'readytostart': 'Ready To Start', 'inprogress': 'In Progress', 'waiting': 'Waiting', 'completed': 'Completed'}
+
+
+def normal_status(value):
+    return STATUS_VALUES.get(value.replace(' ', '').casefold()) if isinstance(value, str) else None
+
+
+def write_allowed(core, db, member, permission):
+    return (core._karbon_planner_preview_enabled(member, db) and
+            core._karbon_planner_policy(core._karbon_planner_policy_row(db, member.tenant_id)).get(permission) is True)
+
+
+def linked_tasks(core, db, member, key, client):
+    mappings = db.query(models.KarbonPilotTaskMapping).filter_by(tenant_id=member.tenant_id, work_key=key).all()
+    parent = _planned(db, member, key)
+    ids = {m.task_id for m in mappings}
+    if parent and (not client or parent.client_id != client.id or {x.get('task_id') for x in parent.task_links} != ids):
+        raise HTTPException(409, 'Work mapping needs review')
+    if any(m.member_id != member.id or not client or m.client_id != client.id for m in mappings):
+        raise HTTPException(409, 'Work mapping needs review')
+    tasks = []
+    for task_id in sorted(ids):
+        task = core._get_task_for_update(db, task_id)
+        if not task or task.owner_id != member.id or task.client_id != client.id:
+            raise HTTPException(409, 'Linked task is missing or reassigned')
+        core._require_task_in_scope(member, task, db)
+        tasks.append(task)
+    return parent, mappings, tasks
+
+
+def change_status(core, db, member, key, target, permission, expected=None, task_id=None):
+    if not write_allowed(core, db, member, permission):
+        raise HTTPException(403, 'Karbon status changes are disabled')
+    target = normal_status(target)
+    if not target:
+        raise HTTPException(422, 'Invalid Karbon status')
+    if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', key):
+        raise HTTPException(422, 'Invalid Karbon work key')
+    _charge_work_action(core, db, member)
+    _lock(core, db, member, key, template_lock=False)
+    row, binding, _ = _live_work(core, db, member, key, status_action=True, rate_limit=False)
+    if not write_allowed(core, db, member, permission) or binding != core._karbon_planner_credential_binding(db):
+        raise HTTPException(403, 'Karbon permissions or connection changed')
+    client = _resolve_client(core, db, member, row, binding, allow_unmatched=True)
+    previous = normal_status(row['status'])
+    if previous == 'Completed' and target != 'Completed':
+        raise HTTPException(409, 'Completed work cannot be reopened from ClockBook')
+    if expected is not None and normal_status(expected) != previous and previous != target:
+        raise HTTPException(409, 'Karbon status changed; sync again')
+    parent, mappings, tasks = linked_tasks(core, db, member, key, client)
+    if task_id and (task_id not in {t.id for t in tasks} or target != 'Completed'):
+        raise HTTPException(409, 'Task is not eligible for closure')
+    if target == 'Completed' and tasks and db.query(models.AuditEvent.id).filter(
+        models.AuditEvent.tenant_id == member.tenant_id, models.AuditEvent.entity_type == 'TaskInstance',
+        models.AuditEvent.entity_id.in_([t.id for t in tasks]), models.AuditEvent.action == 'task_reassignment_split').first():
+        raise HTTPException(409, 'Review reassigned tasks in Karbon before closing this work')
+    if target == 'Completed' and any(t.status != 'submitted' or not t.submitted_at or any(not x.get('end') for x in t.segments or []) for t in tasks):
+        raise HTTPException(409, 'Submit every linked task before closing this Karbon work item')
+    if previous == target:
+        db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=member.tenant_id, member_id=member.id).delete(synchronize_session=False)
+        db.commit()
+        return {'status': target}
+    # A primary-only PATCH clears secondary status. UI explicitly confirms this effect.
+    audit = {'previous': previous, 'new': target, 'previous_secondary': row.get('_secondary_status')}
+    try:
+        with httpx.Client(timeout=8.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
+            response = http.patch(f'https://api.karbonhq.com/v3/WorkItems/{key}', json={'PrimaryStatus': target})
+        if response.status_code not in (200, 204):
+            raise HTTPException(409 if response.status_code == 409 else 502, 'Karbon did not confirm the change; sync before retrying')
+        if response.status_code == 200:
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            if isinstance(body, dict) and body.get('PrimaryStatus') and normal_status(body['PrimaryStatus']) != target:
+                raise HTTPException(502, 'Karbon returned a different status; sync before retrying')
+    except httpx.HTTPError:
+        raise HTTPException(502, 'Karbon change could not be confirmed; sync before retrying')
+    db.add(models.AuditEvent(tenant_id=member.tenant_id, actor_member_id=member.id, action='karbon_status_change', entity_type='KarbonWorkItem', entity_id=key, changes=audit))
+    # Invalidate the actor snapshot, preventing a later cached read from restoring the old status.
+    db.query(models.KarbonPlannerSnapshot).filter_by(tenant_id=member.tenant_id, member_id=member.id).delete(synchronize_session=False)
+    db.commit()
+    return {'status': target}
+
 def register(app, core):
+    @app.post('/api/integrations/karbon/work-status', include_in_schema=False)
+    def update_status(payload: dict, member=Depends(core.get_current_member), db=Depends(core.get_db)):
+        if payload.get('confirm_clear_secondary') is not True or not normal_status(payload.get('expected_status')):
+            raise HTTPException(422, 'Confirm the status change and secondary status reset')
+        return change_status(core, db, member, payload.get('work_key'), payload.get('status'), 'allow_status_changes', payload.get('expected_status'))
+
+    @app.get('/api/integrations/karbon/task-close/{task_id}', include_in_schema=False)
+    def close_capability(task_id: str, member=Depends(core.get_current_member), db=Depends(core.get_db)):
+        if not write_allowed(core, db, member, 'allow_submit_close'):
+            return {'available': False}
+        mapping = db.query(models.KarbonPilotTaskMapping).filter_by(tenant_id=member.tenant_id, member_id=member.id, task_id=task_id).first()
+        if not mapping:
+            return {'available': False}
+        client = db.query(models.Client).filter_by(tenant_id=member.tenant_id, id=mapping.client_id).first()
+        if not client or not core._karbon_pilot_dynamic_client_allowed(member, client):
+            return {'available': False}
+        try:
+            _, _, tasks = linked_tasks(core, db, member, mapping.work_key, client)
+        except HTTPException:
+            return {'available': False}
+        return {'available': any(t.id == task_id for t in tasks) and all(t.id == task_id or t.status == 'submitted' and t.submitted_at for t in tasks)}
+
+    @app.post('/api/integrations/karbon/task-close/{task_id}', include_in_schema=False)
+    def close_task(task_id: str, payload: dict, member=Depends(core.get_current_member), db=Depends(core.get_db)):
+        if payload.get('confirm_clear_secondary') is not True or not write_allowed(core, db, member, 'allow_submit_close'):
+            raise HTTPException(403, 'Karbon closure is not authorised')
+        mapping = db.query(models.KarbonPilotTaskMapping).filter_by(tenant_id=member.tenant_id, member_id=member.id, task_id=task_id).first()
+        if not mapping:
+            raise HTTPException(404, 'Linked work not found')
+        return change_status(core, db, member, mapping.work_key, 'Completed', 'allow_submit_close', task_id=task_id)
+
+
+    @app.post('/api/integrations/karbon/planner-return', include_in_schema=False)
+    def return_work(payload: schemas.KarbonPilotWorkLookup, member=Depends(core.get_current_member), db=Depends(core.get_db)):
+        key = payload.work_key
+        if not isinstance(key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', key):
+            raise HTTPException(422, 'Invalid Karbon work key')
+        _charge_work_action(core, db, member)
+        _lock(core, db, member, key, template_lock=False)
+        row, binding, _ = _live_work(core, db, member, key, rate_limit=False)
+        client = _resolve_client(core, db, member, row, binding)
+        parent, mappings, tasks = linked_tasks(core, db, member, key, client)
+        if not parent or not tasks:
+            raise HTTPException(409, 'No imported Planner work to return')
+        # Existing triage tasks were never owned by the import transaction. Do not delete them.
+        if any(not t.created_at or t.created_at < parent.created_at for t in tasks) or any(not m.created_at or m.created_at < parent.created_at for m in mappings):
+            raise HTTPException(409, 'Work reused existing tasks; return is unavailable to protect their history')
+        ids = [t.id for t in tasks]
+        for task in tasks:
+            if (task.status != 'todo' or task.submitted_at or task.submitted_by_id or task.pushed_to_karbon
+                or task.start_count is not None or task.end_count is not None or task.last_missed_plan_date
+                or task.helped_member_id or task.source_calendar_event_id or task.quick_meeting_request_id
+                or task.note or core.planner.has_time_history(db, task)):
+                raise HTTPException(409, 'Only completely unstarted imported work can be returned')
+        for model in (models.ClockStartEvent, models.HelpEvent, models.LearningRecord, models.InactivityEvent):
+            if db.query(model.id).filter(model.tenant_id == member.tenant_id, model.task_id.in_(ids)).first():
+                raise HTTPException(409, 'Work has linked activity history and cannot be returned')
+        # A split handover may have left the original unchanged; preserve both records.
+        if db.query(models.AuditEvent.id).filter(models.AuditEvent.tenant_id == member.tenant_id,
+            models.AuditEvent.entity_type == 'TaskInstance', models.AuditEvent.entity_id.in_(ids),
+            models.AuditEvent.action == 'task_reassignment_split').first():
+            raise HTTPException(409, 'Work has reassignment history and cannot be returned')
+        # Preserve prior timer transitions even if operational clock-start diagnostics were pruned.
+        audits = db.query(models.AuditEvent.changes).filter(models.AuditEvent.tenant_id == member.tenant_id,
+            models.AuditEvent.entity_type == 'TaskInstance', models.AuditEvent.entity_id.in_(ids),
+            models.AuditEvent.action == 'update').all()
+        for (changes,) in audits:
+            status_change = changes.get('status', {}) if isinstance(changes, dict) else {}
+            if isinstance(status_change, dict) and any(status_change.get(k) in ('running', 'paused', 'submitted') for k in ('before', 'after')):
+                raise HTTPException(409, 'Work has prior time-tracking history and cannot be returned')
+        for task in tasks:
+            db.delete(task)
+        for mapping in mappings:
+            db.delete(mapping)
+        db.delete(parent)
+        db.add(models.AuditEvent(tenant_id=member.tenant_id, actor_member_id=member.id, action='karbon_planner_return', entity_type='KarbonWorkItem', entity_id=key, changes={'task_ids': ids}))
+        try:
+            db.commit()
+        except (IntegrityError, StaleDataError):
+            db.rollback()
+            raise HTTPException(409, 'Work is referenced by another record and cannot be returned')
+        return {'returned_task_ids': ids}
+
+    @app.post('/api/integrations/karbon/work-close-retry', include_in_schema=False)
+    def retry_close(payload: dict, member=Depends(core.get_current_member), db=Depends(core.get_db)):
+        key = payload.get('work_key')
+        if payload.get('confirm_clear_secondary') is not True or not write_allowed(core, db, member, 'allow_submit_close'):
+            raise HTTPException(403, 'Karbon closure is not authorised')
+        mapping = db.query(models.KarbonPilotTaskMapping).filter_by(tenant_id=member.tenant_id, member_id=member.id, work_key=key).first()
+        if not mapping:
+            raise HTTPException(404, 'Linked work not found')
+        return change_status(core, db, member, key, 'Completed', 'allow_submit_close', task_id=mapping.task_id)
+
     @app.post('/api/integrations/karbon/planner-task-context', include_in_schema=False)
     def context(payload: schemas.KarbonPilotWorkLookup, member=Depends(core.get_current_member), db=Depends(core.get_db)):
         row, binding, work_type = _live_work(core, db, member, payload.work_key)

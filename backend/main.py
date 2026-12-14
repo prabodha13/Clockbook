@@ -8507,6 +8507,8 @@ def _karbon_planner_settings_view(db, member):
             "connected": bool(binding), "public_access_approved": _karbon_pilot_dynamic_mode(member),
             "deployment_enabled": os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") == "1",
             "native_automations_enabled": policy.get("native_automations_enabled", True) is not False,
+            "allow_status_changes": policy.get("allow_status_changes") is True,
+            "allow_submit_close": policy.get("allow_submit_close") is True,
             "version": row.version if row else 0}
 
 
@@ -8541,7 +8543,12 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
         visible_ids = {m["id"] for m in view["members"]}
         if any(v not in visible_ids for v in existing["member_ids"]):
             raise HTTPException(403, "A workspace super administrator must manage this policy")
+    for permission in ("allow_status_changes", "allow_submit_close"):
+        if permission in payload and type(payload[permission]) is not bool:
+            raise HTTPException(422, "Invalid Karbon write permission")
     data = {"enabled": enabled, "member_ids": sorted(ids),
+            "allow_status_changes": payload.get("allow_status_changes", view["allow_status_changes"]),
+            "allow_submit_close": payload.get("allow_submit_close", view["allow_submit_close"]),
             "native_automations_enabled": native_enabled if type(native_enabled) is bool else view["native_automations_enabled"],
             "credential_binding": _karbon_planner_credential_binding(db) if enabled else ""}
     value = json.dumps(data, sort_keys=True)
@@ -8782,7 +8789,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
                 _require_karbon_planner_manager(current_member)
             except HTTPException:
                 diagnostics = None
-        return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial, "cached": cached, "fetched_at": fetched_at.isoformat() + "Z" if fetched_at else None, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"available": available, "reason": reason, "items": items or [], "allow_status_changes": available and karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_status_changes"), "allow_submit_close": available and karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_submit_close"), "partial": partial, "cached": cached, "fetched_at": fetched_at.isoformat() + "Z" if fetched_at else None, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
     if not _karbon_planner_preview_enabled(current_member, db):
         return response(reason="disabled")
     if not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
@@ -9250,6 +9257,7 @@ def get_integration_status(current_member: models.Member = Depends(get_current_m
         "karbon_connected": _karbon_connected_for_workspace(db),
         "calamari_connected": _calamari_connected_for_workspace(db),
         "karbon_planner_enabled": _karbon_planner_preview_enabled(current_member, db),
+        "karbon_submit_close": karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_submit_close"),
     }
 
 
