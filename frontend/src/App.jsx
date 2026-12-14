@@ -2722,8 +2722,8 @@ function KarbonMappedTaskControls({ mappedTask, liveTask, now, onAction, disable
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null, karbonPlanning = false, karbonPlanLabel = "", karbonBatchProgress = null, onKarbonSkip = null }) {
-  const [planForLater, setPlanForLater] = useState(false);
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null, karbonPlanning = false, karbonPlanLabel = "", karbonBatchProgress = null, onKarbonSkip = null, initialPlanForLater = false }) {
+  const [planForLater, setPlanForLater] = useState(initialPlanForLater);
   const canPlanForLater = !karbonPreview && !recoveringForgottenTime && !recoveryAllocationOnly;
   const karbonWritable = karbonPreview?.writable === true;
   const karbonPolicy = karbonPreview?.templatePolicy;
@@ -15299,7 +15299,7 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
-            {view === "workweek" && <Workweek karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
+            {view === "workweek" && <Workweek onNewTask={() => setShowNewTask("planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
                 renderKarbonTaskForm={({formKey,preview,planLabel,batchProgress,onClose,onCreate,onSkip}) => <NewTaskModal key={formKey}
                   clients={clients} templates={templates} members={members} bankAccounts={bankAccounts} roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
                   karbonPreview={preview} karbonPlanning karbonPlanLabel={planLabel} karbonBatchProgress={batchProgress} onKarbonSkip={onSkip} onClose={onClose} onCreate={onCreate}
@@ -15520,7 +15520,7 @@ export default function App() {
         />
       )}
       {showNewTask && !sleepAlert && (
-        <NewTaskModal
+        <NewTaskModal initialPlanForLater={showNewTask === "planner"}
           clients={clients} templates={templates} members={members} bankAccounts={bankAccounts}
           roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
           recoveringForgottenTime={forgotToTrackGapMsRef.current != null}
