@@ -8547,6 +8547,53 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
     return JSONResponse(_karbon_planner_settings_view(db, current_member), headers={"Cache-Control": "no-store"})
 
 
+_KARBON_PLANNER_ACTIVE_STATUSES = ("Planned", "Ready To Start", "In Progress", "Waiting")
+
+
+def _karbon_planner_fetch_pages(client, safe_email):
+    # Bound on-demand requests and elapsed time; never follow a foreign URL.
+    endpoint = "https://api.karbonhq.com/v3/WorkItems"
+    rows, pages, partial = [], 0, False
+    end = time.monotonic() + 24
+    for status in _KARBON_PLANNER_ACTIVE_STATUSES:
+        params = {"$filter": f"AssigneeEmailAddress eq '{safe_email}' and PrimaryStatus eq '{status}'",
+                  "$orderby": "DeadlineDate", "$top": 100}
+        url, offset, visited = endpoint, 0, set()
+        while True:
+            remaining = end - time.monotonic()
+            if pages >= 20 or remaining <= 0:
+                return rows, pages, True
+            res = client.get(url, params=params, timeout=min(8.0, remaining))
+            if res.status_code != 200:
+                raise ValueError("Karbon page retrieval failed")
+            body = res.json()
+            if not isinstance(body, dict) or not isinstance(body.get("value"), list) or len(body["value"]) > 100:
+                raise ValueError("Invalid Karbon page")
+            batch = body["value"]
+            rows.extend(batch)
+            pages += 1
+            offset += len(batch)
+            link = body.get("@odata.nextLink")
+            if link:
+                from urllib.parse import urlsplit, urljoin
+                if not isinstance(link, str):
+                    raise ValueError("Invalid pagination link")
+                url = urljoin(endpoint, link)
+                parsed = urlsplit(url)
+                if parsed.scheme != "https" or parsed.netloc != "api.karbonhq.com" or parsed.path != "/v3/WorkItems" or parsed.fragment or url in visited:
+                    raise ValueError("Invalid pagination link")
+                visited.add(url)
+                params = None
+            elif len(batch) == 100:
+                # Some responses omit the cursor even for a full page.
+                url = endpoint
+                params = {"$filter": f"AssigneeEmailAddress eq '{safe_email}' and PrimaryStatus eq '{status}'",
+                          "$orderby": "DeadlineDate", "$top": 100, "$skip": offset}
+            else:
+                break
+    return rows, pages, partial
+
+
 def _karbon_planner_preview_row(item, email):
     if not isinstance(item, dict):
         return None
@@ -8568,6 +8615,10 @@ def _karbon_planner_preview_row(item, email):
     row["status"] = status
     for target, source in (("start_date", "StartDate"), ("deadline_date", "DeadlineDate")):
         value = item.get(source)
+        if target == "deadline_date":
+            row["deadline_source"] = "DeadlineDate" if value is not None else ("DueDate" if item.get("DueDate") is not None else None)
+            if value is None:
+                value = item.get("DueDate")
         if value is None:
             row[target] = None
         elif isinstance(value, str) and len(value) <= 40:
@@ -8618,14 +8669,9 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             return response(reason="identity_unverified")
         safe_email = current_member.email.strip().replace("'", "''")
         with httpx.Client(timeout=8.0, headers=headers, follow_redirects=False) as client:
-            upstream = client.get("https://api.karbonhq.com/v3/WorkItems", params={"$filter": f"AssigneeEmailAddress eq '{safe_email}'", "$orderby": "DeadlineDate", "$top": 100})
-            if upstream.status_code != 200:
-                return response(reason="karbon_lookup_failed")
-            body = upstream.json()
+            items, pages, partial = _karbon_planner_fetch_pages(client, safe_email)
     except (HTTPException, httpx.HTTPError, ValueError):
         return response(reason="karbon_lookup_failed")
-    if not isinstance(body, dict) or not isinstance(body.get("value"), list) or len(body["value"]) > 100:
-        return response(reason="karbon_invalid_response")
     db.refresh(current_member)
     user = db.get(models.User, current_member.user_id, populate_existing=True) if current_member.user_id else None
     if (not user or user.status != "active" or not user.email or not current_member.email or
@@ -8638,12 +8684,17 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             return response(reason="disabled")
     except HTTPException:
         return response(reason="disabled")
-    diagnostics = dict(returned=len(body["value"]), assignment_mismatch=0, status_excluded=0,
+    diagnostics = dict(returned=len(items), pages=pages, status_counts={}, due_date_fallback=0, assignment_mismatch=0, status_excluded=0,
                        missing_or_invalid_fields=0, client_not_found=0, client_ambiguous=0,
                        client_access_excluded=0, client_name_conflict=0, duplicates=0,
                        eligible=0, already_linked=0, eligible_without_deadline=0)
     candidates = []
-    for item in body["value"]:
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("AssigneeEmailAddress"), str) and item["AssigneeEmailAddress"].strip().casefold() == identity[0]:
+            raw = item.get("PrimaryStatus")
+            norm = raw.replace(" ", "").casefold() if isinstance(raw, str) else ""
+            label = next((v for v in (*_KARBON_PLANNER_ACTIVE_STATUSES, "Completed") if v.replace(" ", "").casefold() == norm), "Unknown or missing")
+            diagnostics["status_counts"][label] = diagnostics["status_counts"].get(label, 0) + 1
         row = _karbon_planner_preview_row(item, identity[0])
         if row:
             candidates.append(row)
@@ -8658,7 +8709,7 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     codes = {row["client_code"] for row in candidates}
     keys = {row["work_key"] for row in candidates}
     if not keys:
-        return response(True, "available", partial=bool(body.get("@odata.nextLink")), diagnostics=diagnostics)
+        return response(True, "available", partial=partial, diagnostics=diagnostics)
     clients = db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id,
         models.Client.id != _unassigned_client_id(current_member.tenant_id), func.upper(models.Client.code).in_(codes)).populate_existing().all()
     by_code = {}
@@ -8689,8 +8740,9 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     diagnostics["eligible"] = len(output)
     diagnostics["already_linked"] = sum(row["already_linked"] for row in output)
     diagnostics["eligible_without_deadline"] = sum(row["deadline_date"] is None for row in output)
+    diagnostics["due_date_fallback"] = sum(row["deadline_source"] == "DueDate" for row in output)
     output.sort(key=lambda row: (row["deadline_date"] or "9999-12-31", row["title"].casefold()))
-    return response(True, "available", output, partial=bool(body.get("@odata.nextLink")), diagnostics=diagnostics)
+    return response(True, "available", output, partial=partial, diagnostics=diagnostics)
 
 
 # Tenant-scoped configuration in existing settings storage. The ordinary task
