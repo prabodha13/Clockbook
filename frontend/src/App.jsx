@@ -12184,6 +12184,7 @@ function MeetingClientPickerModal({ meetingSummary, clients, onClose, onConfirm 
 function MeetingAlertModal({ alert, onDismiss, onPause, onTrackMeeting }) {
   const [busy, setBusy] = useState(false);
   const hasRunningTask = !!alert?.task;
+  const isUpcoming = Date.parse(alert?.startsAt || "") > Date.now();
   return (
     <div className="cb-overlay">
       <div className="cb-modal">
@@ -12192,7 +12193,7 @@ function MeetingAlertModal({ alert, onDismiss, onPause, onTrackMeeting }) {
         </div>
         <div className="cb-modal-body">
           <div style={{ lineHeight: 1.5 }}>
-            <strong>{alert.summary}</strong> looks like it's happening right now on your calendar. {hasRunningTask ? (
+            <strong>{alert.summary}</strong> {isUpcoming ? "is scheduled to start shortly." : "looks like it's happening right now on your calendar."} {hasRunningTask ? (
               <>
                 Want to pause the timer for <strong>{alert.task.client_name}: {alert.task.name}</strong> while you're in it,
                 or track the meeting itself instead?
@@ -14100,12 +14101,14 @@ export default function App() {
         if (meeting && !promptedMeetingIdsRef.current.has(meeting.id)) {
           promptedMeetingIdsRef.current.add(meeting.id);
           savePromptedMeetingIds(promptedMeetingIdsRef.current);
-          const nextMeetingAlert = { task, summary: meeting.summary, meetingId: meeting.id, raisedAt: Date.now() };
+          const nextMeetingAlert = { task, summary: meeting.summary, meetingId: meeting.id, startsAt: meeting.starts_at, raisedAt: Date.now() };
           writeSessionJson(PENDING_MEETING_STORAGE_KEY, nextMeetingAlert);
           setMeetingAlert(nextMeetingAlert);
+          const meetingTiming = Date.parse(meeting.starts_at || "") > Date.now()
+            ? "is scheduled to start shortly" : "looks like it's starting now";
           const alertText = task
-            ? `${meeting.summary} looks like it's starting now. Pause the timer for ${task.client_name}: ${task.name}?`
-            : `${meeting.summary} looks like it's starting now. Start tracking the meeting in ClockBook?`;
+            ? `${meeting.summary} ${meetingTiming}. Pause the timer for ${task.client_name}: ${task.name}?`
+            : `${meeting.summary} ${meetingTiming}. Start tracking the meeting in ClockBook?`;
           let sentViaSlack = false;
           try {
             const result = await api.relayNotification(alertText);
