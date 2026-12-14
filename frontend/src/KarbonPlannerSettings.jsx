@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {api,getToken} from './api.js';
 
-export default function KarbonPlannerSettings({readOnly=false}) {
+export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
   const [config,setConfig]=useState(null),[enabled,setEnabled]=useState(false),[ids,setIds]=useState([]);
   const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const alive=useRef(false),lock=useRef(false);
@@ -15,7 +15,7 @@ export default function KarbonPlannerSettings({readOnly=false}) {
   async function save(){
     if(!config||readOnly||lock.current)return;
     lock.current=true;setBusy(true);setError('');setMessage('');const token=getToken();
-    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version});if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved. Reopen Planner to apply the change.');}}
+    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version});if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved.');if(onSaved)await onSaved();}}
     catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not save Karbon work settings');}
     finally{lock.current=false;if(alive.current&&token===getToken())setBusy(false);}
   }

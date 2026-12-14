@@ -5525,7 +5525,7 @@ function SettingsView({
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
               <KarbonWorkTypeRules key={activeWorkspaceId} templates={templates} />
-              {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} />}
+              {(isSuperAdmin || (currentUser?.role === "admin" && !currentUser?.pod_id)) && <KarbonPlannerSettings key={`${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
             </div>
 
             <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0 16px" }} />
@@ -12934,12 +12934,14 @@ export default function App() {
   }, []);
 
   const loadIntegrationStatus = useCallback(async () => {
+    const token = getToken();
     try {
       const result = await api.getIntegrationStatus();
-      setIntegrationStatus({ karbon_connected: !!result?.karbon_connected, calamari_connected: !!result?.calamari_connected });
+      if (token !== getToken()) return null;
+      setIntegrationStatus({ karbon_connected: !!result?.karbon_connected, calamari_connected: !!result?.calamari_connected, karbon_planner_enabled: !!result?.karbon_planner_enabled });
       return result;
     } catch (_) {
-      setIntegrationStatus({ karbon_connected: false, calamari_connected: false });
+      if (token === getToken()) setIntegrationStatus({ karbon_connected: false, calamari_connected: false });
       return null;
     }
   }, []);
@@ -15170,7 +15172,7 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
-            {view === "workweek" && <Workweek periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
+            {view === "workweek" && <Workweek karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
             {view === "planner" && isAdmin && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
             {view === "templates" && (
               <Templates
