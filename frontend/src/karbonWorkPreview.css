@@ -153,3 +153,7 @@
 /* Match the right edge of the nested work rows; keep linked-work actions before the status column. */
 .kw-compact .kw-list-heading{padding-right:16px}
 .kw-compact .kw-status-select{order:1;margin-left:auto;box-sizing:border-box;text-overflow:ellipsis}
+
+/* Keep expand/collapse beside planning controls, wrapping as a single group on narrow screens. */
+.kw-compact .kw-unified-toolbar .kw-group-controls{margin-left:auto;flex:0 0 auto;align-items:center;flex-wrap:nowrap;gap:8px}
+.kw-compact .kw-unified-toolbar .kw-group-controls>button{padding:0 8px;white-space:nowrap}
