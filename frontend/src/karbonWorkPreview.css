@@ -105,3 +105,24 @@
 .kw-add-code{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .kw-add-code .cb-input{flex:1;min-width:120px}
 @media(max-height:650px){.kw-link-results{height:150px;min-height:150px;max-height:150px}}
+
+/* A single responsive toolbar. Keep the controls mounted during planning. */
+.kw-dedicated-page .kw-compact .kw-unified-toolbar{display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px 16px;margin:0 0 14px;min-width:0}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row{flex:0 1 auto;min-width:0}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls{flex:1 1 auto;margin:0;min-width:0;align-items:center;gap:6px}
+.kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-group-controls{margin-left:auto}
+@media(min-width:1450px){
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row label:not(.ww-weekends){min-width:0;width:110px}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row select{width:100%;min-width:0}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-filter-row .ww-weekends{font-size:11px;max-width:125px;line-height:1.2}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-select-first{flex-basis:104px;width:104px;min-width:104px;max-width:104px}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-deselect{flex-basis:82px;width:82px;min-width:82px;max-width:82px}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-selection-count{flex-basis:112px;width:112px;min-width:112px;max-width:112px;font-size:12px}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-planning-controls>select.ww-input{flex-basis:120px;width:120px;min-width:120px;max-width:120px}
+ .kw-dedicated-page .kw-compact .kw-unified-toolbar .kw-plan-button{flex-basis:142px;width:142px;min-width:142px;max-width:142px}
+}
+.kw-plan-stage{width:min(560px,calc(100vw - 32px));max-width:560px}
+.kw-plan-progress{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft,#64746b);margin-bottom:8px}
+.kw-plan-progress-bar{display:block;width:100%;height:6px;accent-color:#245740;margin-bottom:12px}
+.kw-plan-summary{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid var(--line,#dbe2dd);border-radius:7px;background:rgba(90,125,100,.06);overflow-wrap:anywhere}
+.kw-plan-summary small{color:var(--ink-soft,#64746b);font-size:12px}
