@@ -2853,10 +2853,6 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             return;
           }
         }
-        if (karbonPlanning) {
-          const missingPeriod = chosenTasks.find(t => t.period_required && !periodByTaskId[t.id]?.type);
-          if (missingPeriod) { setError(`Select the work period for "${missingPeriod.name}"`); setBusy(false); return; }
-        }
         payloads = chosenTasks.map((t) => {
           const account = t.requires_bank_account ? bankAccounts.find((a) => a.id === bankAccountByTaskId[t.id]) : null;
           return {
@@ -2898,7 +2894,6 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
           setBusy(false);
           return;
         }
-        if (karbonPlanning && customTaskType?.period_required && customPeriodTypes.length && !customPeriod.type) { setError("Select the required work period"); setBusy(false); return; }
         payloads = [{ client_id: cId, client_name: cName, name, role, task_type: taskType, owner_id: ownerId, helped_member_id: taskType === BUILTIN_HELPING_TASK_TYPE ? helpedMemberId : null,
           period_type: customPeriodTypes.includes(customPeriod.type) ? customPeriod.type : null,
           period_year: customPeriodTypes.includes(customPeriod.type) && customPeriod.year ? Number(customPeriod.year) : null,
@@ -3155,7 +3150,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             {taskMode === "custom" && customPeriodTypes.length > 0 && (
               <div className="cb-field">
                 <label className="cb-label">Work period</label>
-                <div className="cb-hint" style={{ marginBottom: 6 }}>{karbonPlanning && customTaskType?.period_required ? "Select the required work period before planning." : `Select a period now, or select it when submitting the task${customTaskType?.period_required ? " (required at completion)" : ""}.`}</div>
+                <div className="cb-hint" style={{ marginBottom: 6 }}>{`Select a period now, or select it when submitting the task${customTaskType?.period_required ? " (required at completion)" : ""}.`}</div>
                 <div className="cb-field-row">
                   <select className="cb-select" value={customPeriod.type} onChange={(e) => setCustomPeriod((p) => ({ ...p, type: e.target.value, number: "", start: "", end: "" }))}>
                     <option value="">Select later</option>
