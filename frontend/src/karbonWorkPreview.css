@@ -58,3 +58,14 @@
 .kw-compact .kw-client-linked{color:#287653}
 .kw-compact .kw-link-client{font-size:12px;min-height:26px;padding:3px 9px;white-space:nowrap}
 .kw-compact .kw-selection-limit{font-size:11px;color:var(--ink-soft,#64746b);max-width:230px}
+
+/* Keep native details disclosure marker while aligning client mapping at the right. */
+.kw-compact .ww-client>summary{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-width:0;list-style:none}
+.kw-compact .ww-client>summary::-webkit-details-marker{display:none}
+.kw-compact .ww-client>summary::before{content:"";flex:0 0 auto;width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:6px solid currentColor}
+.kw-compact .ww-client[open]>summary::before{transform:rotate(90deg)}
+.kw-compact .ww-client>summary>span:first-of-type{margin:0;min-width:0;overflow-wrap:anywhere}
+.kw-compact .ww-client>summary>small{margin:0;white-space:nowrap}
+.kw-compact .ww-client>summary>.kw-client-mapping{margin:0 0 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:0 0 auto}
+.kw-compact .ww-client>summary>.kw-client-mapping>span{margin:0;white-space:nowrap}
+@media(max-width:480px){.kw-compact .ww-client>summary>.kw-client-mapping{flex-basis:100%;justify-content:flex-end}}
