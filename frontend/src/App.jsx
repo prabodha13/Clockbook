@@ -3305,10 +3305,51 @@ function LearningReferenceEditor({ label, items, onChange }) {
   );
 }
 
-function CompleteModal({ task, now, roles, taskTypes, clients, learningCategories = [], currentUser, onClose, onSubmit, karbonCloseEnabled=false }) {
-  const [closeTaskId,setCloseTaskId]=useState(null);
-  const canClose=karbonCloseEnabled&&closeTaskId===task.id;
-  useEffect(()=>{let active=true;const token=getToken();setCloseTaskId(null);if(karbonCloseEnabled)api.getKarbonCloseCapability(task.id).then(r=>{if(active&&token===getToken()&&r.available===true)setCloseTaskId(task.id);}).catch(()=>{});return()=>{active=false;};},[task.id,karbonCloseEnabled]);
+// Resolve the optional Karbon action before mounting the completion form. The form
+// must not resize or insert a new action after the employee starts entering time.
+function CompleteModal({ karbonCloseEnabled=false, ...props }) {
+  const { task, now, onClose } = props;
+  const [initialTotal] = useState(() => elapsedSeconds(task, now));
+  const [checkRequired] = useState(() => karbonCloseEnabled);
+  const [closeCapability, setCloseCapability] = useState(() => checkRequired ? null : false);
+  useEffect(() => {
+    if (!checkRequired) return;
+    let active = true;
+    const token = getToken();
+    // A slow or failed optional integration must never block ordinary time submission.
+    let settled = false;
+    const finish = (available) => {
+      if (!active || settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      setCloseCapability(token === getToken() && available === true);
+    };
+    const timeout = setTimeout(() => finish(false), 2500);
+    Promise.resolve().then(() => active && !settled ? api.getKarbonCloseCapability(task.id) : null)
+      .then(result => finish(result?.available === true))
+      .catch(() => finish(false));
+    return () => { active = false; clearTimeout(timeout); };
+  }, [task.id, checkRequired]);
+  if (closeCapability === null) {
+    return (
+      <div className="cb-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div className="cb-modal" style={{ maxWidth: 480 }}>
+          <div className="cb-modal-head">
+            <div className="cb-modal-title">Complete task</div>
+            <button className="cb-icon-btn" aria-label="Close" onClick={onClose}><X size={16} /></button>
+          </div>
+          <div className="cb-modal-body" role="status">Checking available submission options…</div>
+          <div className="cb-modal-foot">
+            <button className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return <CompleteTaskForm {...props} initialTrackedTotal={initialTotal} canClose={karbonCloseEnabled && closeCapability === true} />;
+}
+
+function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCategories = [], currentUser, onClose, onSubmit, initialTrackedTotal, canClose=false }) {
   const [note, setNote] = useState(task.note || "");
   const [endCount, setEndCount] = useState(task.end_count != null ? String(task.end_count) : "");
   const [busy, setBusy] = useState(false);
@@ -3337,12 +3378,8 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
   const learningNoteTooLong = isLearningTask && learningNoteWordCount > MAX_LEARNING_NOTE_WORDS;
   const needsClient = task.client_id === UNASSIGNED_CLIENT_ID && !isLearningTask;
   const [clientId, setClientId] = useState(task.client_id === UNASSIGNED_CLIENT_ID ? "" : task.client_id);
-  const total = elapsedSeconds(task, now);
-  // Snapshot the tracked time once, when the modal first opens. This used to be recalculated
-  // from the live clock on every render, so if the task kept running while this dialog was
-  // open, the comparison baseline would silently drift away from the untouched input fields
-  // and the submission would get flagged as a manual edit that never actually happened.
-  const [initialTotal] = useState(total);
+  // Keep the snapshot from the original completion click, before the optional capability check.
+  const [initialTotal] = useState(initialTrackedTotal);
   const trackedH = Math.floor(initialTotal / 3600);
   const trackedM = Math.round((initialTotal % 3600) / 60);
   const roundedTrackedSeconds = trackedH * 3600 + trackedM * 60;
@@ -3627,7 +3664,7 @@ function CompleteModal({ task, now, roles, taskTypes, clients, learningCategorie
           >
             <CheckCircle2 size={14} />Submit
           </button>
-          {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "right", marginTop: 2 }}>Submit &amp; Close also marks the linked Karbon work item as completed.</div>}
+          {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>Submit &amp; Close also marks the linked Karbon work item as completed.</div>}
         </div>
       </div>
     </div>
@@ -15483,7 +15520,7 @@ export default function App() {
           onClose={() => setCompletingTask(null)} onConfirm={finishAdHocMeeting}
         />
       ) : completingTask ? (
-        <CompleteModal task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={integrationStatus.karbon_submit_close===true} />
+        <CompleteModal key={`${activeWorkspaceId}:${currentUser?.id}:${completingTask.id}`} task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={integrationStatus.karbon_submit_close===true} />
       ) : null}
       {showAddMember && (
         <InviteMemberModal onClose={() => setShowAddMember(false)} onInvite={addTeammate} currentUser={effectiveCurrentUser} />
