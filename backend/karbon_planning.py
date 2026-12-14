@@ -224,17 +224,23 @@ def status_catalogue(core, db, member, binding):
 
 
 # Separate catalogue: settings users do not need Planner pilot authorisation.
-_work_type_cache = {}
+_WORK_TYPE_CATALOGUE_KEY = "karbon_work_type_catalogue"
 _work_type_cache_lock = Lock()
 
 
 def work_type_catalogue(core, db, member, binding, refresh=False):
-    key = (member.tenant_id, binding)
     with _work_type_cache_lock:
-        now = monotonic()
-        existing = _work_type_cache.get(key)
-        if not refresh and existing and now - existing[0] < 300:
-            return existing[1]
+        row = db.query(models.TenantSetting).filter_by(
+            tenant_id=member.tenant_id, key=_WORK_TYPE_CATALOGUE_KEY
+        ).populate_existing().first()
+        if not refresh:
+            try:
+                saved = json.loads(row.value) if row else {}
+                if saved.get('binding') == binding and isinstance(saved.get('names'), list) and all(isinstance(n, str) for n in saved['names']):
+                    return saved['names']
+            except (ValueError, TypeError, AttributeError):
+                pass
+            return []
         try:
             with httpx.Client(timeout=5.0, headers=core._karbon_headers(db), follow_redirects=False) as http:
                 response = http.get('https://api.karbonhq.com/v3/TenantSettings')
@@ -243,8 +249,8 @@ def work_type_catalogue(core, db, member, binding, refresh=False):
             if not isinstance(rows, list):
                 raise ValueError('Invalid catalogue')
             names = []
-            for row in rows:
-                name = row['Name']
+            for item in rows:
+                name = item['Name']
                 if not isinstance(name, str) or not name.strip() or len(name.strip()) > 160:
                     raise ValueError('Invalid work type')
                 names.append(name.strip())
@@ -254,11 +260,17 @@ def work_type_catalogue(core, db, member, binding, refresh=False):
                 raise HTTPException(409, 'Karbon connection changed. Reload settings.')
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             raise HTTPException(502, 'Could not retrieve Karbon work types. Retry or refresh the connection.')
-        for old in list(_work_type_cache):
-            if old[0] == key[0] or now - _work_type_cache[old][0] >= 300:
-                _work_type_cache.pop(old, None)
         names.sort(key=str.casefold)
-        _work_type_cache[key] = (now, names)
+        value = json.dumps({'binding': binding, 'names': names})
+        if row is None:
+            db.add(models.TenantSetting(tenant_id=member.tenant_id, key=_WORK_TYPE_CATALOGUE_KEY, value=value))
+        else:
+            row.value = value
+        try:
+            db.commit()
+        except (IntegrityError, StaleDataError):
+            db.rollback()
+            raise HTTPException(409, 'Work types were updated concurrently. Reload settings.')
         return names
 
 
