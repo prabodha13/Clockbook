@@ -569,9 +569,10 @@ def register(app, core):
                 policy = core._karbon_template_policy(db, member, work_type)
                 for slot, p in _prepare(core, db, member, client, row, policy, payload.tasks):
                     task = core._create_task_record(p, member, db, commit=False)
-                    # Preserve configured period requirements. Never infer the accounting period from a release/planned date.
+                    # Period is optional at planning; completion still enforces the stored requirement.
+                    # Validate any supplied period without inferring it from the planned date.
                     core._validate_period_selection(task.period_type, task.period_year, task.period_number, task.period_start, task.period_end,
-                        task.period_types, required=bool(task.period_required), bookkeeping='bookkeep' in ' '.join(filter(None, [task.name,task.task_type,task.source_template_name])).lower())
+                        task.period_types, required=False, bookkeeping='bookkeep' in ' '.join(filter(None, [task.name,task.task_type,task.source_template_name])).lower())
                     task.execution_date = payload.execution_date
                     task.plan_for_later = payload.execution_date is None
                     db.add(models.KarbonPilotTaskMapping(tenant_id=member.tenant_id, member_id=member.id, work_key=key, slot=slot, task_id=task.id, client_id=client.id))
