@@ -7,33 +7,49 @@ import main
 
 @pytest.fixture
 def setup(monkeypatch):
-    monkeypatch.setattr(kp, '_work_type_cache', {})
-    core = SimpleNamespace(_karbon_headers=lambda db: {}, _karbon_planner_credential_binding=lambda db: db)
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    engine = create_engine('sqlite://')
+    kp.models.TenantSetting.__table__.create(engine)
+    session = sessionmaker(bind=engine)
+    core = SimpleNamespace(_karbon_headers=lambda db: {}, _karbon_planner_credential_binding=lambda db: 'binding')
     response = Mock()
     response.json.return_value = {'WorkTypes': [{'Name':'VAT'}, {'Name':'Bookkeeping'}]}
     get = Mock(return_value=response)
     monkeypatch.setattr(kp.httpx.Client, 'get', get)
-    return core, response, get
+    yield core, response, get, session
+    engine.dispose()
 
-def test_catalogue_cache_refresh_and_scope(setup):
-    core, response, get = setup
+
+def test_catalogue_manual_refresh_and_scope(setup):
+    core, response, get, session = setup
     member = SimpleNamespace(tenant_id='a')
-    assert kp.work_type_catalogue(core, 'binding', member, 'binding') == ['Bookkeeping','VAT']
+    with session() as db:
+        assert kp.work_type_catalogue(core, db, member, 'binding') == []
+        get.assert_not_called()
+        assert kp.work_type_catalogue(core, db, member, 'binding', True) == ['Bookkeeping','VAT']
     response.json.return_value = {'WorkTypes':[{'Name':'Payroll'}]}
-    assert kp.work_type_catalogue(core, 'binding', member, 'binding') == ['Bookkeeping','VAT']
-    assert get.call_count == 1
-    assert kp.work_type_catalogue(core, 'binding', member, 'binding', True) == ['Payroll']
-    assert kp.work_type_catalogue(core, 'binding', SimpleNamespace(tenant_id='b'), 'binding') == ['Payroll']
-    assert kp.work_type_catalogue(core, 'new', member, 'new') == ['Payroll']
-    assert get.call_count == 4
+    with session() as db:
+        assert kp.work_type_catalogue(core, db, member, 'binding') == ['Bookkeeping','VAT']
+        assert kp.work_type_catalogue(core, db, SimpleNamespace(tenant_id='b'), 'binding') == []
+        assert kp.work_type_catalogue(core, db, member, 'new') == []
+        assert get.call_count == 1
+        assert kp.work_type_catalogue(core, db, member, 'binding', True) == ['Payroll']
+        assert get.call_count == 2
 
-def test_invalid_catalogue_fails_closed(setup):
-    core, response, get = setup
-    response.json.return_value = {'WorkTypes':[{'Name':'VAT'}, {'Name':'vat'}]}
-    with pytest.raises(HTTPException) as exc:
-        kp.work_type_catalogue(core, 'binding', SimpleNamespace(tenant_id='a'), 'binding')
-    assert exc.value.status_code == 502
-    assert not kp._work_type_cache
+
+def test_invalid_catalogue_preserves_saved_types(setup):
+    core, response, get, session = setup
+    member = SimpleNamespace(tenant_id='a')
+    with session() as db:
+        assert kp.work_type_catalogue(core, db, member, 'binding', True) == ['Bookkeeping','VAT']
+        response.json.return_value = {'WorkTypes':[{'Name':'VAT'}, {'Name':'vat'}]}
+        with pytest.raises(HTTPException) as exc:
+            kp.work_type_catalogue(core, db, member, 'binding', True)
+        assert exc.value.status_code == 502
+    with session() as db:
+        assert kp.work_type_catalogue(core, db, member, 'binding') == ['Bookkeeping','VAT']
+        assert get.call_count == 2
 
 def test_permission_checked_before_fetch(monkeypatch):
     def deny(*args):
