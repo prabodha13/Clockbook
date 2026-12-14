@@ -30,3 +30,24 @@
 .kw-dedicated-page .kw-back{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .kw-dedicated-page .kw-search{flex:1;min-width:150px;max-width:340px;padding:5px 8px;margin-left:auto}
 @media(max-width:800px){.kw-dedicated-page .kw-search{max-width:none;margin-left:0}.kw-dedicated-page .kw-sync{width:auto}.kw-dedicated-page .kw-compact{max-height:none}}
+
+/* Dedicated workspace spacing: separate control groups without changing layout or behavior. */
+.kw-dedicated-page>.kw-compact{padding:12px 14px}
+.kw-dedicated-page .kw-header{padding:2px 4px 12px;gap:10px 14px}
+.kw-dedicated-page .kw-compact .kw-filters{padding:12px 2px 0;gap:14px}
+.kw-dedicated-page .kw-compact .kw-status{gap:10px}
+.kw-dedicated-page .kw-compact .kw-status-card{min-height:56px;padding:7px 8px!important;gap:3px}
+.kw-dedicated-page .kw-compact .kw-filter-row{gap:8px 10px}
+.kw-dedicated-page .kw-compact .kw-filter-row label:not(.ww-weekends){gap:5px}
+.kw-dedicated-page .kw-compact .kw-filter-row .ww-weekends{min-height:34px;margin-left:4px}
+.kw-dedicated-page .kw-compact .kw-planning-controls{min-height:34px;margin:12px 0 14px;gap:8px}
+.kw-dedicated-page .kw-compact .kw-filter-row .cb-btn-sm,
+.kw-dedicated-page .kw-compact .kw-planning-controls .cb-btn,
+.kw-dedicated-page .kw-compact .kw-filter-row .ww-input,
+.kw-dedicated-page .kw-compact .kw-planning-controls .ww-input{box-sizing:border-box;min-height:34px}
+.kw-dedicated-page .kw-compact .kw-planning-controls .kw-group-controls{gap:8px}
+.kw-dedicated-page .kw-compact .ww-lane-body{padding-top:0}
+@media(max-width:700px){
+  .kw-dedicated-page>.kw-compact{padding:10px}
+  .kw-dedicated-page .kw-compact .kw-filter-row .ww-weekends{margin-left:0}
+}
