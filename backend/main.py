@@ -8477,6 +8477,20 @@ def _karbon_planner_preview_row(item, email):
     return row
 
 
+@app.get("/api/integrations/karbon/planner-availability", include_in_schema=False)
+def karbon_planner_availability(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Local-only capability check; never calls Karbon or returns credentials."""
+    available = False
+    if _karbon_planner_preview_enabled(current_member):
+        if json.loads(_karbon_pilot_availability_gate(current_member, db).body).get("available"):
+            try:
+                _karbon_credentials(db)
+                available = True
+            except HTTPException:
+                pass
+    return JSONResponse({"available": available}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/integrations/karbon/planner-preview", include_in_schema=False)
 def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Bounded, on-demand preview for a verified direct assignee only."""
