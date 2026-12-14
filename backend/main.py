@@ -8597,8 +8597,13 @@ def karbon_planner_availability(current_member: models.Member = Depends(get_curr
 @app.get("/api/integrations/karbon/planner-preview", include_in_schema=False)
 def karbon_planner_preview(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Bounded, on-demand preview for a verified direct assignee only."""
-    def response(available=False, reason="not_authorised", items=None, partial=False):
-        return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial}, headers={"Cache-Control": "no-store"})
+    def response(available=False, reason="not_authorised", items=None, partial=False, diagnostics=None):
+        if diagnostics is not None:
+            try:
+                _require_karbon_planner_manager(current_member)
+            except HTTPException:
+                diagnostics = None
+        return JSONResponse({"available": available, "reason": reason, "items": items or [], "partial": partial, **({"diagnostics": diagnostics} if diagnostics is not None else {})}, headers={"Cache-Control": "no-store"})
     if not _karbon_planner_preview_enabled(current_member, db):
         return response(reason="disabled")
     if not json.loads(_karbon_pilot_availability_gate(current_member, db, planner=True).body).get("available"):
@@ -8633,11 +8638,27 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
             return response(reason="disabled")
     except HTTPException:
         return response(reason="disabled")
-    candidates = [row for item in body["value"] if (row := _karbon_planner_preview_row(item, identity[0]))]
+    diagnostics = dict(returned=len(body["value"]), assignment_mismatch=0, status_excluded=0,
+                       missing_or_invalid_fields=0, client_not_found=0, client_ambiguous=0,
+                       client_access_excluded=0, client_name_conflict=0, duplicates=0,
+                       eligible=0, already_linked=0, eligible_without_deadline=0)
+    candidates = []
+    for item in body["value"]:
+        row = _karbon_planner_preview_row(item, identity[0])
+        if row:
+            candidates.append(row)
+        elif not isinstance(item, dict):
+            diagnostics["missing_or_invalid_fields"] += 1
+        elif not isinstance(item.get("AssigneeEmailAddress"), str) or item["AssigneeEmailAddress"].strip().casefold() != identity[0]:
+            diagnostics["assignment_mismatch"] += 1
+        elif not isinstance(item.get("PrimaryStatus"), str) or item["PrimaryStatus"].replace(" ", "").casefold() not in {"planned", "readytostart", "inprogress", "waiting"}:
+            diagnostics["status_excluded"] += 1
+        else:
+            diagnostics["missing_or_invalid_fields"] += 1
     codes = {row["client_code"] for row in candidates}
     keys = {row["work_key"] for row in candidates}
     if not keys:
-        return response(True, "available", partial=bool(body.get("@odata.nextLink")))
+        return response(True, "available", partial=bool(body.get("@odata.nextLink")), diagnostics=diagnostics)
     clients = db.query(models.Client).filter(models.Client.tenant_id == current_member.tenant_id,
         models.Client.id != _unassigned_client_id(current_member.tenant_id), func.upper(models.Client.code).in_(codes)).populate_existing().all()
     by_code = {}
@@ -8650,17 +8671,26 @@ def karbon_planner_preview(current_member: models.Member = Depends(get_current_m
     seen = set()
     for row in candidates:
         matches = by_code.get(row["client_code"], [])
-        if len(matches) != 1 or not _karbon_pilot_dynamic_client_allowed(current_member, matches[0]):
+        if len(matches) != 1:
+            diagnostics["client_not_found" if not matches else "client_ambiguous"] += 1
+            continue
+        if not _karbon_pilot_dynamic_client_allowed(current_member, matches[0]):
+            diagnostics["client_access_excluded"] += 1
             continue
         client = matches[0]
         if client.name.strip().casefold() != row["client_name"].casefold():
+            diagnostics["client_name_conflict"] += 1
             continue
         if row["work_key"] in seen:
+            diagnostics["duplicates"] += 1
             continue
         seen.add(row["work_key"])
         output.append({**row, "client_id": client.id, "client_name": client.name, "already_linked": row["work_key"] in mapped})
+    diagnostics["eligible"] = len(output)
+    diagnostics["already_linked"] = sum(row["already_linked"] for row in output)
+    diagnostics["eligible_without_deadline"] = sum(row["deadline_date"] is None for row in output)
     output.sort(key=lambda row: (row["deadline_date"] or "9999-12-31", row["title"].casefold()))
-    return response(True, "available", output, partial=bool(body.get("@odata.nextLink")))
+    return response(True, "available", output, partial=bool(body.get("@odata.nextLink")), diagnostics=diagnostics)
 
 
 # Tenant-scoped configuration in existing settings storage. The ordinary task
