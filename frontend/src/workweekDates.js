@@ -45,3 +45,12 @@ export function planningDestinations(week, today) {
 export function outstandingPlannedWork(tasks) {
   return tasks.filter(t => t.status === "todo" && !!t.execution_date);
 }
+
+// Presentation-only deadline indicators; execution dates never alter deadlines.
+export function deadlineStatus(due,today,plannedDate) {
+  if (!due) return {overdue:false,soon:false,late:0};
+  return {overdue:due<today,soon:due>=today&&due<=shiftDay(today,2),late:plannedDate&&plannedDate>due?Math.round((Date.parse(plannedDate)-Date.parse(due))/86400000):0};
+}
+export function earliestDeadline(rows,getDue) {
+  return rows.map(getDue).filter(Boolean).sort()[0]||'';
+}
