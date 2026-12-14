@@ -2722,7 +2722,7 @@ function KarbonMappedTaskControls({ mappedTask, liveTask, now, onAction, disable
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null }) {
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null, karbonPlanning = false, karbonPlanLabel = "", onKarbonSkip = null }) {
   const [planForLater, setPlanForLater] = useState(false);
   const canPlanForLater = !karbonPreview && !recoveringForgottenTime && !recoveryAllocationOnly;
   const karbonWritable = karbonPreview?.writable === true;
@@ -2853,6 +2853,10 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             return;
           }
         }
+        if (karbonPlanning) {
+          const missingPeriod = chosenTasks.find(t => t.period_required && !periodByTaskId[t.id]?.type);
+          if (missingPeriod) { setError(`Select the work period for "${missingPeriod.name}"`); setBusy(false); return; }
+        }
         payloads = chosenTasks.map((t) => {
           const account = t.requires_bank_account ? bankAccounts.find((a) => a.id === bankAccountByTaskId[t.id]) : null;
           return {
@@ -2894,6 +2898,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
           setBusy(false);
           return;
         }
+        if (karbonPlanning && customTaskType?.period_required && customPeriodTypes.length && !customPeriod.type) { setError("Select the required work period"); setBusy(false); return; }
         payloads = [{ client_id: cId, client_name: cName, name, role, task_type: taskType, owner_id: ownerId, helped_member_id: taskType === BUILTIN_HELPING_TASK_TYPE ? helpedMemberId : null,
           period_type: customPeriodTypes.includes(customPeriod.type) ? customPeriod.type : null,
           period_year: customPeriodTypes.includes(customPeriod.type) && customPeriod.year ? Number(customPeriod.year) : null,
@@ -2915,12 +2920,12 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
     <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cb-modal" data-tour="new-task-modal">
         <div className="cb-modal-head">
-          <div className="cb-modal-title">{karbonPreview ? (karbonWritable ? "New task — Karbon" : "New task — Karbon preview") : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
+          <div className="cb-modal-title">{karbonPlanning ? "Plan Karbon work" : karbonPreview ? (karbonWritable ? "New task — Karbon" : "New task — Karbon preview") : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
           <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
         <form onSubmit={handleSubmit}>
           <div className="cb-modal-body">
-            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonWritable ? "Verified client. Use an existing task or select another subtask. Tasks can only be assigned to you." : (karbonPreview.setupAllowed && karbonPreview.clientMatch === "not_found" ? "Client setup is required before task creation." : "Preview only. No task or timer can be created.")} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
+            {karbonPreview && <div className="cb-field"><strong>Karbon work item: {karbonPreview.title}</strong><div>{karbonPlanning ? `Verified client. Configure the tasks to move to ${karbonPlanLabel}. This will not start a timer.` : karbonWritable ? "Verified client. Use an existing task or select another subtask. Tasks can only be assigned to you." : (karbonPreview.setupAllowed && karbonPreview.clientMatch === "not_found" ? "Client setup is required before task creation." : "Preview only. No task or timer can be created.")} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
               {karbonPolicy?.work_type && <div className="cb-hint">Karbon work type: {karbonPolicy.work_type}</div>}
               {mandatoryTemplate && <div className="cb-hint">This work type requires its mapped template. Custom tasks are not permitted.</div>}
               {karbonPolicy?.mode === "suggested" && <div className="cb-hint">Suggested template selected. You may choose a different template or Custom.</div>}
@@ -3149,7 +3154,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             {taskMode === "custom" && customPeriodTypes.length > 0 && (
               <div className="cb-field">
                 <label className="cb-label">Work period</label>
-                <div className="cb-hint" style={{ marginBottom: 6 }}>Select a period now, or select it when submitting the task{customTaskType?.period_required ? " (required at completion)" : ""}.</div>
+                <div className="cb-hint" style={{ marginBottom: 6 }}>{karbonPlanning && customTaskType?.period_required ? "Select the required work period before planning." : `Select a period now, or select it when submitting the task${customTaskType?.period_required ? " (required at completion)" : ""}.`}</div>
                 <div className="cb-field-row">
                   <select className="cb-select" value={customPeriod.type} onChange={(e) => setCustomPeriod((p) => ({ ...p, type: e.target.value, number: "", start: "", end: "" }))}>
                     <option value="">Select later</option>
@@ -3204,6 +3209,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
           </div>
           <div className="cb-modal-foot">
             <button type="button" className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
+            {karbonPlanning && onKarbonSkip && <button type="button" className="cb-btn cb-btn-ghost" disabled={busy} onClick={onKarbonSkip}>Skip this work item</button>}
             {karbonPreview && !karbonCanCreate ? null : recoveringForgottenTime ? (
               <button
                 type="button"
@@ -3217,9 +3223,9 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             ) : (
               <>
                 <button type="submit" className="cb-btn cb-btn-primary" disabled={busy}>
-                  {canPlanForLater && planForLater ? "Add to Planner" : taskMode === "template" && selectedTaskIds.length > 1 ? `Add ${selectedTaskIds.length} tasks` : "Add to dashboard"}
+                  {karbonPlanning ? "Add to Planner" : canPlanForLater && planForLater ? "Add to Planner" : taskMode === "template" && selectedTaskIds.length > 1 ? `Add ${selectedTaskIds.length} tasks` : "Add to dashboard"}
                 </button>
-                <button
+                {!karbonPlanning && <button
                   type="button"
                   className="cb-btn cb-btn-primary"
                   disabled={busy || (canPlanForLater && planForLater) || ownerId !== currentUser.id || (taskMode === "template" && selectedTaskIds.length !== 1)}
@@ -3227,7 +3233,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                   onClick={(e) => handleSubmit(e, true)}
                 >
                   Add & Start
-                </button>
+                </button>}
               </>
             )}
           </div>
@@ -14324,6 +14330,21 @@ export default function App() {
     setTasks(tk);
   }
 
+  async function refreshKarbonPlannerTasks() {
+    const token = getToken();
+    const fresh = await api.getTasks();
+    if (token && token === getToken()) setTasks(fresh);
+  }
+
+  function mergeKarbonPlannerTasks(created) {
+    const incoming = new Map(created.map(t => [t.id, t]));
+    setTasks(previous => [...created.filter(t => !previous.some(p => p.id === t.id)), ...previous.map(t => {
+      const updated = incoming.get(t.id);
+      return updated ? {...t, execution_date: updated.execution_date, plan_for_later: updated.plan_for_later,
+        last_missed_plan_date: updated.last_missed_plan_date} : t;
+    })]);
+  }
+
   function mergeTask(updated) {
     setTasks((prev) => prev.map((t) => (t.id === updated.id ? { ...updated, handed_over: updated.handed_over ?? t.handed_over, assigned_to_name: updated.handed_over == null ? t.assigned_to_name : updated.assigned_to_name, reassigned_from_name: updated.handed_over == null ? t.reassigned_from_name : updated.reassigned_from_name, assigned_to_id: updated.handed_over == null ? t.assigned_to_id : updated.assigned_to_id, reassigned_from_id: updated.handed_over == null ? t.reassigned_from_id : updated.reassigned_from_id } : t)));
   }
@@ -15172,7 +15193,11 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
-            {view === "workweek" && <Workweek karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
+            {view === "workweek" && <Workweek karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
+                renderKarbonTaskForm={({formKey,preview,planLabel,onClose,onCreate,onSkip}) => <NewTaskModal key={formKey}
+                  clients={clients} templates={templates} members={members} bankAccounts={bankAccounts} roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
+                  karbonPreview={preview} karbonPlanning karbonPlanLabel={planLabel} onKarbonSkip={onSkip} onClose={onClose} onCreate={onCreate}
+                  onAddClient={async()=>{throw new Error("Link an existing client before planning Karbon work");}}/>} periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
             {view === "planner" && isAdmin && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
             {view === "templates" && (
               <Templates
