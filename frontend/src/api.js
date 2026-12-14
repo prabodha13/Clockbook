@@ -77,7 +77,7 @@ export const api = {
   saveKarbonPlannerSettings: payload => request("/integrations/karbon/planner-settings", {method:"PUT",body:JSON.stringify(payload)}),
   getKarbonPlannerAvailability: () => request("/integrations/karbon/planner-availability", {cache:"no-store"}, 8000),
   linkKarbonPlannerClient: payload => request("/integrations/karbon/planner-client-link", {method:"POST",body:JSON.stringify(payload)}, 20000),
-  getKarbonPlannerPreview: (refresh=false) => request(`/integrations/karbon/planner-preview?refresh=${refresh?"true":"false"}`, {cache:"no-store"}, 35000),
+  getKarbonPlannerPreview: (refresh=false,compare=false) => request(`/integrations/karbon/planner-preview?refresh=${refresh?"true":"false"}&compare_statuses=${compare?"true":"false"}`, {cache:"no-store"}, 35000),
   getKarbonPlannerTaskContext: work_key => request("/integrations/karbon/planner-task-context", {method:"POST",body:JSON.stringify({work_key})}, 20000),
   importKarbonPlannerWork: payload => request("/integrations/karbon/planner-import", {method:"POST",body:JSON.stringify(payload)}, 25000),
   getPlanner: (includeWork = true) => request(includeWork ? "/planner" : "/planner?include_work=false", {cache:"no-store"}),
