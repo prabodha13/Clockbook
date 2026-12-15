@@ -1,4 +1,4 @@
-"""Phase 1 public MCP resource server. Intentionally has zero operational tools."""
+"""Public MCP resource server. Phase 2 read tools require an explicit opt-in."""
 import os
 from urllib.parse import urlsplit
 
@@ -44,7 +44,12 @@ def build():
     if len(secret) < 43 or not secret.isascii() or not client_id:
         raise ValueError("Invalid service configuration")
     # Stateless requests must each pass live verification; no reusable MCP session grants.
-    server = FastMCP("ClockBook", stateless_http=True, json_response=True, max_request_body_size=65536, log_level="WARNING",
+    read_enabled = os.environ.get("CLOCKBOOK_MCP_PHASE2_ENABLED") == "true"
+    server_class = FastMCP
+    if read_enabled:
+        from read_tools import StrictReadMCP
+        server_class = StrictReadMCP
+    server = server_class("ClockBook", stateless_http=True, json_response=True, max_request_body_size=65536, log_level="WARNING",
         auth=AuthSettings(issuer_url=AnyHttpUrl(issuer), resource_server_url=AnyHttpUrl(resource),
                           required_scopes=[SCOPE], validate_token_resource=True),
         token_verifier=Verifier(endpoint, secret, resource, client_id),
@@ -54,7 +59,10 @@ def build():
     async def ready(request):
         return JSONResponse({"status": "ready"})
 
-    # No registrations: tools/list, resources/list, prompts/list return empty collections.
+    # Default Phase 1 surface remains empty. Only fixed read tools are registered.
+    if read_enabled:
+        from read_tools import register_read_tools
+        register_read_tools(server, endpoint.removesuffix("/verify") + "/read", secret)
     return server.streamable_http_app()
 
 
