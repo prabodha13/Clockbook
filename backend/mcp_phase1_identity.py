@@ -1,4 +1,4 @@
-"""Opt-in MCP identity verifier. No imports of main, timer, Planner or Karbon services.
+"""Opt-in MCP identity verifier. Phase 2 registers a separate, gated read adapter.
 Run as a separate backend process, never as the public MCP gateway.
 """
 import hashlib
@@ -99,7 +99,7 @@ def _audit(db, tenant_id, member_id, action, outcome):
         changes={"source": "mcp", "outcome": outcome}))
 
 
-def resolve_identity(db, cfg, claims, now):
+def resolve_identity(db, cfg, claims, now, *, return_member=False):
     valid = validate_claims(claims, cfg, now)
     if not valid:
         return None
@@ -135,7 +135,11 @@ def resolve_identity(db, cfg, claims, now):
                    and len(bindings) == 1 and type(epoch) is int and issued >= max(epoch, workspace_not_before))
     _audit(db, row.tenant_id, member.id, "mcp_auth", "allowed" if allowed else "denied")
     db.commit()  # Audit failure fails closed; never changes operational data.
-    return {"authorized": True, "expires_at": expiry} if allowed else None
+    if not allowed:
+        return None
+    # Internal-only identity context for the explicitly gated Phase 2 reader.
+    # The public verification response remains exactly the Phase 1 contract.
+    return member if return_member else {"authorized": True, "expires_at": expiry}
 
 
 async def introspect(cfg, token):
@@ -149,7 +153,7 @@ async def introspect(cfg, token):
         return response.json()
 
 
-def create_app(config=None, *, inspect_token=introspect, session_factory=SessionLocal):
+def create_app(config=None, *, inspect_token=introspect, session_factory=SessionLocal, read_enabled=False):
     app = FastAPI(title="ClockBook MCP identity", docs_url=None, redoc_url=None, openapi_url=None, debug=False)
 
     def denied(status=401):
@@ -186,7 +190,12 @@ def create_app(config=None, *, inspect_token=introspect, session_factory=Session
             return denied()
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
+    # The reader is not imported or registered unless explicitly enabled. No
+    # change to the existing verify route or the ordinary ClockBook application.
+    if config is not None and read_enabled:
+        from mcp_phase2_api import register_reads
+        register_reads(app, config, inspect_token, session_factory, resolve_identity)
     return app
 
 
-app = create_app(Config.from_env())
+app = create_app(Config.from_env(), read_enabled=os.environ.get("CLOCKBOOK_MCP_PHASE2_ENABLED") == "true")
