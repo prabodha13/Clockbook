@@ -1,0 +1,244 @@
+"""Real scoped SQLite proposals/transactions, mocked OAuth and live Karbon reads."""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+import copy
+import json
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+from fastapi import HTTPException
+from database import SessionLocal
+import models as m
+import main as core
+import mcp_write_actions as actions
+import mcp_write_service as service
+from mcp_phase1_identity import create_app
+from mcp_phase1_grants import change
+from test_mcp_phase2_reads import scope, CFG  # shared actual OAuth and tenant fixture
+
+
+@pytest.fixture
+def writes(scope,monkeypatch):
+    s=scope
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_ENABLED','true')
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor}')
+    s.gateway=TestClient(create_app(CFG,inspect_token=s.inspect,read_enabled=True,proposals_enabled=True))
+    s.browser=TestClient(core.app)
+    s.dest=(datetime.now(timezone.utc).date()+timedelta(days=3)).isoformat()
+    with SessionLocal() as db:
+        s.browser_token=db.query(m.Session).filter_by(tenant_id=s.tenant,member_id=s.actor).one().token
+        s.bank=db.query(m.BankAccount).filter_by(tenant_id=s.tenant,client_id=s.client,name='Operating account').one().id
+        # Make the synthetic predecessor's mapping and task agree with the actual template/account slot.
+        old=db.get(m.TaskInstance,s.submitted);old.role='Accounting Associate';old.bank_account_id=s.bank;old.bank_account_name='Operating account';old.period_types=['monthly'];old.period_type='monthly';old.period_year=2026;old.period_number=11
+        mapping=db.query(m.KarbonPilotTaskMapping).filter_by(tenant_id=s.tenant,task_id=old.id).one();mapping.slot=f'template:{s.tt}:{s.bank}'
+        db.commit()
+    s.browser_headers={'Authorization':'Bearer '+s.browser_token,'X-ClockBook-Instance':'original-browser'}
+    # The production adapter still performs local matching, assignment, binding, gate and session checks.
+    monkeypatch.setattr(core,'_karbon_headers',lambda db:{'Authorization':'Bearer private','AccessKey':'private'})
+    monkeypatch.setattr(core,'_karbon_pilot_dynamic_identity',lambda db,member,headers:(s.email,'verified'))
+    class FakeClient:
+        def __init__(self,**kwargs):assert kwargs['follow_redirects'] is False
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def get(self,url,**kwargs):
+            row=next((r for r in s.rows if r['WorkItemKey']==url.rsplit('/',1)[-1]),None)
+            return SimpleNamespace(status_code=200 if row else 404,json=lambda:copy.deepcopy(row))
+    monkeypatch.setattr(actions.kp.httpx,'Client',FakeClient)
+    def call(name,args,headers=None):return s.gateway.post('/internal/mcp/proposal',headers=headers or s.headers,json={'tool':name,'arguments':args})
+    s.call=call
+    def prep(tasks,request_id=None):return call('prepare_task_creation',{'request_id':request_id or uuid.uuid4().hex,'tasks':tasks})
+    s.prep=prep
+    def ordinary(**kw):return dict({'kind':'ordinary','client_id':s.client,'name':'Review new invoices','work_role':'Accounting Associate','task_type':'Bookkeeping','planned_date':s.dest},**kw)
+    s.ordinary=ordinary
+    def imp(**kw):return dict({'kind':'karbon_import','client_id':s.client,'karbon_work_id':s.work_new,'expected_deadline':'2026-12-14','work_role':'Accounting Associate','task_type':'Bookkeeping','template_task_id':s.tt,'bank_account_id':s.bank,'planned_date':s.dest},**kw)
+    s.imp=imp
+    def review(pid,headers=None):return s.browser.get('/api/mcp/proposals/'+pid,headers=headers or s.browser_headers)
+    s.review=review
+    def approval(pid,headers=None,**kw):
+        r=review(pid,headers);assert r.status_code==200,r.text
+        # Review is intentionally distinct from the actual POST confirmation.
+        payload=dict({'digest':r.json()['digest'],'confirm':True,'confirm_outstanding':True,'confirm_late':True},**kw)
+        return s.browser.post('/api/mcp/proposals/'+pid+'/approve',headers=headers or s.browser_headers,json=payload)
+    s.approval=approval
+    return s
+
+
+def get_ok(r):
+    assert r.status_code==200,r.text
+    return r.json()
+
+
+def db_snapshot(s):
+    with SessionLocal() as db:
+        db.info['tenant_id']=s.tenant
+        return {model.__name__:sorted(json.dumps({c.key:getattr(t,c.key) for c in model.__table__.columns},sort_keys=True,default=str) for t in db.query(model).all())
+                for model in (m.TaskInstance,m.KarbonPilotTaskMapping,m.KarbonPlannerWork,m.PlannerWorkItem,m.Session,m.KarbonPlannerSnapshot,m.Member)}
+
+
+def test_prepare_no_operational_mutation_and_receipt_requires_browser(writes):
+    s=writes;before=db_snapshot(s)
+    p=get_ok(s.prep([s.ordinary()]))
+    assert p['status']=='awaiting_confirmation' and p['results']==[] and 'digest' not in p
+    assert p['items'][0]['period_required_at_completion'] is True
+    assert get_ok(s.call('execute_approved_action',{'proposal_id':p['proposal_id']}))['status']=='awaiting_confirmation'
+    assert get_ok(s.review(p['proposal_id']))['status']=='awaiting_confirmation'
+    assert db_snapshot(s)==before
+    assert s.browser.post('/api/mcp/proposals/'+p['proposal_id']+'/approve',headers=s.headers,json={'digest':'0'*64,'confirm':True}).status_code==401
+    assert db_snapshot(s)==before
+
+
+def test_ordinary_batch_confirmation_and_replay(writes):
+    s=writes;request='same_request_123';tasks=[s.ordinary(),s.ordinary(name='Review sales')]
+    p=get_ok(s.prep(tasks,request))
+    assert get_ok(s.prep(tasks,request))['proposal_id']==p['proposal_id']
+    assert s.prep([s.ordinary(name='Changed')],request).status_code==409
+    assert s.approval(p['proposal_id'],digest='0'*64).status_code==409
+    done=get_ok(s.approval(p['proposal_id']));assert done['status']=='executed' and len(done['results'])==2
+    assert get_ok(s.approval(p['proposal_id']))==done
+    assert get_ok(s.call('execute_approved_action',{'proposal_id':p['proposal_id']}))==done
+    with SessionLocal() as db:
+        rows=db.query(m.TaskInstance).filter(m.TaskInstance.id.in_([x['task_id'] for x in done['results']])).all()
+        assert len(rows)==2 and all(t.owner_id==s.actor and t.status=='todo' and t.segments==[] and t.submitted_at is None and t.execution_date.isoformat()==s.dest for t in rows)
+        assert db.query(m.AuditEvent).filter_by(tenant_id=s.tenant,action='mcp_proposal_approve',entity_id=p['proposal_id']).count()==2
+    assert s.prep([s.ordinary()]).status_code==409
+
+
+@pytest.mark.parametrize('kind',['foreign','pod','owner','hidden','excluded','invalid_period','missing_bank','wrong_bank','foreign_template','duplicate','past','invalid_date'])
+def test_creation_validation_rejects_invalid_proposals(writes,kind):
+    s=writes;t=s.ordinary();tasks=[t]
+    if kind=='foreign':t['client_id']=s.foreign_client
+    elif kind=='pod':t['client_id']=s.restricted
+    elif kind=='owner':t['owner_id']=s.other
+    elif kind=='hidden':t['work_role']='Super Admin'
+    elif kind=='excluded':t['task_type']=core.BUILTIN_HELPING_TASK_TYPE
+    elif kind=='invalid_period':t['period']={'type':'monthly','year':2026,'number':13}
+    elif kind=='missing_bank':t['template_task_id']=s.tt
+    elif kind=='wrong_bank':t.update(template_task_id=s.tt,bank_account_id='foreign_account')
+    elif kind=='foreign_template':t.update(template_task_id=s.foreign_tt)
+    elif kind=='duplicate':tasks.append(dict(t))
+    elif kind=='past':t['planned_date']='2000-01-01'
+    elif kind=='invalid_date':t['planned_date']='2026-02-30'
+    before=db_snapshot(s);r=s.prep(tasks)
+    assert r.status_code==409 and r.json()=={'error':'unavailable'};assert db_snapshot(s)==before
+
+
+def test_karbon_mandatory_template_import_then_continuation(writes):
+    s=writes
+    for bad in [s.imp(template_task_id=None,bank_account_id=None),s.imp(template_task_id=s.wrong_tt,bank_account_id=None),s.imp(bank_account_id=None),s.imp(karbon_work_id=s.work_wrong_assignee),s.imp(expected_deadline=None)]:
+        assert s.prep([bad]).status_code==409
+    p=get_ok(s.prep([s.imp()]));assert p['items'][0]['template_policy']=='mandatory' and p['items'][0]['requires_outstanding_confirmation']
+    before=db_snapshot(s)
+    assert s.approval(p['proposal_id'],confirm_outstanding=False).status_code==409
+    assert s.approval(p['proposal_id'],confirm_late=False).status_code==409
+    assert db_snapshot(s)==before
+    result=get_ok(s.approval(p['proposal_id']));taskid=result['results'][0]['task_id']
+    with SessionLocal() as db:
+        t=db.get(m.TaskInstance,taskid);assert t.period_required and t.period_type is None and t.tracks_number_label=='Bills' and t.bank_account_id==s.bank
+        par=db.query(m.KarbonPlannerWork).filter_by(tenant_id=s.tenant,work_key=s.work_new).one();assert {x['task_id'] for x in par.task_links}=={taskid}
+    assert s.prep([s.imp()]).status_code==409
+    # Use the existing submitted predecessor; its previous time/counts must stay byte-for-byte unchanged.
+    def prior():
+        with SessionLocal() as db:
+            row=db.get(m.TaskInstance,s.submitted);return {c.key:copy.deepcopy(getattr(row,c.key)) for c in m.TaskInstance.__table__.columns}
+    previous=prior();c=get_ok(s.prep([{'kind':'continuation','previous_task_id':s.submitted,'planned_date':s.dest}]))
+    assert c['items'][0]['operation']=='continue' and c['items'][0]['period']['number']==11
+    done=get_ok(s.approval(c['proposal_id']));newid=done['results'][0]['task_id']
+    assert prior()==previous
+    with SessionLocal() as db:
+        successor=db.get(m.TaskInstance,newid);assert successor.segments==[] and successor.end_count is None and successor.status=='todo' and successor.bank_account_id==s.bank
+        parent=db.get(m.KarbonPlannerWork,s.karbon_parent);assert {x['task_id'] for x in parent.task_links}=={s.submitted,newid}
+        mapping=db.query(m.KarbonPilotTaskMapping).filter_by(task_id=newid).one();assert mapping.slot.endswith('|cycle|2') and mapping.work_key==s.work_linked
+    assert s.prep([{'kind':'continuation','previous_task_id':s.submitted,'planned_date':s.dest}]).status_code==409
+    assert s.prep([{'kind':'continuation','previous_task_id':newid,'planned_date':s.dest}]).status_code==409
+
+
+def test_karbon_live_change_or_outage_blocks_approval(writes):
+    s=writes;p=get_ok(s.prep([s.imp()]));before=db_snapshot(s)
+    row=next(r for r in s.rows if r['WorkItemKey']==s.work_new);row['DeadlineDate']='2026-12-31'
+    assert s.approval(p['proposal_id']).status_code==409;assert db_snapshot(s)==before
+    row['DeadlineDate']='2026-12-14';row['PrimaryStatus']='Completed'
+    assert s.approval(p['proposal_id']).status_code==409;assert db_snapshot(s)==before
+    row['PrimaryStatus']='Ready To Start';row['AssigneeEmailAddress']=s.other_email
+    assert s.approval(p['proposal_id']).status_code==409;assert db_snapshot(s)==before
+
+
+def test_plan_moves_only_dates_preserves_history_and_deadlines(writes):
+    s=writes
+    def snap():
+        with SessionLocal() as db:
+            task=db.get(m.TaskInstance,s.queued);parent=db.get(m.PlannerWorkItem,s.parent)
+            return ({c.key:copy.deepcopy(getattr(task,c.key)) for c in m.TaskInstance.__table__.columns if c.key not in ('execution_date','plan_for_later','last_missed_plan_date')},
+                    {c.key:copy.deepcopy(getattr(parent,c.key)) for c in m.PlannerWorkItem.__table__.columns})
+    before=snap();moves=[{'task_id':s.queued,'expected_planned_date':s.today.isoformat(),'new_planned_date':s.dest},{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]
+    p=get_ok(s.call('prepare_work_plan',{'request_id':'plan_request_123','moves':moves}));assert p['items'][0]['after_deadline']
+    assert s.approval(p['proposal_id'],confirm_late=False).status_code==409
+    done=get_ok(s.approval(p['proposal_id']));assert len(done['results'])==2 and snap()==before
+    with SessionLocal() as db:assert db.get(m.TaskInstance,s.queued).execution_date.isoformat()==s.dest
+    assert s.call('prepare_work_plan',{'request_id':'stale_request_123','moves':moves}).status_code==409
+
+
+@pytest.mark.parametrize('attribute',['other_task','foreign_task','submitted','paused','bad_client_task','help_task'])
+def test_plan_forbidden_rows(writes,attribute):
+    s=writes;r=s.call('prepare_work_plan',{'request_id':uuid.uuid4().hex,'moves':[{'task_id':getattr(s,attribute),'expected_planned_date':None,'new_planned_date':s.dest}]})
+    assert r.status_code==409 and r.json()=={'error':'unavailable'}
+
+
+def test_group_cannot_be_partially_moved(writes):
+    s=writes
+    with SessionLocal() as db:
+        par=db.get(m.PlannerWorkItem,s.parent);par.task_links=[*par.task_links,{'task_id':s.available,'owner_id':s.actor}];db.commit()
+    first={'task_id':s.queued,'expected_planned_date':s.today.isoformat(),'new_planned_date':s.dest}
+    second={'task_id':s.available,'expected_planned_date':None,'new_planned_date':None}
+    assert s.call('prepare_work_plan',{'request_id':'group_request_123','moves':[first]}).status_code==409
+    assert s.call('prepare_work_plan',{'request_id':'group_request_124','moves':[first,second]}).status_code==409
+    second['new_planned_date']=s.dest
+    p=get_ok(s.call('prepare_work_plan',{'request_id':'group_request_125','moves':[first,second]}));assert get_ok(s.approval(p['proposal_id']))['status']=='executed'
+
+
+def test_revocation_stale_approval_and_expired(writes,monkeypatch):
+    s=writes;p=get_ok(s.prep([s.ordinary()]));before=db_snapshot(s)
+    with SessionLocal() as db:change(db,s.tenant,'revoke',CFG.issuer,s.subject)
+    assert s.call('execute_approved_action',{'proposal_id':p['proposal_id']}).status_code==401
+    assert s.review(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_partial_batch_failure_rolls_back_all(writes,monkeypatch):
+    s=writes;p=get_ok(s.prep([s.ordinary(),s.ordinary(name='Second task')]));before=db_snapshot(s)
+    original=core._create_task_record;calls=[]
+    def failure(*args,**kwargs):
+        if kwargs.get('persist',True):
+            calls.append(1)
+            if len(calls)==2:raise RuntimeError('PRIVATE_INTERNAL_ERROR')
+        return original(*args,**kwargs)
+    monkeypatch.setattr(core,'_create_task_record',failure)
+    r=s.approval(p['proposal_id']);assert r.status_code==409 and 'PRIVATE' not in r.text
+    assert db_snapshot(s)==before
+    assert get_ok(s.call('execute_approved_action',{'proposal_id':p['proposal_id']}))['status']=='awaiting_confirmation'
+
+
+def test_disabled_flag_and_restricted_fields(writes,monkeypatch):
+    s=writes;assert get_ok(s.browser.get('/api/mcp/proposals/available',headers=s.browser_headers))=={'available':True}
+    assert s.call('approve_proposal',{}).status_code==409
+    assert s.call('prepare_task_creation',{'request_id':'bad_request_123','tasks':[s.ordinary()],'confirmed':True}).status_code==409
+    assert s.call('execute_approved_action',{'proposal_id':'mcp_'+'a'*32,'confirm':True}).status_code==409
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
+    assert get_ok(s.browser.get('/api/mcp/proposals/available',headers=s.browser_headers))=={'available':False}
+    assert s.prep([s.ordinary()]).status_code==403
+
+
+def test_write_allowlist_default_closed(writes,monkeypatch):
+    s=writes
+    p=get_ok(s.prep([s.ordinary()]))
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST')
+    assert s.prep([s.ordinary()]).status_code==409
+    assert s.review(p['proposal_id']).status_code==409
+    assert get_ok(s.browser.get('/api/mcp/proposals/available',headers=s.browser_headers))=={'available':False}
+
+def test_proposal_expiry(writes,monkeypatch):
+    s=writes;p=get_ok(s.prep([s.ordinary()]));before=db_snapshot(s)
+    monkeypatch.setattr(service,'now',lambda:p['expires_at']+1)
+    assert get_ok(s.review(p['proposal_id']))['status']=='expired'
+    assert s.approval(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before
