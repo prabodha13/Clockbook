@@ -15,6 +15,7 @@ import {
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
 } from "lucide-react";
 import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
+import McpSettings from "./McpSettings.jsx";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
@@ -5682,6 +5683,13 @@ function SettingsView({
               {calamariMessage && <div className={calamariMessage.toLowerCase().includes("successful") || calamariMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{calamariMessage}</div>}
             </div>
           </div>
+        </div>
+      )}
+
+      {realIsSuperAdmin && viewMode === "super_admin" && activeWorkspaceId && (
+        <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
+          <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">MCP integration</div></div></div>
+          <div style={SETTINGS_BODY_STYLE}><McpSettings key={`mcp-settings:${activeWorkspaceId}`} workspaceId={activeWorkspaceId}/></div>
         </div>
       )}
 
