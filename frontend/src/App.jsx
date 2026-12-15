@@ -14474,6 +14474,8 @@ export default function App() {
 
   async function startTask(taskId, startCount) {
     if (!currentUser || timerActionPendingRef.current) return;
+    const token = getToken();
+    const memberId = currentUser.id;
     if ("Notification" in window && Notification.permission === "default") {
       // Tied to this click so the browser treats it as a genuine user request, not spam
       Notification.requestPermission();
@@ -14513,7 +14515,24 @@ export default function App() {
         showToast(`Paused "${pausedPreviousTask.client_name}: ${pausedPreviousTask.name}" to start this task`);
       }
     } catch (err) {
-      await reconcileTimerAfterUncertainRequest(err);
+      if (err.status === 409 && err.message === "This task contains recorded time from a previous day. Please submit it before continuing your work today.") {
+        if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
+        if (window.confirm(`${err.message}\n\nOpen the existing submission form?`)) {
+          try {
+            const freshTasks = await api.getTasksForTimerReconcile();
+            if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
+            const task = freshTasks.find(t => t.id === taskId && t.owner_id === memberId && ["todo", "paused"].includes(t.status));
+            setTasks(freshTasks);
+            if (task) {
+              setStartCountPrompt(null);
+              setView("dashboard");
+              setCompletingTask({...task, previousDaySubmissionOnly: true});
+            } else showToast("Task status changed. Please review your tasks.", true);
+          } catch (refreshError) {
+            if (getToken() === token) showToast(refreshError.message || "Could not load the submission form.", true);
+          }
+        }
+      } else await reconcileTimerAfterUncertainRequest(err);
     } finally {
       if (timerActionPendingRef.current?.taskId === taskId && timerActionPendingRef.current?.action === "start") {
         timerActionPendingRef.current = null;
@@ -15559,7 +15578,7 @@ export default function App() {
           onClose={() => setCompletingTask(null)} onConfirm={finishAdHocMeeting}
         />
       ) : completingTask ? (
-        <CompleteModal key={`${activeWorkspaceId}:${currentUser?.id}:${completingTask.id}`} task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={integrationStatus.karbon_submit_close===true} />
+        <CompleteModal key={`${activeWorkspaceId}:${currentUser?.id}:${completingTask.id}`} task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={!completingTask.previousDaySubmissionOnly && integrationStatus.karbon_submit_close===true} />
       ) : null}
       {showAddMember && (
         <InviteMemberModal onClose={() => setShowAddMember(false)} onInvite={addTeammate} currentUser={effectiveCurrentUser} />
