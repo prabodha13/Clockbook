@@ -1,0 +1,26 @@
+name: MCP Phase 1 verification (isolated)
+
+# Explicitly separate from the existing production regression/deployment workflow.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated MCP dependencies
+        run: python -m pip install -r mcp_gateway/requirements.txt pip-audit==2.7.3
+      - name: Validate MCP dependencies
+        run: python -m pip check
+      - name: Gateway protocol smoke (mocked identity, no operational tools)
+        run: python mcp_gateway/protocol_smoke.py
+      - name: MCP dependency vulnerability audit
+        run: pip-audit -r mcp_gateway/requirements.txt
