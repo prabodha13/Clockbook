@@ -6405,6 +6405,18 @@ def recover_task_time_batch(payload: dict, current_member: models.Member = Depen
     return touched
 
 
+def _has_prior_day_recorded_time(segments, member, now):
+    """Check actual positive time before the employee's current local day."""
+    today = _utc_naive_to_local(now, member).date()
+    day_start, _ = _local_workday_utc_bounds(today, member)
+    for segment in segments or []:
+        start = parse_utc_naive(segment.get("start"))
+        end = parse_utc_naive(segment.get("end")) if segment.get("end") else now
+        if start is not None and end is not None and min(end, day_start, now) > start:
+            return True
+    return False
+
+
 @app.post("/api/tasks/{task_id}/start", response_model=schemas.TaskOut)
 def start_task(task_id: str, payload: schemas.TaskStart = schemas.TaskStart(), current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     # Treat Start as one serialized state transition per person. This keeps the existing
@@ -6418,6 +6430,12 @@ def start_task(task_id: str, payload: schemas.TaskStart = schemas.TaskStart(), c
     if task.status == "submitted":
         raise HTTPException(400, "This task has already been submitted and cannot be started again")
 
+
+    # Reject a new timer segment before changing counts, ownership or other timers.
+    # An idempotent Start retry for an already-running timer is not a continuation.
+    already_running = task.status == "running" and bool(task.segments) and not task.segments[-1].get("end")
+    if not already_running and _has_prior_day_recorded_time(task.segments, current_member, datetime.utcnow()):
+        raise HTTPException(409, "This task contains recorded time from a previous day. Please submit it before continuing your work today.")
 
     if task.tracks_number_label and task.start_count is None:
         if payload.start_count is None:
