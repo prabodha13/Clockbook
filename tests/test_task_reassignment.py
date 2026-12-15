@@ -79,7 +79,12 @@ def test_pod_and_tenant_scope(setup_correction):
     assert e.value.status_code==404
 
 
-def test_handover_labels_and_independent_resume_reset(setup_correction):
+def test_handover_labels_and_independent_resume_reset(setup_correction, monkeypatch):
+    # This test covers same-day resume; its shared fixture uses a fixed work date.
+    class Frozen(datetime):
+        @classmethod
+        def utcnow(cls): return cls(2026, 12, 7, 12, 0)
+    monkeypatch.setattr(main, 'datetime', Frozen)
     s, staff, admin, sa, old, new, other_pod, shared, internal, foreign = setup_correction
     t = make_task(s, staff, old)
     copy = main.reassign_task(t.id, schemas.TaskReassign(owner_id=admin.id), admin, s)
