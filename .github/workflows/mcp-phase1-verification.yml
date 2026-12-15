@@ -1,4 +1,4 @@
-name: MCP Phase 1 verification (isolated)
+name: MCP verification (isolated)
 
 # Explicitly separate from the existing production regression/deployment workflow.
 on:
@@ -22,5 +22,7 @@ jobs:
         run: python -m pip check
       - name: Gateway protocol smoke (mocked identity, no operational tools)
         run: python mcp_gateway/protocol_smoke.py
+      - name: Gateway read-only protocol smoke (mocked transport)
+        run: PYTHONPATH=backend:mcp_gateway python mcp_gateway/protocol_smoke_phase2.py
       - name: MCP dependency vulnerability audit
         run: pip-audit -r mcp_gateway/requirements.txt
