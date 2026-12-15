@@ -18,9 +18,9 @@ from starlette.concurrency import run_in_threadpool
 import models
 from database import SessionLocal
 
+from mcp_phase1_policy import ENABLE_KEY, GRANT_PREFIX, EPOCH_KEY, setting, member_grants
+
 SCOPE = "clockbook:mcp:connect"
-ENABLE_KEY = "mcp_phase1_enabled"
-GRANT_PREFIX = "mcp_phase1_grant_"
 
 
 def https_url(value, *, endpoint=False):
@@ -78,7 +78,8 @@ def validate_claims(claims, cfg, now):
     if audience != cfg.resource and audience != [cfg.resource]:
         return None
     scope = claims.get("scope")
-    if not isinstance(scope, str) or set(scope.split()) != {SCOPE}:
+    # offline_access only authorises provider-managed refresh; it adds no MCP tools.
+    if not isinstance(scope, str) or set(scope.split()) not in ({SCOPE}, {SCOPE, "offline_access"}):
         return None
     sub, issued, expiry = claims.get("sub"), claims.get("iat"), claims.get("exp")
     if not isinstance(sub, str) or not sub.strip() or len(sub) > 512:
@@ -123,8 +124,15 @@ def resolve_identity(db, cfg, claims, now):
     user = db.query(models.User).filter_by(id=member.user_id, status="active").first()
     enabled = db.query(models.TenantSetting).filter_by(tenant_id=row.tenant_id, key=ENABLE_KEY).first()
     epoch = grant.get("not_before")
+    workspace_epoch = setting(db, row.tenant_id, EPOCH_KEY)
+    try:
+        workspace_not_before = int(workspace_epoch.value) if workspace_epoch else 0
+    except (ValueError, TypeError):
+        return None
+    # Reject ambiguous employee bindings (including historical operator mistakes).
+    bindings = member_grants(db, row.tenant_id).get(member.id, [])
     allowed = bool(tenant and user and enabled and enabled.value == "true" and grant.get("enabled") is True
-                   and type(epoch) is int and issued >= epoch)
+                   and len(bindings) == 1 and type(epoch) is int and issued >= max(epoch, workspace_not_before))
     _audit(db, row.tenant_id, member.id, "mcp_auth", "allowed" if allowed else "denied")
     db.commit()  # Audit failure fails closed; never changes operational data.
     return {"authorized": True, "expires_at": expiry} if allowed else None

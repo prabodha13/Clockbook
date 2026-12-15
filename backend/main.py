@@ -11468,6 +11468,9 @@ def _ensure_tenant_perspectives(db, tenant_id):
 import sys
 planner.register(app, sys.modules[__name__])
 karbon_planning.register(app, sys.modules[__name__])
+# MCP policy administration only; never registers operational MCP tools.
+import mcp_phase1_admin
+mcp_phase1_admin.register(app, get_current_member)
 
 if os.path.isdir("dist"):
     app.mount("/assets", StaticFiles(directory="dist/assets"), name="assets")
