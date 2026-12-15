@@ -153,7 +153,7 @@ async def introspect(cfg, token):
         return response.json()
 
 
-def create_app(config=None, *, inspect_token=introspect, session_factory=SessionLocal, read_enabled=False):
+def create_app(config=None, *, inspect_token=introspect, session_factory=SessionLocal, read_enabled=False, proposals_enabled=False):
     app = FastAPI(title="ClockBook MCP identity", docs_url=None, redoc_url=None, openapi_url=None, debug=False)
 
     def denied(status=401):
@@ -195,7 +195,11 @@ def create_app(config=None, *, inspect_token=introspect, session_factory=Session
     if config is not None and read_enabled:
         from mcp_phase2_api import register_reads
         register_reads(app, config, inspect_token, session_factory, resolve_identity)
+        if proposals_enabled:
+            from mcp_write_api import register_proposals
+            register_proposals(app, config, inspect_token, session_factory, resolve_identity)
     return app
 
 
-app = create_app(Config.from_env(), read_enabled=os.environ.get("CLOCKBOOK_MCP_PHASE2_ENABLED") == "true")
+app = create_app(Config.from_env(), read_enabled=os.environ.get("CLOCKBOOK_MCP_PHASE2_ENABLED") == "true",
+                 proposals_enabled=os.environ.get("CLOCKBOOK_MCP_PHASE34_ENABLED") == "true")

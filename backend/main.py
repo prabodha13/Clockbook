@@ -827,7 +827,7 @@ def _ensure_quick_meeting_idempotency_invariant():
 async def lifespan(app: FastAPI):
     # The additive pilot table is created under the existing startup lock below.
     Base.metadata.create_all(bind=engine, tables=[table for table in Base.metadata.sorted_tables
-                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__, models.PlannerScheduleTemplate.__table__, models.KarbonPlannerWork.__table__, models.KarbonPlannerSnapshot.__table__)])
+                            if table not in (models.KarbonPilotTaskMapping.__table__, models.ActivityUtilisationTarget.__table__, models.PersonalUtilisationPreference.__table__, models.PlannerSchedule.__table__, models.PlannerWorkItem.__table__, models.PlannerScheduleTemplate.__table__, models.KarbonPlannerWork.__table__, models.KarbonPlannerSnapshot.__table__, models.McpActionProposal.__table__)])
 
     # Railway can briefly run old/new instances together during deploys. Serialize the
     # existing idempotent startup migrations on PostgreSQL so two instances never ALTER
@@ -845,6 +845,7 @@ async def lifespan(app: FastAPI):
         models.PlannerScheduleTemplate.__table__.create(bind=engine, checkfirst=True)
         models.KarbonPlannerWork.__table__.create(bind=engine, checkfirst=True)
         models.KarbonPlannerSnapshot.__table__.create(bind=engine, checkfirst=True)
+        models.McpActionProposal.__table__.create(bind=engine, checkfirst=True)
         with engine.begin() as conn:
             planner.ensure_preset_usage_column(conn)
             if "billable_percentage" not in {c["name"] for c in inspect(conn).get_columns("activity_utilisation_targets")}:
@@ -5725,6 +5726,10 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
 @app.patch("/api/workweek", response_model=list[schemas.TaskOut])
 def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Atomically move queued tasks without changing their timer or Planner records."""
+    return _move_workweek_records(payload, current_member, db, commit=True)
+
+
+def _move_workweek_records(payload, current_member, db, *, commit, validate_only=False):
     target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
     if payload.execution_date and not (date(1900, 1, 1) <= payload.execution_date <= date(2100, 12, 31)):
         raise HTTPException(400, "Choose a date between 1900 and 2100")
@@ -5746,6 +5751,8 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
         if task.status != "todo" or task.submitted_at or task.submitted_by_id or any(not seg.get("end") for seg in (task.segments or [])):
             raise HTTPException(409, "Only queued tasks can be planned; refresh Planner")
         rows.append(task)
+    if validate_only:
+        return rows
     for task in rows:
         previous = task.execution_date
         pending = payload.execution_date is None
@@ -5758,9 +5765,12 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
         db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
             changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None,
                      "missed_plan_date": task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None}))
-    db.commit()
-    for task in rows:
-        db.refresh(task)
+    if commit:
+        db.commit()
+        for task in rows:
+            db.refresh(task)
+    else:
+        db.flush()
     return rows
 
 
@@ -5843,7 +5853,7 @@ def create_task(payload: schemas.TaskCreate, current_member: models.Member = Dep
     return task
 
 
-def _create_task_record(payload: schemas.TaskCreate, current_member: models.Member, db: Session, *, commit: bool):
+def _create_task_record(payload: schemas.TaskCreate, current_member: models.Member, db: Session, *, commit: bool, persist: bool = True):
     # Same task validation and construction for ordinary and pilot requests.
     # A pilot batch flushes tasks and mappings together in one transaction.
     owner_id = payload.owner_id or current_member.id
@@ -5996,6 +6006,8 @@ def _create_task_record(payload: schemas.TaskCreate, current_member: models.Memb
         source_template_field=source_template_field,
         source_template_category=source_template_category,
     )
+    if not persist:
+        return task  # validated, unattached draft for MCP proposal review
     db.add(task)
     if commit:
         db.commit()
@@ -11471,6 +11483,8 @@ karbon_planning.register(app, sys.modules[__name__])
 # MCP policy administration only; never registers operational MCP tools.
 import mcp_phase1_admin
 mcp_phase1_admin.register(app, get_current_member)
+import mcp_write_browser
+mcp_write_browser.register(app, sys.modules[__name__])
 
 if os.path.isdir("dist"):
     app.mount("/assets", StaticFiles(directory="dist/assets"), name="assets")

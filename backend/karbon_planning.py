@@ -517,80 +517,87 @@ def register(app, core):
 
     @app.post('/api/integrations/karbon/planner-import', response_model=list[schemas.TaskOut], status_code=201, include_in_schema=False)
     def import_work(payload: ImportRequest, member=Depends(core.get_current_member), db=Depends(core.get_db)):
-        key = payload.work_key
-        row, binding, work_type = _live_work(core, db, member, key)
-        try:
-            _lock(core, db, member, key)
-            db.refresh(member)
-            _require_gate(core, db, member)
-            user = db.get(models.User, member.user_id, populate_existing=True) if member.user_id else None
-            if not user or user.status != 'active' or not user.email or not member.email or user.email.strip().casefold() != row['_verified_email'] or member.email.strip().casefold() != row['_verified_email']:
-                raise HTTPException(403, 'Karbon identity changed')
-            if binding != core._karbon_planner_credential_binding(db):
-                raise HTTPException(409, 'Karbon connection changed')
-            client = _resolve_client(core, db, member, row, binding)
-            if client.id != payload.expected_client_id or row["deadline_date"] != (payload.expected_deadline.isoformat() if payload.expected_deadline else None):
-                raise HTTPException(409, "Karbon client or deadline changed; refresh and verify the work again")
-            today = _destination(member, payload.execution_date)
-            if _planned(db, member, key):
-                raise HTTPException(409, 'Work is already in Planner; use its existing tasks')
-            mapped, histories = _mapped(core, db, member, key, client)
-            if bool(histories) != payload.reuse_existing:
-                raise HTTPException(409, 'Existing work mapping changed; reload work before planning')
-            if payload.reuse_existing and payload.tasks or not payload.reuse_existing and not payload.tasks:
-                raise HTTPException(400, 'Select existing tasks or configure new tasks, not both')
-            # Reserve the work key before creating tasks; this is atomic with task/mapping writes.
-            parent = models.KarbonPlannerWork(tenant_id=member.tenant_id, work_key=key, client_id=client.id,
-                name=row['title'], start_date=date.fromisoformat(row['start_date']) if row['start_date'] else None,
-                due_date=date.fromisoformat(row['deadline_date']) if row['deadline_date'] else None, task_links=[])
-            db.add(parent)
-            db.flush()
-            all_tasks, changed = [], []
-            if payload.reuse_existing:
-                for entry in sorted(mapped, key=lambda t: t['id']):
-                    task = core._get_task_for_update(db, entry['id'])
-                    core._require_task_in_scope(member, task, db)
-                    if task.owner_id != member.id or task.client_id != client.id:
-                        raise HTTPException(409, 'Task assignment changed')
-                    all_tasks.append(task)
-                    if task.status == 'todo' and not task.submitted_at and not task.submitted_by_id and not any(not s.get('end') for s in task.segments or []):
-                        previous = task.execution_date
-                        if previous and previous < today:
-                            task.last_missed_plan_date = max(filter(None, (task.last_missed_plan_date, previous)))
-                        task.execution_date = payload.execution_date
-                        task.plan_for_later = payload.execution_date is None
-                        db.add(models.AuditEvent(actor_member_id=member.id, action='workweek_move', entity_type='TaskInstance', entity_id=task.id,
-                            changes={'old_date': previous.isoformat() if previous else None, 'new_date': payload.execution_date.isoformat() if payload.execution_date else None,
-                                     'missed_plan_date': task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None}))
-                        changed.append(task)
-                if not changed:
-                    raise HTTPException(409, 'No eligible queued tasks remain')
-            else:
-                policy = core._karbon_template_policy(db, member, work_type)
-                for slot, p in _prepare(core, db, member, client, row, policy, payload.tasks):
-                    task = core._create_task_record(p, member, db, commit=False)
-                    # Period is optional at planning; completion still enforces the stored requirement.
-                    # Validate any supplied period without inferring it from the planned date.
-                    core._validate_period_selection(task.period_type, task.period_year, task.period_number, task.period_start, task.period_end,
-                        task.period_types, required=False, bookkeeping='bookkeep' in ' '.join(filter(None, [task.name,task.task_type,task.source_template_name])).lower())
+        return import_work_records(core, payload, member, db)
+
+
+def import_work_records(core, payload, member, db, *, commit=True, verified=None):
+    key = payload.work_key
+    row, binding, work_type = verified if verified is not None else _live_work(core, db, member, key)
+    try:
+        _lock(core, db, member, key)
+        db.refresh(member)
+        _require_gate(core, db, member)
+        user = db.get(models.User, member.user_id, populate_existing=True) if member.user_id else None
+        if not user or user.status != 'active' or not user.email or not member.email or user.email.strip().casefold() != row['_verified_email'] or member.email.strip().casefold() != row['_verified_email']:
+            raise HTTPException(403, 'Karbon identity changed')
+        if binding != core._karbon_planner_credential_binding(db):
+            raise HTTPException(409, 'Karbon connection changed')
+        client = _resolve_client(core, db, member, row, binding)
+        if client.id != payload.expected_client_id or row["deadline_date"] != (payload.expected_deadline.isoformat() if payload.expected_deadline else None):
+            raise HTTPException(409, "Karbon client or deadline changed; refresh and verify the work again")
+        today = _destination(member, payload.execution_date)
+        if _planned(db, member, key):
+            raise HTTPException(409, 'Work is already in Planner; use its existing tasks')
+        mapped, histories = _mapped(core, db, member, key, client)
+        if bool(histories) != payload.reuse_existing:
+            raise HTTPException(409, 'Existing work mapping changed; reload work before planning')
+        if payload.reuse_existing and payload.tasks or not payload.reuse_existing and not payload.tasks:
+            raise HTTPException(400, 'Select existing tasks or configure new tasks, not both')
+        # Reserve the work key before creating tasks; this is atomic with task/mapping writes.
+        parent = models.KarbonPlannerWork(tenant_id=member.tenant_id, work_key=key, client_id=client.id,
+            name=row['title'], start_date=date.fromisoformat(row['start_date']) if row['start_date'] else None,
+            due_date=date.fromisoformat(row['deadline_date']) if row['deadline_date'] else None, task_links=[])
+        db.add(parent)
+        db.flush()
+        all_tasks, changed = [], []
+        if payload.reuse_existing:
+            for entry in sorted(mapped, key=lambda t: t['id']):
+                task = core._get_task_for_update(db, entry['id'])
+                core._require_task_in_scope(member, task, db)
+                if task.owner_id != member.id or task.client_id != client.id:
+                    raise HTTPException(409, 'Task assignment changed')
+                all_tasks.append(task)
+                if task.status == 'todo' and not task.submitted_at and not task.submitted_by_id and not any(not s.get('end') for s in task.segments or []):
+                    previous = task.execution_date
+                    if previous and previous < today:
+                        task.last_missed_plan_date = max(filter(None, (task.last_missed_plan_date, previous)))
                     task.execution_date = payload.execution_date
                     task.plan_for_later = payload.execution_date is None
-                    db.add(models.KarbonPilotTaskMapping(tenant_id=member.tenant_id, member_id=member.id, work_key=key, slot=slot, task_id=task.id, client_id=client.id))
-                    all_tasks.append(task)
+                    db.add(models.AuditEvent(actor_member_id=member.id, action='workweek_move', entity_type='TaskInstance', entity_id=task.id,
+                        changes={'old_date': previous.isoformat() if previous else None, 'new_date': payload.execution_date.isoformat() if payload.execution_date else None,
+                                 'missed_plan_date': task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None}))
                     changed.append(task)
-            parent.task_links = [{'task_id': t.id, 'owner_id': t.owner_id, 'name': t.name, 'hours': 0} for t in all_tasks]
-            db.add(models.AuditEvent(actor_member_id=member.id, action='karbon_planner_import', entity_type='KarbonPlannerWork', entity_id=parent.id,
-                changes={'task_ids': [t.id for t in changed], 'execution_date': payload.execution_date.isoformat() if payload.execution_date else None}))
+            if not changed:
+                raise HTTPException(409, 'No eligible queued tasks remain')
+        else:
+            policy = core._karbon_template_policy(db, member, work_type)
+            for slot, p in _prepare(core, db, member, client, row, policy, payload.tasks):
+                task = core._create_task_record(p, member, db, commit=False)
+                # Period is optional at planning; completion still enforces the stored requirement.
+                # Validate any supplied period without inferring it from the planned date.
+                core._validate_period_selection(task.period_type, task.period_year, task.period_number, task.period_start, task.period_end,
+                    task.period_types, required=False, bookkeeping='bookkeep' in ' '.join(filter(None, [task.name,task.task_type,task.source_template_name])).lower())
+                task.execution_date = payload.execution_date
+                task.plan_for_later = payload.execution_date is None
+                db.add(models.KarbonPilotTaskMapping(tenant_id=member.tenant_id, member_id=member.id, work_key=key, slot=slot, task_id=task.id, client_id=client.id))
+                all_tasks.append(task)
+                changed.append(task)
+        parent.task_links = [{'task_id': t.id, 'owner_id': t.owner_id, 'name': t.name, 'hours': 0} for t in all_tasks]
+        db.add(models.AuditEvent(actor_member_id=member.id, action='karbon_planner_import', entity_type='KarbonPlannerWork', entity_id=parent.id,
+            changes={'task_ids': [t.id for t in changed], 'execution_date': payload.execution_date.isoformat() if payload.execution_date else None}))
+        if commit:
             db.commit()
             for task in changed:
                 db.refresh(task)
-            return changed
-        except (IntegrityError, StaleDataError):
-            db.rollback()
-            raise HTTPException(409, 'Work mapping changed; refresh before retrying')
-        except Exception:
-            db.rollback()
-            raise
+        else:
+            db.flush()
+        return changed
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, 'Work mapping changed; refresh before retrying')
+    except Exception:
+        db.rollback()
+        raise
 
 
 def cache_projection(item, email):

@@ -1,0 +1,161 @@
+"""Closed employee-facing proposal contracts. No operational API or admin fields."""
+from datetime import date
+from typing import Annotated, Literal
+from pydantic import Field, AfterValidator, model_validator, field_validator
+from mcp_phase2_contracts import Closed, Id, Text, Period, clean_projection, AccountLabel, CalendarDate
+
+
+def valid_day(v):
+    d = date.fromisoformat(v)
+    if not 1900 <= d.year <= 2100:
+        raise ValueError('Invalid date')
+    return v
+
+
+Day = Annotated[CalendarDate, AfterValidator(valid_day)]
+Name = Annotated[str, Field(min_length=1, max_length=240), AfterValidator(clean_projection)]
+Choice = Annotated[str, Field(min_length=1, max_length=160), AfterValidator(clean_projection)]
+ProposalId = Annotated[str, Field(pattern=r'^mcp_[a-f0-9]{32}$')]
+Digest = Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]
+RequestId = Annotated[Id, Field(min_length=8, max_length=100)]
+
+
+class PeriodSelection(Closed):
+    type: Period
+    year: int | None = Field(default=None, ge=1900, le=2100)
+    number: int | None = Field(default=None, ge=1, le=53)
+    start: Day | None = None
+    end: Day | None = None
+
+
+class CreateFields(Closed):
+    client_id: Id
+    work_role: Choice
+    task_type: Choice
+    template_task_id: Id | None = None
+    bank_account_id: Id | None = None
+    period: PeriodSelection | None = None
+    planned_date: Day | None = None
+
+
+class Ordinary(CreateFields):
+    kind: Literal['ordinary']
+    name: Name | None = None
+
+    @model_validator(mode='after')
+    def selection(self):
+        if not self.template_task_id and (not self.name or not self.name.strip()):
+            raise ValueError('Task name required')
+        return self
+
+
+class KarbonImport(CreateFields):
+    kind: Literal['karbon_import']
+    karbon_work_id: Id
+    expected_deadline: Day | None
+
+
+class Continuation(Closed):
+    kind: Literal['continuation']
+    previous_task_id: Id
+    planned_date: Day | None = None
+
+
+CreateItem = Annotated[Ordinary | KarbonImport | Continuation, Field(discriminator='kind')]
+
+
+class CreateProposal(Closed):
+    request_id: RequestId
+    tasks: list[CreateItem] = Field(min_length=1, max_length=10)
+
+
+class Move(Closed):
+    task_id: Id
+    expected_planned_date: Day | None
+    new_planned_date: Day | None
+
+
+class PlanProposal(Closed):
+    request_id: RequestId
+    moves: list[Move] = Field(min_length=1, max_length=10)
+
+    @model_validator(mode='after')
+    def unique(self):
+        if len({m.task_id for m in self.moves}) != len(self.moves):
+            raise ValueError('Duplicate task selection')
+        return self
+
+
+class ReceiptRequest(Closed):
+    proposal_id: ProposalId
+
+
+class ProposalItem(Closed):
+    operation: Literal['create','import','continue','move']
+    client_id: Id
+    client_name: Text
+    name: Text
+    work_role: Text
+    task_type: Text
+    task_id: Id | None = None
+    previous_task_id: Id | None = None
+    karbon_work_id: Id | None = None
+    karbon_title: Text | None = None
+    karbon_status: Text | None = None
+    karbon_work_type: Text | None = None
+    karbon_start_date: Day | None = None
+    deadline: Day | None = None
+    original_deadline: Day | None = None
+    previous_planned_date: Day | None = None
+    planned_date: Day | None = None
+    template_task_id: Id | None = None
+    template_name: Text | None = None
+    template_policy: Literal['unmapped','mandatory','suggested'] = 'unmapped'
+    bank_account_id: Id | None = None
+    bank_account_label: AccountLabel | None = None
+    period: PeriodSelection | None = None
+    period_required_at_completion: bool = False
+    allowed_period_types: list[Period] = Field(default_factory=list, max_length=8)
+    metric_label: Text = ''
+    requires_outstanding_confirmation: bool = False
+    after_deadline: bool = False
+
+
+class ResultItem(Closed):
+    task_id: Id
+    planned_date: Day | None
+
+
+class ProposalResult(Closed):
+    proposal_id: ProposalId
+    status: Literal['awaiting_confirmation','executed','expired']
+    expires_at: int
+    items: list[ProposalItem] = Field(max_length=10)
+    results: list[ResultItem] = Field(default_factory=list, max_length=10)
+    instruction: Literal['Review and approve this proposal in ClockBook Planner.','This proposal has been executed.','This proposal expired. Prepare a new proposal.']
+
+
+class BrowserApproval(Closed):
+    digest: Digest
+    confirm: bool
+
+    @field_validator('confirm')
+    @classmethod
+    def must_confirm(cls,v):
+        if v is not True:
+            raise ValueError('Confirmation required')
+        return v
+    confirm_outstanding: bool = False
+    confirm_late: bool = False
+
+
+WRITE_CONTRACTS = {
+    'prepare_task_creation': (CreateProposal, ProposalResult),
+    'prepare_work_plan': (PlanProposal, ProposalResult),
+    'execute_approved_action': (ReceiptRequest, ProposalResult),
+}
+WRITE_DESCRIPTIONS = {
+    'prepare_task_creation': 'Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
+    'prepare_work_plan': 'Prepare up to ten changes to the planned dates of your existing eligible queued tasks. Include all queued tasks in a linked work group. No changes are made until you approve in ClockBook. Reuse the request_id on retry.',
+    'execute_approved_action': 'Check the result of a proposal after the employee has reviewed and approved it in ClockBook Planner. Approval executes the action inside ClockBook; this tool cannot grant approval or execute an unapproved proposal.',
+}

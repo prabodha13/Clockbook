@@ -63,6 +63,30 @@ class TenantSetting(TenantScopedMixin, VersionedMixin, Base):
     value = Column(String, nullable=False, default="")
 
 
+class McpActionProposal(TenantScopedMixin, VersionedMixin, Base):
+    """Isolated, durable employee approval and execution receipt."""
+    __tablename__ = "mcp_action_proposals"
+    __table_args__ = (UniqueConstraint("tenant_id", "member_id", "request_id", name="uq_mcp_action_request"),
+                      Index("ix_mcp_action_pending", "tenant_id", "member_id", "state", "expires_at"))
+    id = Column(String, primary_key=True, default=lambda: "mcp_" + uuid.uuid4().hex)
+    member_id = Column(String, nullable=False)
+    user_id = Column(String, nullable=False)
+    request_id = Column(String, nullable=False)
+    request_hash = Column(String, nullable=False)
+    grant_key = Column(String, nullable=False)
+    policy_revision = Column(Integer, nullable=False)
+    token_issued_at = Column(Integer, nullable=False)
+    kind = Column(String, nullable=False)
+    payload = Column(JSON, nullable=False)
+    preview = Column(JSON, nullable=False)
+    digest = Column(String, nullable=False)
+    state = Column(String, nullable=False, default="pending")
+    created_at = Column(Integer, nullable=False)
+    expires_at = Column(Integer, nullable=False)
+    approved_at = Column(Integer, nullable=True)
+    result = Column(JSON, nullable=False, default=list)
+
+
 class RateLimitBucket(Base):
     __tablename__ = "rate_limit_buckets"
     key = Column(String, primary_key=True)

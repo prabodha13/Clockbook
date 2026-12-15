@@ -1,0 +1,46 @@
+"""Normal ClockBook browser-only review and confirmation; never registered as MCP tools."""
+import os
+from fastapi import Depends, HTTPException, Response
+from mcp_write_contracts import ProposalId, BrowserApproval
+
+
+def register(app,core):
+    def unavailable():
+        return HTTPException(409,'Proposal unavailable, expired or changed. Review your work and prepare a new proposal if needed.')
+
+    @app.get('/api/mcp/proposals/available',include_in_schema=False)
+    def availability(response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        response.headers['Cache-Control']='no-store'
+        if os.environ.get('CLOCKBOOK_MCP_PHASE34_ENABLED')!='true':
+            return {'available':False}
+        try:
+            from mcp_write_service import active_grant
+            active_grant(db,member)
+            return {'available':True}
+        except Exception:
+            db.rollback();return {'available':False}
+
+    def handle(db,member,action,identifier,approval=None):
+        from mcp_write_service import review,approve,audit,enabled
+        if not enabled():raise unavailable()
+        try:
+            return review(db,member,identifier) if action=='review' else approve(core,db,member,identifier,approval)
+        except Exception:
+            db.rollback()
+            # Never disclose a SQL exception, private role, credential or another
+            # employee's identity through a proposal error.
+            try:
+                audit(db,member,'mcp_proposal_'+action,'rejected');db.commit()
+            except Exception:
+                db.rollback()
+            raise unavailable() from None
+
+    @app.get('/api/mcp/proposals/{proposal_id}',include_in_schema=False)
+    def read_proposal(proposal_id:ProposalId,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        response.headers['Cache-Control']='no-store'
+        return handle(db,member,'review',proposal_id)
+
+    @app.post('/api/mcp/proposals/{proposal_id}/approve',include_in_schema=False)
+    def approve_proposal(proposal_id:ProposalId,payload:BrowserApproval,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        response.headers['Cache-Control']='no-store'
+        return handle(db,member,'approve',proposal_id,payload)
