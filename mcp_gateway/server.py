@@ -45,10 +45,16 @@ def build():
         raise ValueError("Invalid service configuration")
     # Stateless requests must each pass live verification; no reusable MCP session grants.
     read_enabled = os.environ.get("CLOCKBOOK_MCP_PHASE2_ENABLED") == "true"
+    proposal_enabled = os.environ.get("CLOCKBOOK_MCP_PHASE34_ENABLED") == "true"
+    if proposal_enabled and not read_enabled:
+        raise RuntimeError("MCP proposal tools require read tools")
     server_class = FastMCP
     if read_enabled:
         from read_tools import StrictReadMCP
         server_class = StrictReadMCP
+    if proposal_enabled:
+        from proposal_tools import StrictProposalMCP
+        server_class = StrictProposalMCP
     server = server_class("ClockBook", stateless_http=True, json_response=True, max_request_body_size=65536, log_level="WARNING",
         auth=AuthSettings(issuer_url=AnyHttpUrl(issuer), resource_server_url=AnyHttpUrl(resource),
                           required_scopes=[SCOPE], validate_token_resource=True),
@@ -63,6 +69,9 @@ def build():
     if read_enabled:
         from read_tools import register_read_tools
         register_read_tools(server, endpoint.removesuffix("/verify") + "/read", secret)
+    if proposal_enabled:
+        from proposal_tools import register_proposal_tools
+        register_proposal_tools(server, endpoint.removesuffix("/verify") + "/proposal", secret)
     return server.streamable_http_app()
 
 

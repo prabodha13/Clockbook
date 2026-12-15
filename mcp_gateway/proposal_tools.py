@@ -1,0 +1,39 @@
+"""Three fixed proposal tools. Only the normal browser can approve and execute."""
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from mcp_phase2_contracts import CONTRACTS
+from mcp_write_contracts import (WRITE_CONTRACTS, WRITE_DESCRIPTIONS, CreateItem, Move,
+                                 RequestId, ProposalId, ProposalResult)
+from read_tools import StrictReadMCP
+from proposal_transport import remote_proposal, ProposalUnavailable
+
+
+class StrictProposalMCP(StrictReadMCP):
+    contracts={**CONTRACTS,**WRITE_CONTRACTS}
+
+
+PREPARE=ToolAnnotations(readOnlyHint=False,destructiveHint=False,idempotentHint=True,openWorldHint=True)
+RECEIPT=ToolAnnotations(readOnlyHint=True,destructiveHint=False,idempotentHint=True,openWorldHint=False)
+
+
+def register_proposal_tools(server,endpoint,secret):
+    async def call(name,args):
+        token=get_access_token()
+        if not token:raise ToolError('Proposal unavailable.')
+        try:
+            return await remote_proposal(endpoint,secret,token.token,name,args)
+        except ProposalUnavailable:
+            raise ToolError('Proposal unavailable. Review the requirements in ClockBook or prepare a new proposal.') from None
+
+    @server.tool(name='prepare_task_creation',description=WRITE_DESCRIPTIONS['prepare_task_creation'],annotations=PREPARE)
+    async def prepare_task_creation(request_id:RequestId,tasks:list[CreateItem])->ProposalResult:
+        return await call('prepare_task_creation',{'request_id':request_id,'tasks':[t.model_dump(mode='json') for t in tasks]})
+
+    @server.tool(name='prepare_work_plan',description=WRITE_DESCRIPTIONS['prepare_work_plan'],annotations=PREPARE)
+    async def prepare_work_plan(request_id:RequestId,moves:list[Move])->ProposalResult:
+        return await call('prepare_work_plan',{'request_id':request_id,'moves':[m.model_dump(mode='json') for m in moves]})
+
+    @server.tool(name='execute_approved_action',description=WRITE_DESCRIPTIONS['execute_approved_action'],annotations=RECEIPT)
+    async def execute_approved_action(proposal_id:ProposalId)->ProposalResult:
+        return await call('execute_approved_action',{'proposal_id':proposal_id})

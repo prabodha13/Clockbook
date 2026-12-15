@@ -5,6 +5,7 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/database.py backend/models.py backend/mcp_phase1_identity.py backend/mcp_phase1_grants.py backend/mcp_phase1_policy.py backend/mcp_phase1_preflight.py ./
 COPY backend/mcp_phase2_contracts.py backend/mcp_phase2_reads.py backend/mcp_phase2_api.py ./
+COPY backend/mcp_write_contracts.py backend/mcp_write_actions.py backend/mcp_write_service.py backend/mcp_write_api.py backend/mcp_write_browser.py ./
 # The existing helpers are imported only when read access is explicitly enabled.
 COPY backend/main.py backend/schemas.py backend/planner.py backend/karbon_planning.py backend/activity_trends.py backend/mcp_phase1_admin.py ./
 RUN useradd --create-home --uid 10001 mcpidentity

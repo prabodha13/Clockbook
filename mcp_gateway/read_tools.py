@@ -11,17 +11,19 @@ from read_transport import remote_read, ReadUnavailable
 
 class StrictReadMCP(FastMCP):
     """Validate the original MCP argument object before SDK coercion or dropping fields."""
+    contracts=CONTRACTS
+
     async def list_tools(self):
         tools=await super().list_tools()
         # Shared contracts are the source of truth for both advertised schemas.
-        return [t.model_copy(update={'inputSchema':CONTRACTS[t.name][0].model_json_schema(),
-                                    'outputSchema':CONTRACTS[t.name][1].model_json_schema()})
-                for t in tools if t.name in CONTRACTS]
+        return [t.model_copy(update={'inputSchema':self.contracts[t.name][0].model_json_schema(),
+                                    'outputSchema':self.contracts[t.name][1].model_json_schema()})
+                for t in tools if t.name in self.contracts]
 
     async def call_tool(self,name,arguments):
         try:
-            if name not in CONTRACTS:raise ValueError()
-            validated=CONTRACTS[name][0].model_validate(arguments).model_dump(mode='json')
+            if name not in self.contracts:raise ValueError()
+            validated=self.contracts[name][0].model_validate(arguments).model_dump(mode='json')
             return await super().call_tool(name,validated)
         except Exception:
             # Avoid reflecting attacker-controlled arguments or SDK error details.

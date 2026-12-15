@@ -1,0 +1,36 @@
+"""Actual SDK surface verification; mocked transport and identity, no real writes."""
+import os,time,unittest
+from unittest.mock import patch
+from starlette.testclient import TestClient
+from server import build
+from protocol_smoke import ENV
+from mcp_phase2_contracts import CONTRACTS
+from mcp_write_contracts import WRITE_CONTRACTS,ProposalResult
+
+class ProposalProtocolTest(unittest.TestCase):
+    def test_proposal_surface(self):
+        calls=[]
+        async def verify(endpoint,secret,token):
+            return int(time.time())+300 if token=='valid-token' else None
+        async def proposal(endpoint,secret,token,name,args):
+            calls.append((name,args))
+            return ProposalResult(proposal_id='mcp_'+'a'*32,status='awaiting_confirmation',expires_at=int(time.time())+300,items=[],results=[],instruction='Review in ClockBook Planner.')
+        with patch.dict(os.environ,{**ENV,'CLOCKBOOK_MCP_PHASE2_ENABLED':'true','CLOCKBOOK_MCP_PHASE34_ENABLED':'true'}),patch('server.verify_remote',verify),patch('proposal_tools.remote_proposal',proposal):
+            with TestClient(build(),base_url='https://mcp.example') as client:
+                headers={'Accept':'application/json, text/event-stream','Authorization':'Bearer valid-token','MCP-Protocol-Version':'2025-11-25'}
+                def call(method,params=None):
+                    return client.post('/mcp',headers=headers,json={'jsonrpc':'2.0','id':1,'method':method,'params':params or {}}).json()
+                self.assertIn('result',call('initialize',{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'smoke','version':'1'}}))
+                tools=call('tools/list')['result']['tools']
+                self.assertEqual({t['name'] for t in tools},set(CONTRACTS)|set(WRITE_CONTRACTS))
+                for t in tools:
+                    self.assertFalse(t['inputSchema']['additionalProperties']);self.assertFalse(t['outputSchema']['additionalProperties'])
+                args={'request_id':'request_123','tasks':[{'kind':'ordinary','client_id':'client1','name':'Review invoices','work_role':'Accounting Associate','task_type':'Bookkeeping'}]}
+                for name,arguments in [('prepare_task_creation',args),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32})]:
+                    result=call('tools/call',{'name':name,'arguments':arguments})['result']
+                    self.assertFalse(result.get('isError',False));self.assertEqual(result['structuredContent']['status'],'awaiting_confirmation')
+                for name,arguments in [('approve_proposal',{}),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32,'confirm':True}),('submit_task',{})]:
+                    result=call('tools/call',{'name':name,'arguments':arguments})
+                    self.assertTrue('error' in result or result.get('result',{}).get('isError'))
+                self.assertEqual(len(calls),2)
+if __name__=='__main__':unittest.main()
