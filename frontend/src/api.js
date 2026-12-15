@@ -68,6 +68,9 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
+  getMcpProposalAccess: () => request("/mcp/proposals/available", {cache:"no-store"}, 8000),
+  getMcpProposal: id => request(`/mcp/proposals/${encodeURIComponent(id)}`, {cache:"no-store"}, 10000),
+  approveMcpProposal: (id,payload) => request(`/mcp/proposals/${encodeURIComponent(id)}/approve`, {method:"POST",body:JSON.stringify(payload)}, 90000),
   getMcpPolicy: workspace => request(`/integrations/mcp/policy/${encodeURIComponent(workspace)}`, {cache:"no-store"}, 8000),
   saveMcpPolicy: (workspace, payload) => request(`/integrations/mcp/policy/${encodeURIComponent(workspace)}`, {method:"PUT",body:JSON.stringify(payload)}, 10000),
   returnKarbonPlannerWork: work_key => request("/integrations/karbon/planner-return", {method:"POST",body:JSON.stringify({work_key})}, 30000),
