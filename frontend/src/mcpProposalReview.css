@@ -62,3 +62,19 @@
 .mcp-available-row .mcp-row-details ul{padding-left:18px;margin:6px 0 0}
 .mcp-existing-blocked{font-style:italic}
 @media(max-width:700px){.mcp-available-row{grid-template-columns:22px 18px minmax(0,1fr);gap:5px;padding:9px 8px}.mcp-available-row .mcp-row-meta{grid-column:3;grid-row:2;justify-items:start;text-align:left}.mcp-available-toolbar>label{margin-left:0}}
+
+/* Clear valid/invalid drag feedback without shifting a day or its rows. */
+.mcp-grip svg{pointer-events:none}
+.mcp-grip{user-select:none;-webkit-user-select:none}
+.mcp-day.mcp-past .mcp-day-head{background:#ebebeb;color:#6b716e}
+.mcp-past-label,.mcp-drop-feedback{display:inline-block;font-size:11px;line-height:1.3;font-weight:600;white-space:nowrap}
+.mcp-past-label{color:#737973}
+.mcp-day.mcp-drop{outline:2px solid #24654c;outline-offset:-2px;background:#eff9f1;animation:mcp-drop-pulse 1.15s ease-in-out infinite}
+.mcp-day.mcp-drop .mcp-day-head{background:#d5ecda;color:#245740}
+.mcp-day.mcp-drop .mcp-drop-feedback{padding:3px 8px;border-radius:5px;color:#fff;background:#24654c}
+.mcp-day.mcp-drop-blocked{outline:2px dashed #b98267;outline-offset:-2px}
+.mcp-day.mcp-drop-blocked .mcp-day-head{background:#f4eae3;color:#784e38}
+.mcp-day.mcp-drop-blocked .mcp-drop-feedback{color:#784e38}
+@keyframes mcp-drop-pulse{0%,100%{outline-color:#24654c}50%{outline-color:#8bc4a0}}
+@media(prefers-reduced-motion:reduce){.mcp-day.mcp-drop{animation:none}}
+@media(max-width:700px){.mcp-past-label,.mcp-drop-feedback{white-space:normal;font-size:10px}.mcp-day-head{flex-wrap:wrap}}

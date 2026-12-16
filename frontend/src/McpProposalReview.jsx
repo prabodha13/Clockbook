@@ -3,6 +3,7 @@ import {ArrowLeft,Calendar,ChevronDown,ChevronLeft,ChevronRight,GripVertical,Ref
 import {api,getToken} from './api.js';
 import {mondayOf,shiftDay,weekDays,relativeWeekLabel} from './workweekDates.js';
 import {flattenDrafts,expandSelection,affectedProposals,selectionItems,karbonCloseRequest,availableWorkGroups,packAvailableMoves,returnedAvailableKeys} from './mcpProposalDrafts.js';
+import {canDropOnDay,dayFromTarget,createDragScroller} from './mcpDragScroll.js';
 import './mcpProposalReview.css';
 
 const CODE=/^mcp_[a-f0-9]{32}$/;
@@ -48,6 +49,8 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
   const [busy,setBusy]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[over,setOver]=useState('');
   const [reference,setReference]=useState('');
   const [availableSelection,setAvailableSelection]=useState([]);
+  const [dragKind,setDragKind]=useState('');
+  const listRef=useRef(null),scroller=useRef(null);
   const [loaded,setLoaded]=useState(false),[refreshing,setRefreshing]=useState(true);
   const lock=useRef(false),live=useRef(true),drag=useRef([]),availableDrag=useRef([]),session=useRef(getToken());
   const valid=()=>live.current&&session.current===getToken();
@@ -182,15 +185,46 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
       if(problem)throw Error(problem);
     });
   }
-  function startDrag(e,row){if(busy){e.preventDefault();return;}availableDrag.current=[];drag.current=expandSelection(rows,selected.includes(row.key)?selected:[row.key]);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','clockbook-draft');}
+  function resetDrag(){drag.current=[];availableDrag.current=[];setOver('');setDragKind('');}
+  useEffect(()=>{
+    const controller=createDragScroller({getList:()=>listRef.current,onHover:setOver,onCancel:resetDrag});
+    scroller.current=controller;
+    return()=>{controller.dispose();scroller.current=null;};
+  },[]);
+  function startDrag(e,row){
+    if(busy||!loaded){e.preventDefault();return;}
+    availableDrag.current=[];drag.current=expandSelection(rows,selected.includes(row.key)?selected:[row.key]);
+    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','clockbook-draft');
+    setDragKind('draft');scroller.current?.start();
+  }
   function startAvailableDrag(e,group){
     if(busy||!loaded||group.reason){e.preventDefault();return;}
     drag.current=[];availableDrag.current=availableSelection.includes(group.key)?selectedAvailable.map(g=>g.key):[group.key];
     e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','clockbook-existing-work');
+    setDragKind('existing');scroller.current?.start();
   }
-  function endDrag(){drag.current=[];availableDrag.current=[];setOver('');}
-  function drop(e,day){e.preventDefault();const keys=drag.current,existingKeys=availableDrag.current;endDrag();if(keys.length)move(keys,day);else if(existingKeys.length)stageAvailable(existingKeys,day);}
-  const dropProps=day=>({onDragOver:e=>{if(!busy&&(drag.current.length||(day!==AVAILABLE&&availableDrag.current.length))&&(day===AVAILABLE||day>=today)){e.preventDefault();e.dataTransfer.dropEffect='move';setOver(day);}},onDragLeave:e=>{if(!e.currentTarget.contains(e.relatedTarget))setOver('');},onDrop:e=>drop(e,day)});
+  function endDrag(){scroller.current?.stop();resetDrag();}
+  const currentDragKind=()=>drag.current.length?'draft':availableDrag.current.length?'existing':'';
+  function onListDragOver(e){
+    const kind=currentDragKind();
+    if(!kind||busy)return;
+    // Past dates and gaps are not valid destinations, but still permit the
+    // internal drag to pass through and scroll towards future days.
+    e.preventDefault();
+    const day=dayFromTarget(listRef.current,e.target);
+    e.dataTransfer.dropEffect=canDropOnDay(day,today,kind)?'move':'none';
+    scroller.current?.track(e.clientX,e.clientY);
+  }
+  function onListDrop(e){
+    const kind=currentDragKind();
+    if(!kind)return;
+    e.preventDefault();
+    const day=dayFromTarget(listRef.current,document.elementFromPoint(e.clientX,e.clientY)),keys=drag.current,existingKeys=availableDrag.current;
+    const allowed=canDropOnDay(day,today,kind);
+    endDrag();
+    if(busy||!allowed)return;
+    if(keys.length)move(keys,day);else if(existingKeys.length)stageAvailable(existingKeys,day);
+  }
   function keyboardMove(e,row){if(!['ArrowUp','ArrowDown'].includes(e.key)||!e.altKey||busy)return;e.preventDefault();
     const destinations=[AVAILABLE,...shownDays.filter(d=>d>=today)];const at=destinations.indexOf(row.planned_date||AVAILABLE);
     const target=destinations[Math.max(0,Math.min(destinations.length-1,at+(e.key==='ArrowUp'?-1:1)))];
@@ -219,10 +253,13 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
     const visible=items.filter(matches),ids=visible.map(r=>r.key),confirmed=existing.filter(t=>!plannedMoveIds.has(t.id)&&(t.execution_date||null)===(day||null));
     const context=day?confirmed:confirmed.filter(t=>t.status!=='todo');
     const allChecked=ids.length>0&&ids.every(k=>selected.includes(k));
-    return <section key={key} className={`mcp-day ${over===key?'mcp-drop':''} ${day===today?'mcp-today':''} ${!day?'mcp-available':''}`} {...(enabled?dropProps(key):{})}>
+    const hovered=!!dragKind&&over===key,allowed=canDropOnDay(key,today,dragKind);
+    return <section key={key} data-mcp-day={key} className={`mcp-day ${hovered?(allowed?'mcp-drop':'mcp-drop-blocked'):''} ${!enabled?'mcp-past':''} ${day===today?'mcp-today':''} ${!day?'mcp-available':''}`}>
       <header className="mcp-day-head">
         <input type="checkbox" aria-label={`Select all drafts for ${dateLabel(day)}`} disabled={busy||!ids.length} checked={allChecked} ref={el=>{if(el)el.indeterminate=ids.some(k=>selected.includes(k))&&!allChecked;}} onChange={()=>changeSelection(ids)}/>
         <button type="button" className="mcp-day-toggle" aria-expanded={!collapsed[key]} onClick={()=>setCollapsed(p=>({...p,[key]:!p[key]}))}><ChevronDown className={collapsed[key]?'mcp-folded':''} size={18}/><strong>{dateLabel(day)}</strong>{day===today&&<small>Today</small>}</button>
+        {hovered&&<span className="mcp-drop-feedback">{allowed?'Release to plan here':!enabled?'Past date · choose today or later':'Choose a day'}</span>}
+        {!enabled&&!hovered&&<span className="mcp-past-label">Past date · cannot drop</span>}
         <small>{items.length} proposed · {confirmed.length} existing</small>
       </header>
       {!collapsed[key]&&<>
@@ -248,8 +285,8 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
     {otherCount>0&&<div className="mcp-other-weeks"><small>{otherCount} proposed task(s) on other weeks.</small>{datedWeeks.filter(d=>d!==week&&(!following||d!==shiftDay(week,7))).map(d=><button key={d} className="cb-btn cb-btn-sm" onClick={()=>setWeek(d)}>{dateLabel(d,{day:'numeric',month:'short'})}</button>)}</div>}
     <div className="mcp-bulk-bar"><label><input type="checkbox" checked={visibleKeys.length>0&&visibleKeys.every(k=>selected.includes(k))} disabled={busy||!visibleKeys.length} onChange={()=>changeSelection(visibleKeys)}/> Select visible</label>{firstLoad?<div className="cb-skeleton-bar mcp-skeleton-bulk" aria-hidden="true"/>:<strong>{selectedRows.length} selected · {rows.length} proposed</strong>}<button className="cb-btn cb-btn-sm" disabled={busy||!rows.length} onClick={()=>changeSelection(rows.map(r=>r.key))}>Select all</button>{selectedRows.length>0&&<><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setSelected([])}>Clear</button><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>remove(selected)}>Remove selected</button>{canClose&&selectedRows.every(r=>r.karbon_work_id)&&<button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>closeKarbon(selected)}>Close in Karbon</button>}<button className="cb-btn cb-btn-primary" disabled={busy} onClick={()=>approve(selected)}>Approve selected</button></>}<button className="cb-btn cb-btn-primary mcp-approve-all" disabled={busy||!rows.length} onClick={()=>approve(rows.map(r=>r.key))}>Approve all weeks</button></div>
     {error&&<p role="alert" className="mcp-proposal-error">{error}</p>}{message&&<p role="status" className="mcp-proposal-success">{message}</p>}
-    <div className="mcp-day-list" aria-busy={refreshing}>{loaded&&!rows.length&&<p className="cb-hint">No pending proposals. Drag available work into a day or ask Claude to draft your work.</p>}{renderDay(null)}{days.map(renderDay)}{following&&<><h3 className="mcp-week-heading">{relativeWeekLabel(shiftDay(week,7),today)} · {dateLabel(followingDays[0],{day:'numeric',month:'short'})} – {dateLabel(followingDays[6],{day:'numeric',month:'short'})}</h3>{followingDays.map(renderDay)}</>}</div>
+    <div ref={listRef} className="mcp-day-list" aria-busy={refreshing} onDragOver={onListDragOver} onDrop={onListDrop}>{loaded&&!rows.length&&<p className="cb-hint">No pending proposals. Drag available work into a day or ask Claude to draft your work.</p>}{renderDay(null)}{days.map(renderDay)}{following&&<><h3 className="mcp-week-heading">{relativeWeekLabel(shiftDay(week,7),today)} · {dateLabel(followingDays[0],{day:'numeric',month:'short'})} – {dateLabel(followingDays[6],{day:'numeric',month:'short'})}</h3>{followingDays.map(renderDay)}</>}</div>
     <details className="mcp-proposal-manual"><summary>Look up a proposal by reference</summary><form onSubmit={e=>{e.preventDefault();run(async()=>{const p=await api.getMcpProposal(reference.trim());assertLive();if(p.status==='executed')setMessage(`Proposal executed: ${p.results.length} task(s).`);else if(p.status==='expired')setMessage('Proposal expired. Ask Claude to prepare a new one.');else {const d=p.items.find(i=>i.planned_date)?.planned_date;if(d)setWeek(mondayOf(d));setMessage('Pending proposal loaded in the list.');}});}}><input className="cb-input" aria-label="Proposal reference" value={reference} onChange={e=>setReference(e.target.value)} placeholder="mcp_..." maxLength={36}/><button className="cb-btn" disabled={busy||!CODE.test(reference.trim())}>Check reference</button></form></details>
-    <p className="cb-hint">Drag proposed or existing available work by its handle. Linked groups stay together. Approving rechecks the final dates, permissions and work. Show the following week to drag across weeks. Existing dated work is shown for context; only approved draft changes are applied.</p>
+    <p className="cb-hint">Drag proposed or existing available work by its handle. Linked groups stay together. Approving rechecks the final dates, permissions and work. Past dates cannot receive drops. Drag into the upper or lower part of the list to scroll; show the following week to plan across weeks. Existing dated work is shown for context; only approved draft changes are applied.</p>
   </div>;
 }
