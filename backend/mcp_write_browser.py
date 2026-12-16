@@ -1,7 +1,7 @@
 """Normal ClockBook browser-only review and confirmation; never registered as MCP tools."""
 import os
 from fastapi import Depends, HTTPException, Response
-from mcp_write_contracts import ProposalId, BrowserApproval
+from mcp_write_contracts import ProposalId, BrowserApproval, BrowserDraftEdit
 
 
 def proposal_access_available(db,member):
@@ -42,11 +42,11 @@ def register(app,core):
             raise unavailable() from None
 
     @app.get('/api/mcp/proposals/pending',include_in_schema=False)
-    def list_pending(response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+    def list_pending(response:Response,details:bool=False,member=Depends(core.get_current_member),db=Depends(core.get_db)):
         response.headers['Cache-Control']='no-store'
         from mcp_write_service import pending_proposals
         try:
-            return pending_proposals(db,member)
+            return pending_proposals(db,member,details=details)
         except Exception:
             db.rollback()
             raise unavailable() from None
@@ -60,3 +60,18 @@ def register(app,core):
     def approve_proposal(proposal_id:ProposalId,payload:BrowserApproval,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
         response.headers['Cache-Control']='no-store'
         return handle(db,member,'approve',proposal_id,payload)
+
+
+    @app.post('/api/mcp/proposals/{proposal_id}/draft',include_in_schema=False)
+    def edit_proposal(proposal_id:ProposalId,payload:BrowserDraftEdit,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        response.headers['Cache-Control']='no-store'
+        from mcp_write_service import edit_draft, audit
+        try:
+            return edit_draft(core,db,member,proposal_id,payload)
+        except Exception:
+            db.rollback()
+            try:
+                audit(db,member,'mcp_proposal_edit','rejected',proposal_id);db.commit()
+            except Exception:
+                db.rollback()
+            raise unavailable() from None

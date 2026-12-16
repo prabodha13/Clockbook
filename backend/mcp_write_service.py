@@ -4,13 +4,14 @@ import hmac
 import json
 import os
 import time
+import uuid
 from datetime import datetime, timezone
 from pydantic import ValidationError
 
 import models as m
 from mcp_phase1_policy import ENABLE_KEY, EPOCH_KEY, setting, lock_workspace, revision, member_grants
-from mcp_write_contracts import WRITE_CONTRACTS, ProposalResult, ProposalItem, ResultItem
-from mcp_write_actions import (Rejected, require, work_keys, read_work, live_work, build, execute, own_task, reads)
+from mcp_write_contracts import WRITE_CONTRACTS, ProposalResult, ProposalItem, ResultItem, CreateProposal
+from mcp_write_actions import (Rejected, require, work_keys, read_work, live_work, build, execute, own_task, reads, move_context)
 
 
 PROPOSAL_TTL_SECONDS = 2 * 60 * 60
@@ -190,8 +191,120 @@ def receipt(db,member,identifier):
     return response
 
 
-def pending_proposals(db, member):
-    """Browser-only, bounded discovery. Never expose another identity's drafts or approval digests."""
+def draft_groups(db,member,row):
+    """Stable indices for inseparable linked imports/reschedules in a draft."""
+    payload=payload_for(row)
+    moves=move_context(db,member,payload) if not isinstance(payload,CreateProposal) else {}
+    groups={}
+    labels=[]
+    for i,item in enumerate(row.preview):
+        group=moves.get(item.get('task_id'),{})
+        key=('karbon',item['karbon_work_id']) if item.get('karbon_work_id') else (
+            ('planner',group['planner_work_id']) if group.get('planner_work_id') else ('row',i))
+        labels.append(groups.setdefault(key,i))
+    return labels
+
+
+def browser_detail(db, member, row, result):
+    return dict(result,digest=row.digest,groups=draft_groups(db,member,row)
+                if result['status']=='awaiting_confirmation' else [])
+
+
+def revised_payload(row, items, *, split=False):
+    payload=payload_for(row)
+    field='tasks' if isinstance(payload,CreateProposal) else 'moves'
+    date_field='planned_date' if field=='tasks' else 'new_planned_date'
+    old=row.payload[field]
+    chosen={i.index:i.planned_date for i in items}
+    require(all(0<=i<len(old) for i in chosen))
+    rows=[]
+    preview=[]
+    changed=False
+    for index in sorted(chosen):
+        raw=dict(old[index])
+        changed |= raw[date_field]!=chosen[index]
+        raw[date_field]=chosen[index]
+        rows.append(raw)
+        preview.append(row.preview[index])
+    require(not split or not changed)
+    if not rows:return None,[],False
+    data=dict(row.payload,**{field:rows})
+    return WRITE_CONTRACTS[row.kind][0].model_validate(data),preview,changed
+
+
+def edit_draft(core,db,member,identifier,edit):
+    """Change only pending draft metadata. Approval remains a separate action.
+
+    A split preserves unselected work and the original expiry. The original
+    idempotency request hash is never reset by a browser edit.
+    """
+    browser_session(db,member)
+    row=lookup(db,member,identifier)
+    member=check_row(db,member,row)
+    require(row.state=='pending' and now()<row.expires_at and hmac.compare_digest(row.digest,edit.digest))
+    # Date edits need the normal business validator. Fetch proposed Karbon
+    # context outside transaction locks, since its quota accounting can commit.
+    candidate,_,changed=revised_payload(row,edit.items,split=edit.action=='split')
+    works=read_work(db,member,work_keys(db,member,candidate)) if changed else {}
+    core._enforce_rate_limit(db,f'mcp-draft-edit:{member.tenant_id}:{member.id}',60,60)
+    member,_,rev=active_grant(db,member,key=row.grant_key,issued=row.token_issued_at,lock=True)
+    browser_session(db,member,lock=True)
+    row=lookup(db,member,identifier,lock=True)
+    member=check_row(db,member,row)
+    require(row.state=='pending' and now()<row.expires_at and row.policy_revision==rev and hmac.compare_digest(row.digest,edit.digest))
+    # The prior digest binds indices, current dates and all original business fields.
+    labels=draft_groups(db,member,row)
+    selection={i.index:i.planned_date for i in edit.items}
+    for label in set(labels):
+        indexes=[i for i,g in enumerate(labels) if g==label]
+        included=[i for i in indexes if i in selection]
+        require(not included or len(included)==len(indexes))
+        require(len({selection[i] for i in included})<=1)
+    candidate,preview,changed=revised_payload(row,edit.items,split=edit.action=='split')
+    if changed:
+        require(work_keys(db,member,candidate)==set(works))
+        preview=build(core,db,member,candidate,works).projection()
+    if edit.action=='split':
+        require(candidate is not None and len(selection)<len(labels))
+        count=db.query(m.McpActionProposal).filter_by(tenant_id=member.tenant_id,member_id=member.id,state='pending').filter(m.McpActionProposal.expires_at>now()).count()
+        # One bounded browser-only split slot allows selected approval even
+        # when all ten MCP draft slots are occupied. Failed splits stay visible.
+        require(count<11)
+        from mcp_write_contracts import DraftItemSelection
+        remainder=[DraftItemSelection(index=i,planned_date=item['planned_date']) for i,item in enumerate(row.preview) if i not in selection]
+        other,other_preview,_=revised_payload(row,remainder)
+        req=candidate.model_dump(mode='json')
+        req['request_id']='browser_split_'+uuid.uuid4().hex
+        child=m.McpActionProposal(tenant_id=row.tenant_id,member_id=row.member_id,user_id=row.user_id,
+            request_id=req['request_id'],request_hash=digest({'kind':row.kind,'payload':req}),grant_key=row.grant_key,
+            policy_revision=row.policy_revision,token_issued_at=row.token_issued_at,kind=row.kind,payload=req,preview=preview,
+            digest=binding_digest(row.kind,req,preview,row.policy_revision),state='pending',created_at=row.created_at,expires_at=row.expires_at,result=[])
+        db.add(child)
+        row.payload=other.model_dump(mode='json')
+        row.preview=other_preview
+        row.digest=binding_digest(row.kind,row.payload,row.preview,row.policy_revision)
+        db.flush()
+        response={'proposal':browser_detail(db,member,row,output(db,member,row)),
+                  'split':browser_detail(db,member,child,output(db,member,child))}
+        audit(db,member,'mcp_proposal_split','success',row.id)
+        audit(db,member,'mcp_proposal_split','success',child.id)
+    elif candidate is None:
+        row.state='discarded'
+        response={'proposal':None,'split':None}
+        audit(db,member,'mcp_proposal_discard','success',row.id)
+    else:
+        row.payload=candidate.model_dump(mode='json')
+        row.preview=preview
+        row.digest=binding_digest(row.kind,row.payload,row.preview,row.policy_revision)
+        response={'proposal':browser_detail(db,member,row,output(db,member,row)),'split':None}
+        audit(db,member,'mcp_proposal_edit','success',row.id)
+    require(now()<row.expires_at)
+    db.commit()
+    return response
+
+
+def pending_proposals(db, member, *, details=False):
+    """Browser-only, bounded discovery; detailed mode returns only the actor's digest-bound drafts."""
     browser_session(db,member)
     member,key,rev=active_grant(db,member)
     rows=(db.query(m.McpActionProposal)
@@ -199,7 +312,7 @@ def pending_proposals(db, member):
                      grant_key=key,policy_revision=rev,state='pending')
           .filter(m.McpActionProposal.expires_at>now())
           .order_by(m.McpActionProposal.created_at.desc(),m.McpActionProposal.id.desc())
-          .limit(10).populate_existing().all())
+          .limit(11).populate_existing().all())
     proposals=[]
     for row in rows:
         try:
@@ -208,6 +321,9 @@ def pending_proposals(db, member):
             if result['status']!='awaiting_confirmation' or not result['items']:
                 continue
             first=result['items'][0]
+            if details:
+                proposals.append(browser_detail(db,actual,row,result))
+                continue
             proposals.append({'proposal_id':result['proposal_id'],'created_at':row.created_at,
                               'expires_at':result['expires_at'],'operation':first['operation'],
                               'name':first['name'],'client_name':first['client_name'],
@@ -219,15 +335,17 @@ def pending_proposals(db, member):
     browser_session(db,member)
     _,current_key,current_rev=active_grant(db,member)
     require(current_key==key and current_rev==rev)
-    return {'proposals':proposals}
+    response={'proposals':proposals}
+    if details:
+        response['can_close_karbon']=bool(reads.karbon_planning.write_allowed(reads.core,db,member,'allow_status_changes')) if any(i.get('karbon_work_id') for p in proposals for i in p['items']) else False
+    return response
 
 
 def review(db,member,identifier):
     browser_session(db,member)
     row=lookup(db,member,identifier)
     member=check_row(db,member,row)
-    response=output(db,member,row)
-    response['digest']=row.digest
+    response=browser_detail(db,member,row,output(db,member,row))
     audit(db,member,'mcp_proposal_review','success',row.id);db.commit()
     return response
 

@@ -149,6 +149,27 @@ class BrowserApproval(Closed):
     confirm_late: bool = False
 
 
+# Browser-only draft editing; never advertised as a model tool. Indices refer
+# to the reviewed, digest-bound immutable preview, not user-supplied task data.
+class DraftItemSelection(Closed):
+    index: int = Field(ge=0, le=9)
+    planned_date: Day | None
+
+
+class BrowserDraftEdit(Closed):
+    digest: Digest
+    action: Literal['edit', 'split']
+    items: list[DraftItemSelection] = Field(max_length=10)
+
+    @model_validator(mode='after')
+    def unique(self):
+        if len({item.index for item in self.items}) != len(self.items):
+            raise ValueError('Duplicate draft selection')
+        if self.action == 'split' and not self.items:
+            raise ValueError('Select work to approve')
+        return self
+
+
 WRITE_CONTRACTS = {
     'prepare_task_creation': (CreateProposal, ProposalResult),
     'prepare_work_plan': (PlanProposal, ProposalResult),
