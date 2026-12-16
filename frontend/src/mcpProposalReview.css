@@ -50,3 +50,15 @@
 .mcp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(prefers-reduced-motion:reduce){.mcp-review-page .cb-skeleton-bar,.mcp-refresh-spin{animation:none}}
 @media(max-width:700px){.mcp-skeleton-count{width:48px}.mcp-skeleton-date{font-size:13px}}
+
+/* Existing backlog rows are a drag source, not approved work or new tasks. */
+.mcp-available-existing{border-top:1px solid var(--line,#dbe2dd)}
+.mcp-available-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:9px 12px;background:rgba(120,130,125,.045);font-size:12px}
+.mcp-available-toolbar>label{display:flex;align-items:center;gap:5px;margin-left:auto}
+.mcp-available-toolbar small{color:var(--ink-soft,#64746b)}
+.mcp-available-row{display:grid;grid-template-columns:24px 20px minmax(0,1fr) minmax(110px,auto);align-items:start;gap:8px;padding:11px 12px;border-top:1px solid var(--line,#dbe2dd)}
+.mcp-available-row.mcp-selected{background:rgba(36,101,76,.075)}
+.mcp-available-row>input{margin-top:5px;accent-color:#24654c}
+.mcp-available-row .mcp-row-details ul{padding-left:18px;margin:6px 0 0}
+.mcp-existing-blocked{font-style:italic}
+@media(max-width:700px){.mcp-available-row{grid-template-columns:22px 18px minmax(0,1fr);gap:5px;padding:9px 8px}.mcp-available-row .mcp-row-meta{grid-column:3;grid-row:2;justify-items:start;text-align:left}.mcp-available-toolbar>label{margin-left:0}}

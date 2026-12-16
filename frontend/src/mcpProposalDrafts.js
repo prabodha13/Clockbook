@@ -28,3 +28,60 @@ export function karbonCloseRequest(fresh,key){
   return {work_key:key,status:'Completed',expected_status:row.status,
     expected_secondary:row.secondary_status??null,secondary_status:null,confirm_clear_secondary:true};
 }
+
+// The normal Planner's queued backlog remains the source of existing work.
+// Only actual work-item links may group rows; names/periods are not identities.
+// This is a presentation aid, not authorization: the draft endpoint rechecks
+// ownership, every queued sibling, status, linked Karbon work and dates.
+const excludedExistingType=t=>['helping/training','helping','learning & development','non-billable: colleague meeting'].includes(String(t.task_type||'').trim().toLowerCase());
+const isEligibleExisting=t=>t.status==='todo'&&!t.submitted_at&&!t.submitted_by_id&&!t.segments?.some(s=>!s.end)&&!t.helped_member_id&&!t.source_calendar_event_id&&!excludedExistingType(t);
+export function availableWorkGroups(tasks,index,ownerId,drafts,groupingReady=true){
+  const queued=new Map(tasks.filter(t=>t.owner_id===ownerId&&t.status==='todo').map(t=>[t.id,t]));
+  const pending=new Set(drafts.filter(r=>r.operation==='move').map(r=>r.task_id));
+  const found=new Map();
+  for(const t of queued.values()){
+    if(t.execution_date||pending.has(t.id))continue;
+    const parent=index.get(t.id), validParent=parent?.clientId===t.client_id?parent:null;
+    const key=validParent?'work:'+validParent.id:'task:'+t.id;
+    if(found.has(key))continue;
+    const members=validParent?[...new Map([t,...validParent.links.map(l=>queued.get(l.id)).filter(Boolean)].map(x=>[x.id,x])).values()]:[t];
+    const available=members.filter(x=>!x.execution_date&&!pending.has(x.id));
+    if(!available.length)continue;
+    // A partial/ambiguous relationship must not be treated as standalone.
+    let reason='';
+    if(!groupingReady)reason='Loading Planner work links';
+    else if(index.has(t.id)&&!validParent)reason='Unverified work link. Use My work.';
+    else if(validParent&&(validParent.links.some(l=>l.status==='todo'&&!queued.has(l.id))||members.some(x=>x.client_id!==t.client_id||index.get(x.id)?.id!==validParent.id)))reason='Incomplete work group. Use My work.';
+    else if(members.some(x=>pending.has(x.id)))reason='Linked work already has a pending draft.';
+    else if(members.some(x=>!isEligibleExisting(x)))reason='Not eligible for proposal planning. Use My work.';
+    else if(members.length>10)reason='More than ten linked tasks. Use My work.';
+    found.set(key,{key,parent:validParent,clientName:t.client_name,name:validParent?.name||t.name,members,available,
+      scheduled:members.filter(x=>x.execution_date),deadline:validParent?.dueDate||null,reason});
+  }
+  return [...found.values()].sort((a,b)=>(a.clientName||'').localeCompare(b.clientName||'')||(a.name||'').localeCompare(b.name||'')||a.key.localeCompare(b.key));
+}
+
+// Never split a linked group across proposals. Bulk drag packs up to ten
+// individual tasks per server proposal, using their exact original dates.
+export function packAvailableMoves(groups,keys,day){
+  const chosen=new Set(keys), selected=groups.filter(g=>chosen.has(g.key));
+  if(!day||selected.length!==chosen.size||selected.some(g=>g.reason||!g.members.length||g.members.length>10))return [];
+  const batches=[], ids=new Set();
+  let batch=[];
+  for(const g of selected){
+    if(g.members.some(t=>ids.has(t.id)))return [];
+    if(batch.length+g.members.length>10){batches.push(batch);batch=[];}
+    for(const t of g.members){ids.add(t.id);batch.push({task_id:t.id,expected_planned_date:t.execution_date||null,new_planned_date:day});}
+  }
+  if(batch.length)batches.push(batch);
+  return batches;
+}
+
+// Returning a draft of originally unplanned work to Available work cancels
+// that move rather than creating a no-op approval or hiding the original task.
+export function returnedAvailableKeys(rows,keys,destination){
+  if(destination!=='available')return new Set();
+  const chosen=new Set(expandSelection(rows,keys)), groups=new Map();
+  for(const row of rows){if(chosen.has(row.key)){if(!groups.has(row.group))groups.set(row.group,[]);groups.get(row.group).push(row);}}
+  return new Set([...groups.values()].filter(g=>g.every(r=>r.operation==='move'&&!r.previous_planned_date)).flatMap(g=>g.map(r=>r.key)));
+}
