@@ -13,3 +13,17 @@ assert.match(review,/onDragStart=\{e=>startDrag\(e,row\)\}/);
 assert.match(review,/onDrop:e=>drop\(e,day\)/);
 assert.match(css,/\.mcp-proposal-count\{[^}]*width:24px/);
 console.log('PASS: dedicated authorized list, stable count, drag/drop wiring');
+// Both weeks share one scrollable vertical list; neither days nor headings may shrink.
+assert.match(css,/\.mcp-day-list\{[^}]*display:flex;flex-direction:column;[^}]*min-height:120px;overflow:auto/);
+assert.match(css,/\.mcp-day-list > \*\{flex:none\}/);
+assert.match(css,/\.mcp-review-page > :not\(\.mcp-day-list\)\{flex:none\}/);
+console.log('PASS: scrollable proposal list with non-shrinking days and headings');
+// Initial loading uses skeletons; subsequent refreshes leave the existing list mounted.
+assert.match(review,/const firstLoad=busy&&!loaded/);
+assert.match(review,/firstLoad\?skeletonLane\(day\):lane/);
+assert.match(review,/loaded&&!rows.length&&<p className="cb-hint">No pending proposals/);
+assert.match(review,/setSelected\(\[\]\);setLoaded\(true\)/);
+assert.match(review,/className=\{refreshing\?"mcp-refresh-spin":undefined\}/);
+assert.doesNotMatch(review,/busy&&!rows.length\?<p/);
+assert.match(css,/prefers-reduced-motion:reduce/);
+console.log('PASS: initial shimmer, in-place refresh and reduced-motion support');
