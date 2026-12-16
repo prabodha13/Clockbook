@@ -544,6 +544,24 @@ def test_browser_backlog_draft_then_approve_original_task(writes):
         assert db.query(m.AuditEvent).filter_by(tenant_id=s.tenant,action='mcp_proposal_browser_prepare',entity_id=first['proposal_id']).count()==2
 
 
+def test_browser_replan_previously_approved_task_and_return_to_available(writes):
+    s=writes
+    first=get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]))
+    assert get_ok(s.approval(first['proposal_id']))['results']==[{'task_id':s.available,'planned_date':s.dest}]
+    newdate=(datetime.fromisoformat(s.dest)+timedelta(days=7)).date().isoformat()
+    before=db_snapshot(s)
+    second=get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':s.dest,'new_planned_date':newdate}]))
+    assert db_snapshot(s)==before
+    assert get_ok(s.approval(second['proposal_id']))['results']==[{'task_id':s.available,'planned_date':newdate}]
+    before=db_snapshot(s)
+    unplan=get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':newdate,'new_planned_date':None}]))
+    assert db_snapshot(s)==before
+    assert get_ok(s.approval(unplan['proposal_id']))['results']==[{'task_id':s.available,'planned_date':None}]
+    with SessionLocal() as db:
+        task=db.get(m.TaskInstance,s.available)
+        assert task.execution_date is None and task.plan_for_later and task.status=='todo'
+
+
 def test_browser_draft_discard_leaves_original_available(writes):
     s=writes;before=db_snapshot(s)
     p=get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]))
