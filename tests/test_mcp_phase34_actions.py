@@ -413,3 +413,109 @@ def test_planner_integration_status_prefetches_only_authorised_mcp_capability(wr
     assert status()['mcp_proposals_available'] is False
     monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
     assert status()['mcp_proposals_available'] is False
+
+
+def edit_browser(s,p,items,action='edit',headers=None,digest=None):
+    return s.browser.post('/api/mcp/proposals/'+p['proposal_id']+'/draft',
+        headers=headers or s.browser_headers,json={'digest':digest or p['digest'],'action':action,'items':items})
+
+
+def draft_item(index,day):
+    return {'index':index,'planned_date':day}
+
+
+def test_draft_date_edit_removal_and_stale_digest(writes):
+    s=writes;before=db_snapshot(s)
+    p=get_ok(s.prep([s.ordinary(), s.ordinary(name='Second draft')], 'editable_draft_123'))
+    original=get_ok(s.review(p['proposal_id']))
+    detailed=get_ok(s.browser.get('/api/mcp/proposals/pending?details=true',headers=s.browser_headers))
+    assert detailed['proposals'][0]['groups']==[0,1]
+    newdate=(datetime.fromisoformat(s.dest)+timedelta(days=7)).date().isoformat()
+    changed=get_ok(edit_browser(s,original,[draft_item(0,newdate),draft_item(1,None)]))['proposal']
+    assert changed['expires_at']==p['expires_at'] and changed['digest']!=original['digest']
+    assert [i['planned_date'] for i in changed['items']]==[newdate,None]
+    assert db_snapshot(s)==before
+    assert edit_browser(s,original,[draft_item(0,None)]).status_code==409
+    assert s.approval(p['proposal_id'],digest=original['digest']).status_code==409
+    assert edit_browser(s,changed,[draft_item(0,'2000-01-01')]).status_code==409
+    kept=get_ok(edit_browser(s,changed,[draft_item(1,None)]))['proposal']
+    assert [x['name'] for x in kept['items']]==['Second draft']
+    assert db_snapshot(s)==before
+    done=get_ok(s.approval(p['proposal_id']))
+    assert len(done['results'])==1 and done['results'][0]['planned_date'] is None
+
+
+def test_partial_approval_split_preserves_other_draft_and_expiry(writes):
+    s=writes;before=db_snapshot(s)
+    p=get_ok(s.prep([s.ordinary(),s.ordinary(name='Keep pending')]))
+    r=get_ok(s.review(p['proposal_id']))
+    split=get_ok(edit_browser(s,r,[draft_item(0,s.dest)],'split'))
+    child,remaining=split['split'],split['proposal']
+    assert child['proposal_id']!=remaining['proposal_id']
+    assert remaining['proposal_id']==p['proposal_id']
+    assert child['expires_at']==remaining['expires_at']==p['expires_at']
+    assert child['items'][0]['name']=='Review new invoices'
+    assert remaining['items'][0]['name']=='Keep pending'
+    assert db_snapshot(s)==before
+    done=get_ok(s.approval(child['proposal_id']))
+    assert len(done['results'])==1
+    pending_now=get_ok(pending(s))['proposals']
+    assert [x['proposal_id'] for x in pending_now]==[remaining['proposal_id']]
+    assert get_ok(s.review(remaining['proposal_id']))['items'][0]['name']=='Keep pending'
+    assert get_ok(edit_browser(s,remaining,[]))['proposal'] is None
+    assert get_ok(pending(s))=={'proposals':[]}
+
+
+def test_linked_draft_cannot_be_split_removed_or_moved_individually(writes):
+    s=writes
+    with SessionLocal() as db:
+        parent=db.get(m.PlannerWorkItem,s.parent)
+        parent.task_links=[*parent.task_links,{'task_id':s.available,'owner_id':s.actor}]
+        db.commit()
+    p=get_ok(s.call('prepare_work_plan',{'request_id':'editable_linked_group','moves':[
+        {'task_id':s.queued,'expected_planned_date':s.today.isoformat(),'new_planned_date':s.dest},
+        {'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]}))
+    r=get_ok(s.review(p['proposal_id']))
+    assert r['groups']==[0,0]
+    before=db_snapshot(s)
+    assert edit_browser(s,r,[draft_item(0,None),draft_item(1,s.dest)]).status_code==409
+    assert edit_browser(s,r,[draft_item(0,s.dest)],'split').status_code==409
+    assert edit_browser(s,r,[draft_item(0,s.dest)]).status_code==409
+    assert db_snapshot(s)==before
+    changed=get_ok(edit_browser(s,r,[draft_item(0,None),draft_item(1,None)]))['proposal']
+    assert all(i['planned_date'] is None for i in changed['items'])
+    assert db_snapshot(s)==before
+
+
+def test_discarded_draft_cannot_be_replayed_or_edited(writes):
+    s=writes;before=db_snapshot(s);request='discard_draft_123'
+    p=get_ok(s.prep([s.ordinary()],request));r=get_ok(s.review(p['proposal_id']))
+    assert edit_browser(s,r,[],headers=s.headers).status_code==401
+    assert get_ok(edit_browser(s,r,[]))=={'proposal':None,'split':None}
+    assert s.prep([s.ordinary()],request).status_code==409
+    assert edit_browser(s,r,[draft_item(0,s.dest)]).status_code==409
+    assert s.browser.post('/api/mcp/proposals/'+p['proposal_id']+'/approve',headers=s.browser_headers,json={'digest':r['digest'],'confirm':True}).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_draft_edit_rejects_revocation_expiry_and_unknown_fields(writes,monkeypatch):
+    s=writes;p=get_ok(s.prep([s.ordinary()]));r=get_ok(s.review(p['proposal_id']))
+    before=db_snapshot(s)
+    assert edit_browser(s,r,[{'index':0,'planned_date':None,'owner_id':s.other}]).status_code==422
+    monkeypatch.setattr(service,'now',lambda:p['expires_at'])
+    assert edit_browser(s,r,[]).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_browser_split_reserve_keeps_every_draft_visible(writes):
+    s=writes
+    p=get_ok(s.prep([s.ordinary(name='Select me'),s.ordinary(name='Keep me')]))
+    for i in range(9):
+        get_ok(s.prep([s.ordinary(name=f'Pending {i}')]))
+    assert len(get_ok(pending(s))['proposals'])==10
+    r=get_ok(s.review(p['proposal_id']))
+    child=get_ok(edit_browser(s,r,[draft_item(0,s.dest)],'split'))['split']
+    assert len(get_ok(pending(s))['proposals'])==11
+    assert s.prep([s.ordinary(name='Excess')]).status_code==409
+    assert get_ok(s.approval(child['proposal_id']))['status']=='executed'
+    assert len(get_ok(pending(s))['proposals'])==10
