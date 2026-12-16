@@ -2,12 +2,16 @@
 .mcp-proposal-count{display:inline-flex;align-items:center;justify-content:center;width:24px;height:20px;padding:0 2px;box-sizing:border-box;flex:0 0 24px;margin-left:6px;border-radius:10px;background:#24654c;color:#fff;font-size:11px;font-weight:600}
 .mcp-dedicated-page{min-height:0;overflow:auto}
 .mcp-review-page{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;flex:1}
+.mcp-review-page > :not(.mcp-day-list){flex:none}
 .mcp-review-page .cb-page-head{flex-wrap:wrap;margin-bottom:0}
 .mcp-review-controls,.mcp-bulk-bar,.mcp-other-weeks{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .mcp-review-controls .mcp-search{margin-left:auto;min-width:180px;max-width:320px;flex:1}
 .mcp-bulk-bar{padding:10px 12px;border:1px solid var(--line,#dbe2dd);border-radius:8px;background:var(--surface,#fff);position:sticky;top:0;z-index:3;font-size:13px}
 .mcp-bulk-bar label{display:flex;align-items:center;gap:6px}.mcp-approve-all{margin-left:auto}
-.mcp-day-list{display:grid;gap:10px;min-height:0;overflow:auto;padding:1px 2px 8px}
+/* Keep every day at its natural height. Scroll the list instead of squeezing rows
+   when a second week or expanded task details exceed the viewport. */
+.mcp-day-list{display:flex;flex-direction:column;align-items:stretch;flex:1 1 auto;gap:10px;min-height:120px;overflow:auto;padding:1px 2px 8px}
+.mcp-day-list > *{flex:none}
 .mcp-day{border:1px solid var(--line,#dbe2dd);background:var(--surface,#fff);border-radius:8px;overflow:hidden;min-width:0}
 .mcp-day-head{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#edf0f2;color:#25332c}
 .mcp-day-head>small{margin-left:auto;white-space:nowrap;font-size:12px}
@@ -32,3 +36,17 @@
 @media(max-width:700px){.mcp-review-controls .mcp-search{margin-left:0;max-width:none}.mcp-draft-row{grid-template-columns:22px 18px minmax(0,1fr) auto;padding:9px 8px;gap:5px}.mcp-row-meta{grid-column:3/4;justify-items:start;text-align:left;grid-row:2}.mcp-remove{grid-column:4;grid-row:1}.mcp-day-head{gap:6px;padding:9px 8px}.mcp-day-head>small{white-space:normal;text-align:right}.mcp-day-toggle strong{font-size:13px}.mcp-bulk-bar{position:static}.mcp-approve-all{margin-left:0}.mcp-existing>div{flex-direction:column;gap:2px}}
 .mcp-following{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
 .mcp-week-heading{font-size:14px;margin:4px 0 0;color:var(--ink-soft,#64746b)}
+
+/* Use the existing ClockBook shimmer while the first proposal list loads. */
+.mcp-skeleton-check{width:14px;height:14px;flex:none}
+.mcp-skeleton-date{font-size:15px}
+.mcp-skeleton-count{width:112px;height:10px;margin-left:auto;flex:none}
+.mcp-skeleton-bulk{width:148px;height:14px;flex:none}
+.mcp-skeleton-row{border-bottom:0;border-top:1px solid var(--line,#dbe2dd)}
+.mcp-skeleton-row .cb-skeleton-title{max-width:280px}
+.mcp-skeleton-row .cb-skeleton-meta{max-width:440px}
+.mcp-refresh-spin{animation:mcp-refresh-turn 1s linear infinite}
+@keyframes mcp-refresh-turn{to{transform:rotate(360deg)}}
+.mcp-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.mcp-review-page .cb-skeleton-bar,.mcp-refresh-spin{animation:none}}
+@media(max-width:700px){.mcp-skeleton-count{width:48px}.mcp-skeleton-date{font-size:13px}}
