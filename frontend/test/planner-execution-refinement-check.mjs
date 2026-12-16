@@ -24,6 +24,8 @@ assert.match(ui,/past\?\{\}:dropProps\(day\|\|AVAILABLE\)/);
 assert.match(ui,/Deselect all/);
 assert.match(ui,/Missed planned work/);
 assert.match(ui,/ww-task-details/);
-assert.match(ui,/deadline\(w.dueDate\)/);
+// The existing weekly UI now uses the earliest deadline across linked tasks.
+assert.match(ui,/groupDeadline\(w.items\)/);
+assert.match(ui,/earliestDeadline\(rows,dueFor\)/);
 assert.match(app,/automationTask=\{!!workIndex.get\(task.id\)\}/);
 console.log('18 Planner execution refinement assertions passed (data and source wiring)');
