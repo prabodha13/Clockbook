@@ -5,6 +5,7 @@ import json
 import os
 import time
 from datetime import datetime, timezone
+from pydantic import ValidationError
 
 import models as m
 from mcp_phase1_policy import ENABLE_KEY, EPOCH_KEY, setting, lock_workspace, revision, member_grants
@@ -179,6 +180,38 @@ def receipt(db,member,identifier):
     response=output(db,actual,row)
     audit(db,actual,'mcp_proposal_receipt','success',row.id);db.commit()
     return response
+
+
+def pending_proposals(db, member):
+    """Browser-only, bounded discovery. Never expose another identity's drafts or approval digests."""
+    browser_session(db,member)
+    member,key,rev=active_grant(db,member)
+    rows=(db.query(m.McpActionProposal)
+          .filter_by(tenant_id=member.tenant_id,member_id=member.id,user_id=member.user_id,
+                     grant_key=key,policy_revision=rev,state='pending')
+          .filter(m.McpActionProposal.expires_at>now())
+          .order_by(m.McpActionProposal.created_at.desc(),m.McpActionProposal.id.desc())
+          .limit(10).populate_existing().all())
+    proposals=[]
+    for row in rows:
+        try:
+            actual=check_row(db,member,row)
+            result=output(db,actual,row)
+            if result['status']!='awaiting_confirmation' or not result['items']:
+                continue
+            first=result['items'][0]
+            proposals.append({'proposal_id':result['proposal_id'],'created_at':row.created_at,
+                              'expires_at':result['expires_at'],'operation':first['operation'],
+                              'name':first['name'],'client_name':first['client_name'],
+                              'item_count':len(result['items'])})
+        except (Rejected,reads.Unavailable,ValidationError):
+            # Policy, ownership, scope or a malformed preview can invalidate a draft.
+            continue
+    # Recheck the current policy and live session before returning any metadata.
+    browser_session(db,member)
+    _,current_key,current_rev=active_grant(db,member)
+    require(current_key==key and current_rev==rev)
+    return {'proposals':proposals}
 
 
 def review(db,member,identifier):

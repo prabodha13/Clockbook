@@ -41,6 +41,7 @@ class Config:
     introspection_client: str
     introspection_secret: str
     gateway_secret: str
+    require_introspection_audience: bool = False
 
     @classmethod
     def from_env(cls):
@@ -48,9 +49,12 @@ class Config:
             return None
         if not os.environ.get("DATABASE_URL", "").startswith(("postgresql://", "postgres://", "postgresql+psycopg2://")):
             raise ValueError("Explicit PostgreSQL database configuration required")
+        audience_mode = os.environ.get("CLOCKBOOK_MCP_REQUIRE_INTROSPECTION_AUDIENCE", "false")
+        if audience_mode not in ("true", "false"):
+            raise ValueError("Invalid MCP audience configuration")
         config = cls(*(os.environ.get("CLOCKBOOK_MCP_" + key, "") for key in (
             "ISSUER", "RESOURCE", "OAUTH_CLIENT", "INTROSPECTION_URL", "INTROSPECTION_CLIENT",
-            "INTROSPECTION_SECRET", "GATEWAY_SECRET")))
+            "INTROSPECTION_SECRET", "GATEWAY_SECRET")), require_introspection_audience=audience_mode=="true")
         https_url(config.issuer)
         https_url(config.resource, endpoint=True)
         https_url(config.introspection_url, endpoint=True)
@@ -58,6 +62,8 @@ class Config:
                 or len(config.gateway_secret) < 43 or not config.gateway_secret.isascii()
                 or config.introspection_secret == config.gateway_secret):
             raise ValueError("Incomplete MCP configuration")
+        if config.require_introspection_audience and config.introspection_client in (config.resource, config.oauth_client):
+            raise ValueError("A dedicated introspection client is required")
         return config
 
 
@@ -74,8 +80,16 @@ def validate_claims(claims, cfg, now):
     if not isinstance(claims.get("token_type"), str) or claims["token_type"].lower() != "bearer":
         return None
     audience = claims.get("aud")
-    # Single resource audience only: no token shared with another resource.
-    if audience != cfg.resource and audience != [cfg.resource]:
+    # Strict default: one resource audience. Modern Keycloak additionally requires
+    # the dedicated confidential introspection client to be a token audience.
+    # In that explicitly configured mode ONLY the exact two audiences are allowed.
+    if cfg.require_introspection_audience:
+        expected = (cfg.resource, cfg.introspection_client)
+        if (cfg.introspection_client in (cfg.resource, cfg.oauth_client)
+                or not isinstance(audience, list) or len(audience) != 2
+                or audience not in [list(expected), list(reversed(expected))]):
+            return None
+    elif audience != cfg.resource and audience != [cfg.resource]:
         return None
     scope = claims.get("scope")
     # offline_access only authorises provider-managed refresh; it adds no MCP tools.

@@ -35,6 +35,16 @@ def register(app,core):
                 db.rollback()
             raise unavailable() from None
 
+    @app.get('/api/mcp/proposals/pending',include_in_schema=False)
+    def list_pending(response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        response.headers['Cache-Control']='no-store'
+        from mcp_write_service import pending_proposals
+        try:
+            return pending_proposals(db,member)
+        except Exception:
+            db.rollback()
+            raise unavailable() from None
+
     @app.get('/api/mcp/proposals/{proposal_id}',include_in_schema=False)
     def read_proposal(proposal_id:ProposalId,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
         response.headers['Cache-Control']='no-store'
