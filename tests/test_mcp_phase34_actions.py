@@ -519,3 +519,98 @@ def test_browser_split_reserve_keeps_every_draft_visible(writes):
     assert s.prep([s.ordinary(name='Excess')]).status_code==409
     assert get_ok(s.approval(child['proposal_id']))['status']=='executed'
     assert len(get_ok(pending(s))['proposals'])==10
+
+
+def stage_browser_plan(s,moves,request_id=None,headers=None):
+    return s.browser.post('/api/mcp/proposals/plan',headers=headers or s.browser_headers,
+                          json={'request_id':request_id or uuid.uuid4().hex,'moves':moves})
+
+
+def test_browser_backlog_draft_then_approve_original_task(writes):
+    s=writes;before=db_snapshot(s)
+    moves=[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]
+    first=get_ok(stage_browser_plan(s,moves,'browser_existing_123'))
+    assert first['status']=='awaiting_confirmation' and first['items'][0]['task_id']==s.available
+    assert first['items'][0]['operation']=='move' and first['items'][0]['previous_planned_date'] is None
+    assert get_ok(stage_browser_plan(s,moves,'browser_existing_123'))['proposal_id']==first['proposal_id']
+    assert db_snapshot(s)==before
+    assert stage_browser_plan(s,moves).status_code==409
+    assert s.call('prepare_work_plan',{'request_id':'model_duplicate_123','moves':moves}).status_code==409
+    done=get_ok(s.approval(first['proposal_id']))
+    assert done['results']==[{'task_id':s.available,'planned_date':s.dest}]
+    assert get_ok(s.approval(first['proposal_id']))==done
+    with SessionLocal() as db:
+        task=db.get(m.TaskInstance,s.available);assert task.execution_date.isoformat()==s.dest and task.status=='todo'
+        assert db.query(m.AuditEvent).filter_by(tenant_id=s.tenant,action='mcp_proposal_browser_prepare',entity_id=first['proposal_id']).count()==2
+
+
+def test_browser_draft_discard_leaves_original_available(writes):
+    s=writes;before=db_snapshot(s)
+    p=get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]))
+    reviewed=get_ok(s.review(p['proposal_id']))
+    assert get_ok(edit_browser(s,reviewed,[]))=={'proposal':None,'split':None}
+    assert db_snapshot(s)==before
+    assert get_ok(pending(s))=={'proposals':[]}
+    assert get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]))['status']=='awaiting_confirmation'
+
+
+def test_existing_model_move_prevents_duplicate_browser_draft(writes):
+    s=writes;moves=[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]
+    p=get_ok(s.call('prepare_work_plan',{'request_id':'model_plan_first_123','moves':moves}))
+    assert stage_browser_plan(s,moves).status_code==409
+    assert [r['proposal_id'] for r in get_ok(pending(s))['proposals']]==[p['proposal_id']]
+
+
+@pytest.mark.parametrize('attribute',['other_task','foreign_task','submitted','paused','bad_client_task','help_task'])
+def test_browser_draft_cannot_move_out_of_scope_or_unqueued(writes,attribute):
+    s=writes;before=db_snapshot(s)
+    moves=[{'task_id':getattr(s,attribute),'expected_planned_date':None,'new_planned_date':s.dest}]
+    assert stage_browser_plan(s,moves).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_browser_stage_requires_live_session_grant_and_closed_contract(writes,monkeypatch):
+    s=writes;before=db_snapshot(s)
+    moves=[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]
+    assert stage_browser_plan(s,moves,headers=s.headers).status_code==401
+    assert stage_browser_plan(s,moves,headers={'Authorization':'Bearer '+s.browser_token}).status_code==409
+    assert stage_browser_plan(s,[dict(moves[0],owner_id=s.other)]).status_code==422
+    assert stage_browser_plan(s,[dict(moves[0],new_planned_date='2000-01-01')]).status_code==409
+    assert stage_browser_plan(s,[dict(moves[0],expected_planned_date=s.dest)]).status_code==409
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST')
+    assert stage_browser_plan(s,moves).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_browser_stage_linked_group_and_stale_normal_planner_move(writes):
+    s=writes
+    with SessionLocal() as db:
+        par=db.get(m.PlannerWorkItem,s.parent);par.task_links=[*par.task_links,{'task_id':s.available,'owner_id':s.actor}];db.commit()
+    moves=[{'task_id':s.queued,'expected_planned_date':s.today.isoformat(),'new_planned_date':s.dest},
+           {'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]
+    assert stage_browser_plan(s,moves[:1]).status_code==409
+    assert stage_browser_plan(s,[moves[0],dict(moves[1],new_planned_date=None)]).status_code==409
+    p=get_ok(stage_browser_plan(s,moves))
+    # My Work still uses the original endpoint; an actual move invalidates the draft.
+    later=(datetime.now(timezone.utc).date()+timedelta(days=5)).isoformat()
+    good=s.browser.patch('/api/workweek',headers=s.browser_headers,json={'task_ids':[s.queued,s.available],'execution_date':later,'expected_owner_id':s.actor})
+    assert good.status_code==200,good.text
+    before=db_snapshot(s)
+    assert s.approval(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_browser_backlog_draft_reschedules_imported_karbon_work(writes):
+    s=writes
+    imported=get_ok(s.approval(get_ok(s.prep([s.imp(planned_date=None)]))['proposal_id']))
+    tid=imported['results'][0]['task_id']
+    before=db_snapshot(s)
+    p=get_ok(stage_browser_plan(s,[{'task_id':tid,'expected_planned_date':None,'new_planned_date':s.dest}]))
+    assert p['items'][0]['karbon_work_id']==s.work_new
+    assert db_snapshot(s)==before
+    done=get_ok(s.approval(p['proposal_id']))
+    assert done['results']==[{'task_id':tid,'planned_date':s.dest}]
+    with SessionLocal() as db:
+        parent=db.query(m.KarbonPlannerWork).filter_by(tenant_id=s.tenant,work_key=s.work_new).one()
+        assert {x['task_id'] for x in parent.task_links}=={tid}
+        assert db.query(m.KarbonPilotTaskMapping).filter_by(tenant_id=s.tenant,task_id=tid).count()==1
