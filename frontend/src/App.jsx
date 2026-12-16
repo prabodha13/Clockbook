@@ -13024,6 +13024,7 @@ export default function App() {
       setCurrentUser(null);
       setWorkspaces([]);
       setActiveWorkspaceId("");
+      setIntegrationStatus({ karbon_connected: false, calamari_connected: false });
       setMembers([]);
       setClients([]);
       setTemplates([]);
@@ -13063,10 +13064,10 @@ export default function App() {
     try {
       const result = await api.getIntegrationStatus();
       if (token !== getToken()) return null;
-      setIntegrationStatus({ karbon_connected: !!result?.karbon_connected, calamari_connected: !!result?.calamari_connected, karbon_planner_enabled: !!result?.karbon_planner_enabled, karbon_submit_close: !!result?.karbon_submit_close });
+      setIntegrationStatus({ loaded: true, karbon_connected: !!result?.karbon_connected, calamari_connected: !!result?.calamari_connected, karbon_planner_enabled: !!result?.karbon_planner_enabled, karbon_submit_close: !!result?.karbon_submit_close, mcp_proposals_available: result?.mcp_proposals_available === true });
       return result;
     } catch (_) {
-      if (token === getToken()) setIntegrationStatus({ karbon_connected: false, calamari_connected: false });
+      if (token === getToken()) setIntegrationStatus({ loaded: true, karbon_connected: false, calamari_connected: false });
       return null;
     }
   }, []);
@@ -15336,7 +15337,8 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
-            {view === "workweek" && <Workweek onNewTask={() => setShowNewTask("planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
+            {view === "workweek" && !integrationStatus.loaded && <div className="cb-page ww-page" role="status" aria-busy="true"><div className="cb-page-head"><div><div className="cb-page-title cb-serif">Planner</div><div className="cb-page-sub">Loading Planner…</div></div></div></div>}
+            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} onNewTask={() => setShowNewTask("planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
                 renderKarbonTaskForm={({formKey,preview,planLabel,batchProgress,onClose,onCreate,onSkip}) => <NewTaskModal key={formKey}
                   clients={clients} templates={templates} members={members} bankAccounts={bankAccounts} roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
                   karbonPreview={preview} karbonPlanning karbonPlanLabel={planLabel} karbonBatchProgress={batchProgress} onKarbonSkip={onSkip} onClose={onClose} onCreate={onCreate}

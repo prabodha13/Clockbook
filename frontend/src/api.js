@@ -336,7 +336,7 @@ export const api = {
   sendTrackedTotalDiagnostic: (payload) => request("/audit/tracked-total-check", { method: "POST", body: JSON.stringify(payload) }),
   getKarbonReconciliation: (memberId, dateFrom, dateTo) => { const q = new URLSearchParams(); if (memberId) q.set("member_id", memberId); if (dateFrom) q.set("date_from", dateFrom); if (dateTo) q.set("date_to", dateTo); return request(`/karbon/reconciliation?${q.toString()}`); },
   saveKarbonReconciliationNote: (memberId, date, note) => request("/karbon/reconciliation/note", { method: "PUT", body: JSON.stringify({ member_id: memberId, date, note }) }),
-  getIntegrationStatus: () => request("/integrations/status"),
+  getIntegrationStatus: () => request("/integrations/status", {cache:"no-store"}, 8000),
   getKarbonIntegration: () => request("/integrations/karbon"),
   getKarbonWorkTypes: (refresh = false) => request(`/integrations/karbon/work-types?refresh=${refresh}`, { cache: "no-store" }),
   getKarbonWorkTypeRules: () => request("/integrations/karbon/work-type-rules", { cache: "no-store" }),

@@ -8,13 +8,13 @@ const dateLabel=value=>value||'Available work';
 const expiryLabel=value=>new Date(value*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
 function periodLabel(p){return p?[p.type,p.year,p.number!=null?`Period ${p.number}`:null,p.start,p.end].filter(x=>x!=null).join(' / '):'Not selected';}
 
-export default function McpProposalReview({onApplied}){
-  const [available,setAvailable]=useState(false),[opened,setOpened]=useState(false);
+export default function McpProposalReview({available=false,onApplied}){
+  const [opened,setOpened]=useState(false);
   const [code,setCode]=useState(''),[proposal,setProposal]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [pending,setPending]=useState([]),[listBusy,setListBusy]=useState(false),[listError,setListError]=useState('');
   const [outstanding,setOutstanding]=useState(false),[late,setLate]=useState(false);
   const dialog=useRef(null), alive=useRef(true), processing=useRef(false), listRequest=useRef(0), listInFlight=useRef(false);
-  useEffect(()=>{alive.current=true;const token=getToken();api.getMcpProposalAccess().then(d=>{if(alive.current&&token===getToken())setAvailable(d?.available===true);}).catch(()=>{});return()=>{alive.current=false;listRequest.current++;listInFlight.current=false;};},[]);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;listRequest.current++;listInFlight.current=false;};},[]);
   async function refreshPending(force=false){
     if(!available||(!force&&listInFlight.current))return;
     const requestId=++listRequest.current,token=getToken();
@@ -62,7 +62,7 @@ export default function McpProposalReview({onApplied}){
   }
   if(!available)return null;
   return <>
-    <button type="button" className="cb-btn cb-btn-sm" onClick={()=>{reset();setCode('');setOpened(true);refreshPending(true);}}>Review proposals{pending.length>0&&<span className="mcp-proposal-count" aria-label={pending.length+' pending proposals'}>{pending.length}</span>}</button>
+    <button type="button" className="cb-btn cb-btn-sm" onClick={()=>{reset();setCode('');setOpened(true);refreshPending(true);}}>Review proposals<span className="mcp-proposal-count" aria-hidden={!pending.length} style={{visibility:pending.length?"visible":"hidden"}} aria-label={pending.length?pending.length+" pending proposals":undefined}>{pending.length||"0"}</span></button>
     <dialog ref={dialog} className="mcp-proposal-dialog" aria-labelledby="mcp-proposal-heading" onCancel={e=>{e.preventDefault();close();}}>
       <header className="mcp-proposal-header"><div><h2 id="mcp-proposal-heading">Review work proposal</h2><p>Only approve work you intend to create or plan. Nothing changes before approval.</p></div><button type="button" className="cb-btn" disabled={busy} onClick={close}>Close</button></header>
       <section className="mcp-proposal-pending" aria-label="Pending proposals">
