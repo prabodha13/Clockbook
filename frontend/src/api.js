@@ -69,7 +69,8 @@ async function request(path, options = {}, timeoutMs = 0) {
 
 export const api = {
   getMcpProposalAccess: () => request("/mcp/proposals/available", {cache:"no-store"}, 8000),
-  getPendingMcpProposals: () => request("/mcp/proposals/pending", {cache:"no-store"}, 8000),
+  getPendingMcpProposals: (details=false) => request(`/mcp/proposals/pending?details=${details}`, {cache:"no-store"}, 12000),
+  editMcpProposal: (id,payload) => request(`/mcp/proposals/${encodeURIComponent(id)}/draft`, {method:"POST",body:JSON.stringify(payload)}, 45000),
   getMcpProposal: id => request(`/mcp/proposals/${encodeURIComponent(id)}`, {cache:"no-store"}, 10000),
   approveMcpProposal: (id,payload) => request(`/mcp/proposals/${encodeURIComponent(id)}/approve`, {method:"POST",body:JSON.stringify(payload)}, 90000),
   getMcpPolicy: workspace => request(`/integrations/mcp/policy/${encodeURIComponent(workspace)}`, {cache:"no-store"}, 8000),
