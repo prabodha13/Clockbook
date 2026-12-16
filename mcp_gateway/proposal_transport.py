@@ -1,5 +1,5 @@
 """Pinned internal proposal RPC; operational approval is not reachable here."""
-from urllib.parse import urlsplit
+from identity_endpoint import valid_identity_endpoint
 import httpx
 from mcp_write_contracts import WRITE_CONTRACTS
 
@@ -12,8 +12,7 @@ class ProposalUnavailable(Exception):
 
 async def remote_proposal(endpoint,secret,token,tool,args,*,transport=None):
     try:
-        p=urlsplit(endpoint)
-        if not (p.scheme=='https' and p.hostname and not (p.username or p.password or p.fragment or p.query) and p.path=='/internal/mcp/proposal'):
+        if not valid_identity_endpoint(endpoint,'/internal/mcp/proposal'):
             raise ValueError()
         if tool not in WRITE_CONTRACTS or not isinstance(token,str) or not token or len(token)>8192 or not token.isascii() or any(c.isspace() for c in token):
             raise ValueError()

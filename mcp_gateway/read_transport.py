@@ -1,5 +1,5 @@
 """Strict read-only RPC to the pinned internal ClockBook identity service."""
-from urllib.parse import urlsplit
+from identity_endpoint import valid_identity_endpoint
 import httpx
 from mcp_phase2_contracts import CONTRACTS
 
@@ -11,9 +11,7 @@ class ReadUnavailable(Exception):
 
 
 def valid_endpoint(endpoint):
-    p=urlsplit(endpoint)
-    return (p.scheme=='https' and bool(p.hostname) and not (p.username or p.password or p.fragment or p.query)
-            and p.path=='/internal/mcp/read')
+    return valid_identity_endpoint(endpoint,'/internal/mcp/read')
 
 
 async def remote_read(endpoint,secret,token,tool,args,*,transport=None):

@@ -3,6 +3,7 @@ import os
 from urllib.parse import urlsplit
 
 from verification import verify_remote
+from identity_endpoint import valid_identity_endpoint
 from mcp.server.fastmcp import FastMCP
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -36,8 +37,9 @@ class Verifier(TokenVerifier):
 def build():
     if os.environ.get("CLOCKBOOK_MCP_PHASE1_ENABLED") != "true":
         raise RuntimeError("MCP disabled")
-    resource, issuer, endpoint = (https(k) for k in ("CLOCKBOOK_MCP_RESOURCE", "CLOCKBOOK_MCP_ISSUER", "CLOCKBOOK_MCP_VERIFY_URL"))
-    if urlsplit(resource).path != "/mcp" or urlsplit(endpoint).path != "/internal/mcp/verify":
+    resource, issuer = (https(k) for k in ("CLOCKBOOK_MCP_RESOURCE", "CLOCKBOOK_MCP_ISSUER"))
+    endpoint = os.environ["CLOCKBOOK_MCP_VERIFY_URL"]
+    if urlsplit(resource).path != "/mcp" or not valid_identity_endpoint(endpoint, "/internal/mcp/verify"):
         raise ValueError("Unexpected resource path")
     secret = os.environ["CLOCKBOOK_MCP_GATEWAY_SECRET"]
     client_id = os.environ["CLOCKBOOK_MCP_OAUTH_CLIENT"]
