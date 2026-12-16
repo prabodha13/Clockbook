@@ -9356,11 +9356,13 @@ def _calamari_connected_for_workspace(db: Session) -> bool:
 def get_integration_status(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     # Non-secret capability flags are intentionally available to every member so the UI can
     # hide features a workspace has not chosen to connect. Credentials remain Super Admin-only.
+    from mcp_write_browser import proposal_access_available
     return {
         "karbon_connected": _karbon_connected_for_workspace(db),
         "calamari_connected": _calamari_connected_for_workspace(db),
         "karbon_planner_enabled": _karbon_planner_preview_enabled(current_member, db),
         "karbon_submit_close": karbon_planning.write_allowed(sys.modules[__name__], db, current_member, "allow_submit_close"),
+        "mcp_proposals_available": proposal_access_available(db,current_member),
     }
 
 

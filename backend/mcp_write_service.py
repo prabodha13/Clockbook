@@ -13,6 +13,9 @@ from mcp_write_contracts import WRITE_CONTRACTS, ProposalResult, ProposalItem, R
 from mcp_write_actions import (Rejected, require, work_keys, read_work, live_work, build, execute, own_task, reads)
 
 
+PROPOSAL_TTL_SECONDS = 2 * 60 * 60
+
+
 def enabled():
     return os.environ.get('CLOCKBOOK_MCP_PHASE34_ENABLED') == 'true'
 
@@ -164,10 +167,15 @@ def prepare(core,db,member,tool,args,grant_key,issued,expires):
     preview=prepared.projection()
     created=now()
     require(created<expires)
+    # A draft is not an OAuth credential or approval. The short-lived token
+    # must be valid during preparation, but the employee may review the draft
+    # later using their independently authenticated, live ClockBook session.
+    # Current grants, policy revision, task scope, data and explicit approval
+    # are still checked on every review/approval; retries never renew the draft.
     row=m.McpActionProposal(tenant_id=member.tenant_id,member_id=member.id,user_id=member.user_id,
         request_id=payload.request_id,request_hash=request_hash,grant_key=grant_key,policy_revision=rev,
         token_issued_at=issued,kind=tool,payload=req,preview=preview,digest=binding_digest(tool,req,preview,rev),
-        state='pending',created_at=created,expires_at=min(expires,created+600),result=[])
+        state='pending',created_at=created,expires_at=created+PROPOSAL_TTL_SECONDS,result=[])
     db.add(row);db.flush()
     response=output(db,member,row)
     audit(db,member,'mcp_proposal_prepare','success',row.id);db.commit()

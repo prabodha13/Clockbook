@@ -4,6 +4,19 @@ from fastapi import Depends, HTTPException, Response
 from mcp_write_contracts import ProposalId, BrowserApproval
 
 
+def proposal_access_available(db,member):
+    """Non-secret capability for the existing app-wide integration status."""
+    if os.environ.get('CLOCKBOOK_MCP_PHASE34_ENABLED')!='true':
+        return False
+    try:
+        from mcp_write_service import active_grant
+        active_grant(db,member)
+        return True
+    except Exception:
+        db.rollback()
+        return False
+
+
 def register(app,core):
     def unavailable():
         return HTTPException(409,'Proposal unavailable, expired or changed. Review your work and prepare a new proposal if needed.')
@@ -11,14 +24,7 @@ def register(app,core):
     @app.get('/api/mcp/proposals/available',include_in_schema=False)
     def availability(response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
         response.headers['Cache-Control']='no-store'
-        if os.environ.get('CLOCKBOOK_MCP_PHASE34_ENABLED')!='true':
-            return {'available':False}
-        try:
-            from mcp_write_service import active_grant
-            active_grant(db,member)
-            return {'available':True}
-        except Exception:
-            db.rollback();return {'available':False}
+        return {'available':proposal_access_available(db,member)}
 
     def handle(db,member,action,identifier,approval=None):
         from mcp_write_service import review,approve,audit,enabled
