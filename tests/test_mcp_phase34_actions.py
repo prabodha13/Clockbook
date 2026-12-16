@@ -338,3 +338,78 @@ def test_pending_inbox_revocation_and_disabled_flag(writes,monkeypatch):
     assert pending(s).status_code==409
     monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
     assert pending(s).status_code==409
+
+
+def test_two_hour_proposal_survives_oauth_expiry_but_requires_live_browser(writes,monkeypatch):
+    s=writes;before=db_snapshot(s)
+    p=get_ok(s.prep([s.ordinary()],'two_hour_request_123'))
+    created=service.now()
+    assert created-1+7200<=p['expires_at']<=created+7200
+    assert db_snapshot(s)==before
+    # The original token expires after 299 seconds. A model cannot use it
+    # beyond expiry, but the same employee's browser may still approve.
+    monkeypatch.setattr('mcp_phase1_identity.time.time',lambda:s.timestamp+3600)
+    assert s.call('execute_approved_action',{'proposal_id':p['proposal_id']}).status_code==401
+    assert pending(s,s.headers).status_code==401
+    assert [i['proposal_id'] for i in get_ok(pending(s))['proposals']]==[p['proposal_id']]
+    review=get_ok(s.review(p['proposal_id']))
+    assert review['expires_at']==p['expires_at'] and review['status']=='awaiting_confirmation'
+    assert db_snapshot(s)==before
+    done=get_ok(s.approval(p['proposal_id']))
+    assert done['status']=='executed' and len(done['results'])==1
+    assert get_ok(s.approval(p['proposal_id']))==done
+
+
+def test_two_hour_deadline_is_fixed_and_expires_at_exact_boundary(writes,monkeypatch):
+    s=writes;before=db_snapshot(s)
+    task=s.ordinary()
+    p=get_ok(s.prep([task],'fixed_two_hour_request'))
+    # Retrying a request within the OAuth lifetime does not extend its validity.
+    monkeypatch.setattr(service,'now',lambda:s.timestamp+60)
+    assert get_ok(s.prep([task],'fixed_two_hour_request'))['expires_at']==p['expires_at']
+    monkeypatch.setattr(service,'now',lambda:p['expires_at']-1)
+    assert get_ok(s.review(p['proposal_id']))['status']=='awaiting_confirmation'
+    monkeypatch.setattr(service,'now',lambda:p['expires_at'])
+    assert get_ok(pending(s))=={'proposals':[]}
+    assert get_ok(s.review(p['proposal_id']))['status']=='expired'
+    assert s.approval(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before
+
+
+@pytest.mark.parametrize('revoke_kind',['employee','workspace','session','policy'])
+def test_extended_proposal_still_invalidated_by_access_changes(writes,monkeypatch,revoke_kind):
+    s=writes;p=get_ok(s.prep([s.ordinary()]));before=db_snapshot(s)
+    monkeypatch.setattr('mcp_phase1_identity.time.time',lambda:s.timestamp+3600)
+    with SessionLocal() as db:
+        if revoke_kind=='employee':change(db,s.tenant,'revoke',CFG.issuer,s.subject)
+        elif revoke_kind=='workspace':change(db,s.tenant,'disable')
+        elif revoke_kind=='session':
+            db.delete(db.get(m.Session,s.browser_token));db.commit()
+        else:
+            from mcp_phase1_policy import bump_revision
+            bump_revision(db,s.tenant);db.commit()
+    review=s.review(p['proposal_id'])
+    assert review.status_code in (401,409)
+    # Direct POST cannot bypass the failed review or access check.
+    r=s.browser.post('/api/mcp/proposals/'+p['proposal_id']+'/approve',
+                     headers=s.browser_headers,json={'digest':'0'*64,'confirm':True})
+    assert r.status_code in (401,409)
+    after=db_snapshot(s)
+    if revoke_kind=='session':
+        before.pop('Session');after.pop('Session')
+    assert after==before
+
+
+def test_planner_integration_status_prefetches_only_authorised_mcp_capability(writes,monkeypatch):
+    s=writes
+    def status():
+        response=s.browser.get('/api/integrations/status',headers=s.browser_headers)
+        return get_ok(response)
+    assert status()['mcp_proposals_available'] is True
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST')
+    assert status()['mcp_proposals_available'] is False
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor}')
+    with SessionLocal() as db:change(db,s.tenant,'revoke',CFG.issuer,s.subject)
+    assert status()['mcp_proposals_available'] is False
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
+    assert status()['mcp_proposals_available'] is False
