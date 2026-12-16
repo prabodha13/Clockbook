@@ -6,6 +6,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
+GATEWAY = ROOT / "mcp_gateway"
+if str(GATEWAY) not in sys.path:
+    sys.path.insert(0, str(GATEWAY))
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 

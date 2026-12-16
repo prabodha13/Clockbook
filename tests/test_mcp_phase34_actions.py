@@ -242,3 +242,99 @@ def test_proposal_expiry(writes,monkeypatch):
     assert get_ok(s.review(p['proposal_id']))['status']=='expired'
     assert s.approval(p['proposal_id']).status_code==409
     assert db_snapshot(s)==before
+
+
+def pending(s,headers=None):
+    return s.browser.get('/api/mcp/proposals/pending',headers=headers or s.browser_headers)
+
+
+def test_pending_inbox_read_only_and_exactly_once_approval(writes):
+    s=writes
+    before=db_snapshot(s)
+    assert get_ok(pending(s))=={'proposals':[]}
+    p=get_ok(s.prep([s.ordinary()]));q=get_ok(s.prep([s.ordinary(name='Second pending task')]))
+    response=pending(s)
+    assert response.headers['cache-control']=='no-store'
+    items=get_ok(response)['proposals']
+    assert {i['proposal_id'] for i in items}=={p['proposal_id'],q['proposal_id']}
+    assert set(items[0])=={'proposal_id','created_at','expires_at','operation','name','client_name','item_count'}
+    assert db_snapshot(s)==before
+    review=get_ok(s.review(p['proposal_id']))
+    assert review['digest'] and review['status']=='awaiting_confirmation'
+    done=get_ok(s.approval(p['proposal_id']))
+    assert get_ok(s.approval(p['proposal_id']))==done
+    assert [i['proposal_id'] for i in get_ok(pending(s))['proposals']]==[q['proposal_id']]
+
+
+def test_pending_inbox_browser_session_only(writes):
+    s=writes;get_ok(s.prep([s.ordinary()]))
+    assert pending(s,s.headers).status_code==401
+    assert pending(s,{'Authorization':'Bearer '+s.browser_token}).status_code==409
+    assert pending(s,{**s.browser_headers,'X-ClockBook-Instance':'other-browser'}).status_code==401
+    with SessionLocal() as db:
+        session=db.get(m.Session,s.browser_token)
+        session.last_seen_at=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=80)
+        db.commit()
+    assert pending(s).status_code==409
+
+
+def test_pending_inbox_excludes_expired_and_policy_invalidated(writes,monkeypatch):
+    s=writes;p=get_ok(s.prep([s.ordinary()]))
+    with SessionLocal() as db:
+        db.get(m.McpActionProposal,p['proposal_id']).expires_at=service.now()
+        db.commit()
+    assert get_ok(pending(s))=={'proposals':[]}
+    q=get_ok(s.prep([s.ordinary(name='New proposal')]))
+    with SessionLocal() as db:
+        from mcp_phase1_policy import bump_revision
+        bump_revision(db,s.tenant)
+        db.commit()
+    assert get_ok(pending(s))=={'proposals':[]}
+    assert s.review(q['proposal_id']).status_code==409
+
+
+def test_pending_inbox_excludes_inaccessible_and_tampered_preview(writes):
+    s=writes;p=get_ok(s.prep([s.ordinary()]))
+    q=get_ok(s.prep([s.ordinary(name='Second task')]))
+    with SessionLocal() as db:
+        db.get(m.McpActionProposal,q['proposal_id']).digest='0'*64
+        db.commit()
+    assert [i['proposal_id'] for i in get_ok(pending(s))['proposals']]==[p['proposal_id']]
+    with SessionLocal() as db:
+        db.get(m.Client,s.client).pod_id=s.other_pod;db.commit()
+    assert get_ok(pending(s))=={'proposals':[]}
+
+
+def test_pending_inbox_own_member_user_and_tenant_only(writes,monkeypatch):
+    s=writes
+    # Give two other genuine browser identities access; do not publish the first employee's proposals.
+    with SessionLocal() as db:
+        for tenant,member,user,token in [(s.tenant,s.other,s.other_user,'other-'+s.other),(s.foreign,s.outsider,s.foreign_user,'foreign-'+s.outsider)]:
+            db.add(m.Session(tenant_id=tenant,member_id=member,user_id=user,token=token,
+                             instance_id='original-browser',last_seen_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        db.commit()
+        change(db,s.tenant,'grant',CFG.issuer,'other-'+s.subject,s.other)
+    with SessionLocal() as db:change(db,s.foreign,'enable')
+    with SessionLocal() as db:change(db,s.foreign,'grant',CFG.issuer,'foreign-'+s.subject,s.outsider)
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor},{s.tenant}:{s.other},{s.foreign}:{s.outsider}')
+    p=get_ok(s.prep([s.ordinary()]))
+    for token in ('other-'+s.other,'foreign-'+s.outsider):
+        headers={'Authorization':'Bearer '+token,'X-ClockBook-Instance':'original-browser'}
+        assert get_ok(pending(s,headers))=={'proposals':[]}
+        assert s.review(p['proposal_id'],headers).status_code==409
+    assert [i['proposal_id'] for i in get_ok(pending(s))['proposals']]==[p['proposal_id']]
+    with SessionLocal() as db:
+        # A row with the same member but mismatched user must never appear.
+        db.get(m.McpActionProposal,p['proposal_id']).user_id=s.other_user;db.commit()
+    assert get_ok(pending(s))=={'proposals':[]}
+
+
+def test_pending_inbox_revocation_and_disabled_flag(writes,monkeypatch):
+    s=writes;get_ok(s.prep([s.ordinary()]))
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST')
+    assert pending(s).status_code==409
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor}')
+    with SessionLocal() as db:change(db,s.tenant,'revoke',CFG.issuer,s.subject)
+    assert pending(s).status_code==409
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
+    assert pending(s).status_code==409

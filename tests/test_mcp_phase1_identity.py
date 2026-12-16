@@ -142,3 +142,47 @@ def test_disabled_by_default(monkeypatch):
     assert Config.from_env() is None
     monkeypatch.setenv('CLOCKBOOK_MCP_PHASE1_ENABLED','true')
     with pytest.raises(ValueError): Config.from_env()
+
+
+@pytest.mark.parametrize('audience,allowed',[
+    ([CFG.resource,CFG.introspection_client],True),
+    ([CFG.introspection_client,CFG.resource],True),
+    ([CFG.resource],False),
+    (CFG.resource,False),
+    ([CFG.introspection_client],False),
+    ([CFG.resource,CFG.introspection_client,'account'],False),
+    ([CFG.resource,CFG.resource],False),
+    ([CFG.resource,CFG.introspection_client,CFG.introspection_client],False),
+    ([CFG.resource,{'bad':'audience'}],False),
+    (None,False),
+])
+def test_dedicated_introspection_audience_is_exact(audience,allowed):
+    cfg=replace(CFG,require_introspection_audience=True)
+    now=1800000000
+    c=claims(now)|{'aud':audience}
+    assert bool(validate_claims(c,cfg,now)) is allowed
+    if allowed:
+        assert validate_claims(c,CFG,now) is None
+        for patch in ({'scope':SCOPE+' admin'},{'client_id':'other'},{'active':False},{'iss':'https://other.example'}):
+            assert validate_claims(c|patch,cfg,now) is None
+
+
+def test_introspection_audience_config_is_explicit_and_distinct(monkeypatch):
+    for key,value in {
+        'PHASE1_ENABLED':'true','ISSUER':CFG.issuer,'RESOURCE':CFG.resource,
+        'OAUTH_CLIENT':CFG.oauth_client,'INTROSPECTION_URL':CFG.introspection_url,
+        'INTROSPECTION_CLIENT':CFG.introspection_client,'INTROSPECTION_SECRET':CFG.introspection_secret,
+        'GATEWAY_SECRET':CFG.gateway_secret
+    }.items():monkeypatch.setenv('CLOCKBOOK_MCP_'+key,value)
+    monkeypatch.setenv('DATABASE_URL','postgresql://test-db/isolated')
+    monkeypatch.delenv('CLOCKBOOK_MCP_REQUIRE_INTROSPECTION_AUDIENCE',raising=False)
+    assert Config.from_env().require_introspection_audience is False
+    monkeypatch.setenv('CLOCKBOOK_MCP_REQUIRE_INTROSPECTION_AUDIENCE','true')
+    assert Config.from_env().require_introspection_audience is True
+    monkeypatch.setenv('CLOCKBOOK_MCP_INTROSPECTION_CLIENT',CFG.oauth_client)
+    with pytest.raises(ValueError):Config.from_env()
+    monkeypatch.setenv('CLOCKBOOK_MCP_INTROSPECTION_CLIENT',CFG.resource)
+    with pytest.raises(ValueError):Config.from_env()
+    monkeypatch.setenv('CLOCKBOOK_MCP_INTROSPECTION_CLIENT',CFG.introspection_client)
+    monkeypatch.setenv('CLOCKBOOK_MCP_REQUIRE_INTROSPECTION_AUDIENCE','True')
+    with pytest.raises(ValueError):Config.from_env()
