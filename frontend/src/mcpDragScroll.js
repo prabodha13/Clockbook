@@ -1,9 +1,9 @@
 // Native drag events only carry work already in the employee's local drag
 // session. All write/approval checks remain in McpProposalReview and the API.
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
-export function canDropOnDay(day,today,kind){
-  return (kind==='draft'||kind==='existing')&&
-    (day==='available'?kind==='draft':!!day&&DATE.test(day)&&day>=today);
+export function canDropOnDay(day,today,kind,existingCanReturn=false){
+  return (kind==='draft'||kind==='existing'||kind==='mixed')&&
+    (day==='available'?kind==='draft'||existingCanReturn:!!day&&DATE.test(day)&&day>=today);
 }
 export function dayFromTarget(list,target){
   const lane=target?.closest?.('[data-mcp-day]');

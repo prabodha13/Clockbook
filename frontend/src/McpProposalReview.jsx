@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,Calendar,ChevronDown,ChevronLeft,ChevronRight,GripVertical,RefreshCw,Trash2} from 'lucide-react';
 import {api,getToken} from './api.js';
 import {mondayOf,shiftDay,weekDays,relativeWeekLabel} from './workweekDates.js';
-import {flattenDrafts,expandSelection,affectedProposals,selectionItems,karbonCloseRequest,availableWorkGroups,packAvailableMoves,returnedAvailableKeys} from './mcpProposalDrafts.js';
+import {flattenDrafts,expandSelection,affectedProposals,selectionItems,karbonCloseRequest,existingWorkGroups,indexExistingMoveGroups,packAvailableMoves,returnedAvailableKeys,groupReviewClients,reviewClientSelection} from './mcpProposalDrafts.js';
 import {canDropOnDay,dayFromTarget,createDragScroller} from './mcpDragScroll.js';
 import './mcpProposalReview.css';
 
@@ -49,6 +49,7 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
   const [busy,setBusy]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[over,setOver]=useState('');
   const [reference,setReference]=useState('');
   const [availableSelection,setAvailableSelection]=useState([]);
+  const [collapsedClients,setCollapsedClients]=useState({});
   const [dragKind,setDragKind]=useState('');
   const listRef=useRef(null),scroller=useRef(null);
   const [loaded,setLoaded]=useState(false),[refreshing,setRefreshing]=useState(true);
@@ -59,10 +60,13 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
   const days=weekDays(week), followingDays=weekDays(shiftDay(week,7)), shownDays=following?[...days,...followingDays]:days, datedWeeks=[...new Set(rows.filter(r=>r.planned_date).map(r=>mondayOf(r.planned_date)))].sort();
   const existing=tasks.filter(t=>t.owner_id===ownerId&&['todo','running','paused'].includes(t.status));
   const plannedMoveIds=new Set(rows.filter(r=>r.operation==='move').map(r=>r.task_id));
-  const availableGroups=useMemo(()=>availableWorkGroups(tasks,workIndex,ownerId,rows,groupingReady),[tasks,workIndex,ownerId,rows,groupingReady]);
+  const existingGroups=useMemo(()=>existingWorkGroups(tasks,workIndex,ownerId,rows,groupingReady),[tasks,workIndex,ownerId,rows,groupingReady]);
+  const existingMoveByTask=useMemo(()=>indexExistingMoveGroups(existingGroups),[existingGroups]);
+  const availableGroups=existingGroups.filter(g=>g.available.length);
   const visibleAvailable=availableGroups.filter(g=>!query.trim()||[g.clientName,g.name,...g.members.flatMap(t=>[t.name,t.task_type])].filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const selectableAvailable=visibleAvailable.filter(g=>!g.reason).map(g=>g.key);
-  const selectedAvailable=availableGroups.filter(g=>!g.reason&&availableSelection.includes(g.key));
+  const selectedExisting=existingGroups.filter(g=>!g.reason&&availableSelection.includes(g.key));
+  const selectedAvailable=selectedExisting.filter(g=>g.available.length);
   function toggleAvailable(keys){setAvailableSelection(prev=>keys.every(k=>prev.includes(k))?prev.filter(k=>!keys.includes(k)):[...new Set([...prev,...keys])]);}
   const matches=r=>!query.trim()||[r.name,r.client_name,r.karbon_title,r.task_type].filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase());
   function changeSelection(keys){const expanded=expandSelection(rows,keys);setSelected(prev=>expanded.every(k=>prev.includes(k))?prev.filter(k=>!expanded.includes(k)):[...new Set([...prev,...expanded])]);}
@@ -85,42 +89,67 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
   async function draftEdit(p,action,items){
     assertLive();return api.editMcpProposal(p.proposal_id,{digest:p.digest,action,items});
   }
+  // These helpers only edit/stage pending proposals. A mixed client group
+  // uses the same run lock and refresh once after both types of draft change.
+  async function editDraftDates(groups,destination){
+    let count=0;
+    for(const g of groups){
+      const chosen=new Set(g.selected.map(r=>r.key));
+      const returned=returnedAvailableKeys(g.all,[...chosen],destination);
+      const items=g.all.filter(r=>!returned.has(r.key)).map(r=>({index:r.index,planned_date:chosen.has(r.key)?(destination===AVAILABLE?null:destination):r.planned_date??null}));
+      if(!returned.size&&!g.selected.some(r=>(r.planned_date||AVAILABLE)!==destination))continue;
+      await draftEdit(g.proposal,'edit',items);count+=g.selected.length;
+      if(valid())setMessage(`${count} draft task(s) moved. Nothing was applied.`);
+    }
+    return count;
+  }
   function move(keys,destination){
     if(lock.current||!valid())return;
     if(destination!==AVAILABLE&&destination<today)return;
     const groups=affectedProposals(rows,keys);if(!groups.length)return;
     run(async()=>{
-      let count=0;
-      for(const g of groups){
-        const chosen=new Set(g.selected.map(r=>r.key));
-        const returned=returnedAvailableKeys(g.all,[...chosen],destination);
-        const items=g.all.filter(r=>!returned.has(r.key)).map(r=>({index:r.index,planned_date:chosen.has(r.key)?(destination===AVAILABLE?null:destination):r.planned_date??null}));
-        if(!returned.size&&!g.selected.some(r=>(r.planned_date||AVAILABLE)!==destination))continue;
-        await draftEdit(g.proposal,'edit',items);count+=g.selected.length;
-      }
+      const count=await editDraftDates(groups,destination);
       if(valid())setMessage(count?`${count} draft task(s) moved. Nothing was applied.`:'Draft dates unchanged.');
     });
   }
+  function availableBatches(keys,destination){
+    if(lock.current||!valid()||!loaded||!destination||(destination!==AVAILABLE&&destination<today))return null;
+    const chosen=existingGroups.filter(g=>keys.includes(g.key)),target=destination===AVAILABLE?null:destination;
+    if(chosen.length!==new Set(keys).size||chosen.some(g=>g.reason))return null;
+    const batches=packAvailableMoves(existingGroups,keys,destination);
+    if(!batches.length){
+      if(chosen.every(g=>g.members.every(t=>(t.execution_date||null)===target)))return [];
+      setError('Could not group the selected work safely. Refresh before retrying.');return null;
+    }
+    if(proposals.length+batches.length>10){setError('This selection would exceed the ten pending proposal limit. Approve or remove some drafts, or select a smaller batch.');return null;}
+    const spread=chosen.filter(g=>new Set(g.members.map(t=>t.execution_date||null)).size>1);
+    if(spread.length&&!window.confirm(`Some linked work is currently spread across different dates or Available work. Move all ${spread.reduce((n,g)=>n+g.members.length,0)} queued linked task(s) to ${dateLabel(target)} in the draft? Nothing changes until approval.`))return null;
+    return batches;
+  }
+  async function stageBatches(batches,moved=0){
+    let staged=0;
+    try{
+      for(const moves of batches){
+        assertLive();
+        const request_id='browser_plan_'+(globalThis.crypto?.randomUUID?.()||`${Date.now()}_${Math.random().toString(36).slice(2)}`);
+        const p=await api.stageMcpPlan({request_id,moves});
+        if(p.status!=='awaiting_confirmation')throw Error('Draft was not confirmed. Refresh before trying again.');
+        staged+=p.items.length;
+        if(valid())setMessage(`${moved?moved+' existing draft task(s) moved; ':''}${staged} existing task(s) added to the draft. Nothing was applied.`);
+      }
+    }catch(e){throw Error((staged?`${staged} task(s) were drafted; remaining work was not confirmed. `:'')+(e.message||'Could not draft existing work. Refresh before retrying.'));}
+  }
   function stageAvailable(keys,destination){
-    if(lock.current||!valid()||!loaded||destination===AVAILABLE||destination<today)return;
-    const batches=packAvailableMoves(availableGroups,keys,destination);
-    if(!batches.length)return;
-    if(proposals.length+batches.length>10){setError('This selection would exceed the ten pending proposal limit. Approve or remove some drafts, or select a smaller batch.');return;}
-    const planned=availableGroups.filter(g=>keys.includes(g.key)).flatMap(g=>g.scheduled);
-    if(planned.length&&!window.confirm(`This linked work includes ${planned.length} already planned task(s). Move the complete queued group to ${dateLabel(destination)} in the draft? Nothing changes until approval.`))return;
-    run(async()=>{
-      let staged=0;
-      try{
-        for(const moves of batches){
-          assertLive();
-          const request_id='browser_plan_'+(globalThis.crypto?.randomUUID?.()||`${Date.now()}_${Math.random().toString(36).slice(2)}`);
-          const p=await api.stageMcpPlan({request_id,moves});
-          if(p.status!=='awaiting_confirmation')throw Error('Draft was not confirmed. Refresh before trying again.');
-          staged+=p.items.length;
-          if(valid())setMessage(`${staged} existing task(s) added to the draft. Nothing was applied.`);
-        }
-      }catch(e){throw Error((staged?`${staged} task(s) were drafted; remaining work was not confirmed. `:'')+(e.message||'Could not draft existing work. Refresh before retrying.'));}
-    });
+    const batches=availableBatches(keys,destination);
+    if(batches?.length)run(()=>stageBatches(batches));
+    else if(batches)setMessage('Existing planned dates unchanged.');
+  }
+  function moveClientWork(draftKeys,availableKeys,destination){
+    if(!draftKeys.length){stageAvailable(availableKeys,destination);return;}
+    if(!availableKeys.length){move(draftKeys,destination);return;}
+    const batches=availableBatches(availableKeys,destination),groups=affectedProposals(rows,draftKeys);
+    if(!batches||!groups.length)return;
+    run(async()=>{const moved=await editDraftDates(groups,destination);if(batches.length)await stageBatches(batches,moved);});
   }
   function remove(keys){
     if(lock.current||!valid())return;
@@ -191,20 +220,21 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
     scroller.current=controller;
     return()=>{controller.dispose();scroller.current=null;};
   },[]);
-  function startDrag(e,row){
-    if(busy||!loaded){e.preventDefault();return;}
-    availableDrag.current=[];drag.current=expandSelection(rows,selected.includes(row.key)?selected:[row.key]);
-    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','clockbook-draft');
-    setDragKind('draft');scroller.current?.start();
+  function startDragKeys(e,draftKeys,availableKeys){
+    if(busy||!loaded||(!draftKeys.length&&!availableKeys.length)){e.preventDefault();return;}
+    drag.current=expandSelection(rows,draftKeys);availableDrag.current=availableKeys;
+    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','clockbook-review-work');
+    setDragKind(currentDragKind());scroller.current?.start();
   }
+  function startDrag(e,row){startDragKeys(e,selected.includes(row.key)?selected:[row.key],[]);}
   function startAvailableDrag(e,group){
-    if(busy||!loaded||group.reason){e.preventDefault();return;}
-    drag.current=[];availableDrag.current=availableSelection.includes(group.key)?selectedAvailable.map(g=>g.key):[group.key];
-    e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','clockbook-existing-work');
-    setDragKind('existing');scroller.current?.start();
+    if(!group||group.reason){e.preventDefault();return;}
+    startDragKeys(e,[],availableSelection.includes(group.key)?selectedExisting.map(g=>g.key):[group.key]);
   }
   function endDrag(){scroller.current?.stop();resetDrag();}
-  const currentDragKind=()=>drag.current.length?'draft':availableDrag.current.length?'existing':'';
+  const currentDragKind=()=>drag.current.length?(availableDrag.current.length?'mixed':'draft'):availableDrag.current.length?'existing':'';
+  const canReturnExisting=keys=>existingGroups.some(g=>keys.includes(g.key)&&!g.reason&&g.scheduled.length>0);
+  const dragCanReturn=()=>canReturnExisting(availableDrag.current);
   function onListDragOver(e){
     const kind=currentDragKind();
     if(!kind||busy)return;
@@ -212,7 +242,7 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
     // internal drag to pass through and scroll towards future days.
     e.preventDefault();
     const day=dayFromTarget(listRef.current,e.target);
-    e.dataTransfer.dropEffect=canDropOnDay(day,today,kind)?'move':'none';
+    e.dataTransfer.dropEffect=canDropOnDay(day,today,kind,dragCanReturn())?'move':'none';
     scroller.current?.track(e.clientX,e.clientY);
   }
   function onListDrop(e){
@@ -220,10 +250,11 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
     if(!kind)return;
     e.preventDefault();
     const day=dayFromTarget(listRef.current,document.elementFromPoint(e.clientX,e.clientY)),keys=drag.current,existingKeys=availableDrag.current;
-    const allowed=canDropOnDay(day,today,kind);
+    const allowed=canDropOnDay(day,today,kind,dragCanReturn());
     endDrag();
     if(busy||!allowed)return;
-    if(keys.length)move(keys,day);else if(existingKeys.length)stageAvailable(existingKeys,day);
+    if(keys.length&&existingKeys.length)moveClientWork(keys,existingKeys,day);
+    else if(keys.length)move(keys,day);else if(existingKeys.length)stageAvailable(existingKeys,day);
   }
   function keyboardMove(e,row){if(!['ArrowUp','ArrowDown'].includes(e.key)||!e.altKey||busy)return;e.preventDefault();
     const destinations=[AVAILABLE,...shownDays.filter(d=>d>=today)];const at=destinations.indexOf(row.planned_date||AVAILABLE);
@@ -240,20 +271,82 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
   function existingAvailableRow(group){
     const blocked=busy||!loaded||!!group.reason,chosen=availableSelection.includes(group.key),linked=!!group.parent;
     return <article key={group.key} className={`mcp-available-row ${chosen?'mcp-selected':''}`}>
-      <button type="button" className="mcp-grip" aria-label={`Drag existing ${group.name}; Alt Down to plan`} title={group.reason||'Drag existing work to a day to add it to the draft'} disabled={blocked} draggable={!blocked} onDragStart={e=>startAvailableDrag(e,group)} onDragEnd={endDrag} onKeyDown={e=>{if(e.altKey&&e.key==='ArrowDown'&&!blocked){e.preventDefault();const next=shownDays.find(d=>d>=today);if(next)stageAvailable(chosen?selectedAvailable.map(g=>g.key):[group.key],next);}}}><GripVertical size={18}/></button>
+      <button type="button" className="mcp-grip" aria-label={`Drag existing ${group.name}; Alt Down to plan`} title={group.reason||'Drag existing work to a day to add it to the draft'} disabled={blocked} draggable={!blocked} onDragStart={e=>startAvailableDrag(e,group)} onDragEnd={endDrag} onKeyDown={e=>{if(e.altKey&&e.key==='ArrowDown'&&!blocked){e.preventDefault();const next=shownDays.find(d=>d>=today);if(next)stageAvailable(chosen?selectedExisting.map(g=>g.key):[group.key],next);}}}><GripVertical size={18}/></button>
       <input type="checkbox" aria-label={`Select existing ${group.name} to drag`} disabled={blocked} checked={chosen&&!group.reason} onChange={()=>toggleAvailable([group.key])}/>
-      <div className="mcp-row-main"><strong>{group.clientName}</strong><span>{group.name}</span><small>{linked?(group.parent.karbonWorkKey?'Karbon-linked work':'ClockBook-generated work'):`${group.members[0].task_type||'Task'}`} · Existing work{linked?` · ${group.available.length} available task(s)`:''}{group.scheduled.length?` · ${group.scheduled.length} already planned`:''}</small>
+      <div className="mcp-row-main"><strong className="mcp-task-name">{group.name}</strong><small>{linked?(group.parent.karbonWorkKey?'Karbon-linked work':'ClockBook-generated work'):`${group.members[0].task_type||'Task'}`} · Existing work{linked?` · ${group.available.length} available task(s)`:''}{group.scheduled.length?` · ${group.scheduled.length} already planned`:''}</small>
       {linked&&<details className="mcp-row-details"><summary>Linked tasks</summary><ul>{group.members.map(t=><li key={t.id}>{t.name}{t.execution_date?` · ${dateLabel(t.execution_date)}`:' · Available'}</li>)}</ul></details>}
       {group.reason&&<small className="mcp-existing-blocked">{group.reason}</small>}</div>
       <div className="mcp-row-meta">{group.deadline&&<small className={group.deadline<today?'ww-overdue':''}>Due {dateLabel(group.deadline,{day:'numeric',month:'short'})}</small>}<small>Not in draft</small></div>
     </article>;
   }
+  function draftRow(row){
+    return <article className={`mcp-draft-row ${selected.includes(row.key)?'mcp-selected':''}`} key={row.key}>
+      <button type="button" className="mcp-grip" aria-label={`Drag ${row.name}; Alt Up or Down to move by keyboard`} title="Drag to a day or Available work" disabled={busy||!loaded} draggable={!busy&&loaded} onDragStart={e=>startDrag(e,row)} onDragEnd={endDrag} onKeyDown={e=>keyboardMove(e,row)}><GripVertical size={18}/></button>
+      <input type="checkbox" aria-label={`Select ${row.name}`} checked={selected.includes(row.key)} onChange={()=>changeSelection([row.key])} disabled={busy}/>
+      <div className="mcp-row-main"><strong className="mcp-task-name">{row.name}</strong><div className="mcp-row-subline"><small>{LABELS[row.operation]}{row.karbon_title?' · '+row.karbon_title:''}{row.proposal.groups?.filter(g=>g===row.proposal.groups[row.index]).length>1?' · Linked group':''}</small><Detail item={row}/></div></div>
+      <div className="mcp-row-meta">{row.deadline&&<small className={row.after_deadline||row.deadline<today?'ww-overdue':''}>Due {dateLabel(row.deadline,{day:'numeric',month:'short'})}{row.after_deadline?' · Planned late':''}</small>}<small>Expires {expiryLabel(row.proposal.expires_at)}</small></div>
+      <button type="button" className="cb-btn cb-btn-sm mcp-remove" title="Remove from draft" aria-label={`Remove ${row.name} from draft`} disabled={busy} onClick={()=>remove([row.key])}><Trash2 size={15}/></button>
+    </article>;
+  }
+  function existingPlannedRow(t){
+    const group=existingMoveByTask.get(t.id),eligible=!!group&&!group.reason,blocked=busy||!loaded||!eligible,chosen=eligible&&availableSelection.includes(group.key);
+    const status=t.status!=='todo'?'In progress · read-only':eligible?'Planned · drag to reschedule':group?.reason||'Not eligible for proposal planning. Use My work.';
+    function keyboardExistingMove(e){
+      if(blocked||!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;
+      e.preventDefault();
+      const destinations=[AVAILABLE,...shownDays.filter(d=>d>=today)];
+      const current=destinations.indexOf(t.execution_date||AVAILABLE),target=destinations[Math.max(0,Math.min(destinations.length-1,current+(e.key==='ArrowUp'?-1:1)))];
+      if(target)stageAvailable(chosen?selectedExisting.map(g=>g.key):[group.key],target);
+    }
+    return <article key={t.id} className={`mcp-available-row mcp-planned-row ${chosen?'mcp-selected':''}`}>
+      <button type="button" className="mcp-grip" aria-label={`Reschedule existing ${t.name}; Alt Up or Down to move by keyboard`} title={eligible?'Drag to make a rescheduling proposal':status} disabled={blocked} draggable={!blocked} onDragStart={e=>startAvailableDrag(e,group)} onDragEnd={endDrag} onKeyDown={keyboardExistingMove}><GripVertical size={18}/></button>
+      <input type="checkbox" aria-label={`Select existing ${t.name} to reschedule`} checked={chosen} disabled={blocked} onChange={()=>{if(eligible)toggleAvailable([group.key]);}}/>
+      <div className="mcp-row-main"><strong className="mcp-task-name">{t.name}</strong><small>{workIndex.get(t.id)?.karbonWorkKey?'Karbon-linked · ':workIndex.get(t.id)?'ClockBook-generated work · ':''}{status}{eligible&&group.members.length>1?' · Linked group':''}</small></div>
+      <div className="mcp-row-meta">{group?.deadline&&<small className={group.deadline<today?'ww-overdue':''}>Due {dateLabel(group.deadline,{day:'numeric',month:'short'})}</small>}<small>{eligible?'Already planned':'Read-only'}</small></div>
+    </article>;
+  }
+  function clientSection(client,day){
+    const stateKey=JSON.stringify([day||AVAILABLE,client.key]);
+    const groupSelection=reviewClientSelection(client,rows,selected,availableSelection,existingMoveByTask);
+    const {draftKeys,availableKeys,allChecked,partial,eligible}=groupSelection;
+    const blocked=busy||!loaded||!eligible;
+    // Dated work stays open by default even after approval. Undated
+    // existing-only clients remain compact and can be expanded or dragged.
+    const open=!!query.trim()||!(collapsedClients[stateKey]??(!day&&!client.drafts.length));
+    const counts=[client.drafts.length?`${client.drafts.length} proposed`:'',client.available.length?`${client.available.reduce((n,g)=>n+g.available.length,0)} available`:'',client.existing.length?`${client.existing.length} existing`:''].filter(Boolean).join(' · ');
+    function selectClient(){
+      if(blocked)return;
+      const update=(previous,keys)=>allChecked?previous.filter(k=>!keys.includes(k)):[...new Set([...previous,...keys])];
+      setSelected(prev=>update(prev,draftKeys));setAvailableSelection(prev=>update(prev,availableKeys));
+    }
+    function clientKeyboardMove(e){
+      if(blocked||!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;
+      e.preventDefault();
+      const destinations=[...(!availableKeys.length||canReturnExisting(availableKeys)?[AVAILABLE]:[]),...shownDays.filter(d=>d>=today)];
+      const current=destinations.indexOf(day||AVAILABLE),target=destinations[Math.max(0,Math.min(destinations.length-1,current+(e.key==='ArrowUp'?-1:1)))];
+      if(target)moveClientWork(draftKeys,availableKeys,target);
+    }
+    return <section className="mcp-client" key={client.key}>
+      <header className="mcp-client-head">
+        <button type="button" className="mcp-grip" aria-label={`Drag eligible work for ${client.name}`} title="Drag all eligible work in this client group" disabled={blocked} draggable={!blocked} onDragStart={e=>startDragKeys(e,draftKeys,availableKeys)} onDragEnd={endDrag} onKeyDown={clientKeyboardMove}><GripVertical size={18}/></button>
+        <input type="checkbox" aria-label={`Select eligible work for ${client.name}`} checked={allChecked} disabled={blocked} ref={el=>{if(el)el.indeterminate=partial;}} onChange={selectClient}/>
+        <button type="button" className="mcp-client-toggle" aria-expanded={open} onClick={()=>setCollapsedClients(p=>({...p,[stateKey]:open}))}><ChevronDown className={open?'':'mcp-folded'} size={17}/><strong>{client.name}</strong></button>
+        <small className="mcp-client-count">{counts}</small>
+      </header>
+      {open&&<div className="mcp-client-body">
+        {client.drafts.map(draftRow)}
+        {client.available.length>0&&<div className="mcp-client-available">{client.drafts.length>0&&<div className="mcp-client-subtitle">Existing available work</div>}{client.available.map(existingAvailableRow)}</div>}
+        {client.existing.length>0&&<div className="mcp-client-existing"><div className="mcp-client-subtitle">{day?'Existing planned work':'Existing work'}</div>{client.existing.map(existingPlannedRow)}</div>}
+      </div>}
+    </section>;
+  }
   function lane(day,items){
     const key=day||AVAILABLE,enabled=!day||day>=today;
     const visible=items.filter(matches),ids=visible.map(r=>r.key),confirmed=existing.filter(t=>!plannedMoveIds.has(t.id)&&(t.execution_date||null)===(day||null));
-    const context=day?confirmed:confirmed.filter(t=>t.status!=='todo');
+    const context=(day?confirmed:confirmed.filter(t=>t.status!=='todo')).filter(t=>!query.trim()||[t.client_name,t.name,t.task_type].filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+    const clientGroups=groupReviewClients(visible,day?[]:visibleAvailable,context);
     const allChecked=ids.length>0&&ids.every(k=>selected.includes(k));
-    const hovered=!!dragKind&&over===key,allowed=canDropOnDay(key,today,dragKind);
+    const hovered=!!dragKind&&over===key,allowed=canDropOnDay(key,today,dragKind,dragCanReturn());
     return <section key={key} data-mcp-day={key} className={`mcp-day ${hovered?(allowed?'mcp-drop':'mcp-drop-blocked'):''} ${!enabled?'mcp-past':''} ${day===today?'mcp-today':''} ${!day?'mcp-available':''}`}>
       <header className="mcp-day-head">
         <input type="checkbox" aria-label={`Select all drafts for ${dateLabel(day)}`} disabled={busy||!ids.length} checked={allChecked} ref={el=>{if(el)el.indeterminate=ids.some(k=>selected.includes(k))&&!allChecked;}} onChange={()=>changeSelection(ids)}/>
@@ -263,16 +356,9 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
         <small>{items.length} proposed · {confirmed.length} existing</small>
       </header>
       {!collapsed[key]&&<>
-        {visible.map(row=><article className={`mcp-draft-row ${selected.includes(row.key)?'mcp-selected':''}`} key={row.key}>
-          <button type="button" className="mcp-grip" aria-label={`Drag ${row.name}; Alt Up or Down to move by keyboard`} title="Drag to a day or Available work" disabled={busy} draggable={!busy} onDragStart={e=>startDrag(e,row)} onDragEnd={endDrag} onKeyDown={e=>keyboardMove(e,row)}><GripVertical size={18}/></button>
-          <input type="checkbox" aria-label={`Select ${row.name}`} checked={selected.includes(row.key)} onChange={()=>changeSelection([row.key])} disabled={busy}/>
-          <div className="mcp-row-main"><strong>{row.client_name}</strong><span>{row.name}</span><small>{LABELS[row.operation]}{row.karbon_title?' · '+row.karbon_title:''}{row.proposal.groups?.filter(g=>g===row.proposal.groups[row.index]).length>1?' · Linked group':''}</small><Detail item={row}/></div>
-          <div className="mcp-row-meta">{row.deadline&&<small className={row.after_deadline||row.deadline<today?'ww-overdue':''}>Due {dateLabel(row.deadline,{day:'numeric',month:'short'})}{row.after_deadline?' · Planned late':''}</small>}<small>Expires {expiryLabel(row.proposal.expires_at)}</small></div>
-          <button type="button" className="cb-btn cb-btn-sm mcp-remove" title="Remove from draft" aria-label={`Remove ${row.name} from draft`} disabled={busy} onClick={()=>remove([row.key])}><Trash2 size={15}/></button>
-        </article>)}
-        {!visible.length&&(day||!visibleAvailable.length)&&<div className="mcp-drop-empty">{!enabled?'Past date':items.length?'No matching proposals':'Drop proposed work here'}</div>}
-        {!day&&!!availableGroups.length&&<div className="mcp-available-existing"><div className="mcp-available-toolbar"><strong>Existing available work</strong><small>{availableGroups.reduce((n,g)=>n+g.available.length,0)} tasks</small><label><input type="checkbox" disabled={busy||!loaded||!selectableAvailable.length} checked={!!selectableAvailable.length&&selectableAvailable.every(k=>availableSelection.includes(k))} onChange={()=>toggleAvailable(selectableAvailable)}/> Select available to drag</label>{selectedAvailable.length>0&&<small>{selectedAvailable.reduce((n,g)=>n+g.members.length,0)} selected for drafting</small>}</div>{visibleAvailable.map(existingAvailableRow)}{!visibleAvailable.length&&<div className="mcp-drop-empty">No matching available work</div>}</div>}
-        {!!context.length&&<details className="mcp-existing"><summary>{context.length} existing ClockBook task(s) · read-only</summary>{context.slice(0,100).map(t=><div key={t.id}><span>{t.client_name||''} · {t.name}</span><small>{workIndex.get(t.id)?.karbonWorkKey?'Karbon-linked':workIndex.get(t.id)?'ClockBook planned work':'Existing task'}{t.status!=='todo'?' · In progress':''}</small></div>)}{context.length>100&&<p>Showing first 100; see My Work for the rest.</p>}</details>}
+        {!day&&!!availableGroups.length&&<div className="mcp-available-toolbar"><strong>Existing available work</strong><small>{availableGroups.reduce((n,g)=>n+g.available.length,0)} tasks</small><label><input type="checkbox" disabled={busy||!loaded||!selectableAvailable.length} checked={!!selectableAvailable.length&&selectableAvailable.every(k=>availableSelection.includes(k))} onChange={()=>toggleAvailable(selectableAvailable)}/> Select available to drag</label>{selectedAvailable.length>0&&<small>{selectedAvailable.reduce((n,g)=>n+g.members.length,0)} selected for drafting</small>}</div>}
+        {clientGroups.map(client=>clientSection(client,day))}
+        {!clientGroups.length&&<div className="mcp-drop-empty">{!enabled?'Past date':query.trim()?'No matching work':'Drop proposed work here'}</div>}
       </>}
     </section>;
   }
@@ -283,10 +369,10 @@ export default function McpProposalReview({today,onBack,onApplied,tasks=[],workI
   return <div className="mcp-review-page"><header className="cb-page-head"><div><div className="cb-page-title cb-serif">Review proposals</div><div className="cb-page-sub">Edit Claude’s plan here before applying it to Planner.</div></div><button type="button" className="cb-btn" onClick={onBack} disabled={busy}><ArrowLeft size={16}/> My work</button></header>
     <div className="mcp-review-controls"><div className="ww-week-nav"><button className="cb-btn" aria-label="Previous week" onClick={()=>setWeek(w=>shiftDay(w,-7))}><ChevronLeft size={16}/></button><div className="ww-week-caption"><strong>{relativeWeekLabel(week,today)}</strong><small>{dateLabel(days[0],{day:'numeric',month:'short'})} – {dateLabel(days[6],{day:'numeric',month:'short',year:'numeric'})}</small></div><button className="cb-btn" aria-label="Next week" onClick={()=>setWeek(w=>shiftDay(w,7))}><ChevronRight size={16}/></button></div><button className="cb-btn" onClick={()=>setWeek(mondayOf(today))}><Calendar size={15}/> This week</button><button className="cb-btn" onClick={()=>setWeek(shiftDay(mondayOf(today),7))}>Next week</button><label className="mcp-following"><input type="checkbox" checked={following} onChange={e=>setFollowing(e.target.checked)}/> Show following week</label><input className="cb-input mcp-search" placeholder="Search client or task" aria-label="Search proposals" value={query} onChange={e=>setQuery(e.target.value)}/><button className="cb-btn mcp-refresh" disabled={busy} aria-label={refreshing?"Refreshing proposals":"Refresh proposals"} onClick={()=>run(async()=>{await onApplied?.();})}><RefreshCw className={refreshing?"mcp-refresh-spin":undefined} size={15}/> Refresh</button><span className="mcp-sr-only" role="status">{refreshing?"Loading proposals…":""}</span></div>
     {otherCount>0&&<div className="mcp-other-weeks"><small>{otherCount} proposed task(s) on other weeks.</small>{datedWeeks.filter(d=>d!==week&&(!following||d!==shiftDay(week,7))).map(d=><button key={d} className="cb-btn cb-btn-sm" onClick={()=>setWeek(d)}>{dateLabel(d,{day:'numeric',month:'short'})}</button>)}</div>}
-    <div className="mcp-bulk-bar"><label><input type="checkbox" checked={visibleKeys.length>0&&visibleKeys.every(k=>selected.includes(k))} disabled={busy||!visibleKeys.length} onChange={()=>changeSelection(visibleKeys)}/> Select visible</label>{firstLoad?<div className="cb-skeleton-bar mcp-skeleton-bulk" aria-hidden="true"/>:<strong>{selectedRows.length} selected · {rows.length} proposed</strong>}<button className="cb-btn cb-btn-sm" disabled={busy||!rows.length} onClick={()=>changeSelection(rows.map(r=>r.key))}>Select all</button>{selectedRows.length>0&&<><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setSelected([])}>Clear</button><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>remove(selected)}>Remove selected</button>{canClose&&selectedRows.every(r=>r.karbon_work_id)&&<button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>closeKarbon(selected)}>Close in Karbon</button>}<button className="cb-btn cb-btn-primary" disabled={busy} onClick={()=>approve(selected)}>Approve selected</button></>}<button className="cb-btn cb-btn-primary mcp-approve-all" disabled={busy||!rows.length} onClick={()=>approve(rows.map(r=>r.key))}>Approve all weeks</button></div>
+    <div className="mcp-bulk-bar"><label><input type="checkbox" checked={visibleKeys.length>0&&visibleKeys.every(k=>selected.includes(k))} disabled={busy||!visibleKeys.length} onChange={()=>changeSelection(visibleKeys)}/> Select visible</label>{firstLoad?<div className="cb-skeleton-bar mcp-skeleton-bulk" aria-hidden="true"/>:<strong>{selectedRows.length} selected · {rows.length} proposed</strong>}<button className="cb-btn cb-btn-sm" disabled={busy||!rows.length} onClick={()=>changeSelection(rows.map(r=>r.key))}>Select all</button>{selectedExisting.length>0&&<><small>{selectedExisting.reduce((n,g)=>n+g.members.length,0)} existing selected to drag</small><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setAvailableSelection([])}>Clear existing selection</button></>}{selectedRows.length>0&&<><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setSelected([])}>Clear</button><button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>remove(selected)}>Remove selected</button>{canClose&&selectedRows.every(r=>r.karbon_work_id)&&<button className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>closeKarbon(selected)}>Close in Karbon</button>}<button className="cb-btn cb-btn-primary" disabled={busy} onClick={()=>approve(selected)}>Approve selected</button></>}<button className="cb-btn cb-btn-primary mcp-approve-all" disabled={busy||!rows.length} onClick={()=>approve(rows.map(r=>r.key))}>Approve all weeks</button></div>
     {error&&<p role="alert" className="mcp-proposal-error">{error}</p>}{message&&<p role="status" className="mcp-proposal-success">{message}</p>}
-    <div ref={listRef} className="mcp-day-list" aria-busy={refreshing} onDragOver={onListDragOver} onDrop={onListDrop}>{loaded&&!rows.length&&<p className="cb-hint">No pending proposals. Drag available work into a day or ask Claude to draft your work.</p>}{renderDay(null)}{days.map(renderDay)}{following&&<><h3 className="mcp-week-heading">{relativeWeekLabel(shiftDay(week,7),today)} · {dateLabel(followingDays[0],{day:'numeric',month:'short'})} – {dateLabel(followingDays[6],{day:'numeric',month:'short'})}</h3>{followingDays.map(renderDay)}</>}</div>
+    <div ref={listRef} className="mcp-day-list" aria-busy={refreshing} onDragOver={onListDragOver} onDrop={onListDrop}>{loaded&&!rows.length&&<p className="cb-hint">No pending proposals. Drag available or planned work to revise your plan, or ask Claude to draft it.</p>}{renderDay(null)}{days.map(renderDay)}{following&&<><h3 className="mcp-week-heading">{relativeWeekLabel(shiftDay(week,7),today)} · {dateLabel(followingDays[0],{day:'numeric',month:'short'})} – {dateLabel(followingDays[6],{day:'numeric',month:'short'})}</h3>{followingDays.map(renderDay)}</>}</div>
     <details className="mcp-proposal-manual"><summary>Look up a proposal by reference</summary><form onSubmit={e=>{e.preventDefault();run(async()=>{const p=await api.getMcpProposal(reference.trim());assertLive();if(p.status==='executed')setMessage(`Proposal executed: ${p.results.length} task(s).`);else if(p.status==='expired')setMessage('Proposal expired. Ask Claude to prepare a new one.');else {const d=p.items.find(i=>i.planned_date)?.planned_date;if(d)setWeek(mondayOf(d));setMessage('Pending proposal loaded in the list.');}});}}><input className="cb-input" aria-label="Proposal reference" value={reference} onChange={e=>setReference(e.target.value)} placeholder="mcp_..." maxLength={36}/><button className="cb-btn" disabled={busy||!CODE.test(reference.trim())}>Check reference</button></form></details>
-    <p className="cb-hint">Drag proposed or existing available work by its handle. Linked groups stay together. Approving rechecks the final dates, permissions and work. Past dates cannot receive drops. Drag into the upper or lower part of the list to scroll; show the following week to plan across weeks. Existing dated work is shown for context; only approved draft changes are applied.</p>
+    <p className="cb-hint">Drag proposed, available or existing planned work by its handle. Linked groups stay together. Approving rechecks the final dates, permissions and work. Past dates cannot receive drops. Drag into the upper or lower part of the list to scroll; show the following week to plan across weeks. Existing queued work can be rescheduled; in-progress work is read-only. Only approved draft changes are applied.</p>
   </div>;
 }
