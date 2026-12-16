@@ -131,7 +131,23 @@ def output(db,member,row):
                          items=[] if status=='expired' else items,results=results,instruction=instructions[status]).model_dump(mode='json')
 
 
-def prepare(core,db,member,tool,args,grant_key,issued,expires):
+def prepare_browser_plan(core,db,member,payload):
+    """Stage a move through the employee's live browser, not an OAuth token.
+
+    The stored issue timestamp is the current browser preparation time. It
+    binds the proposal to the current grant/epoch exactly like model drafts.
+    """
+    browser_session(db,member)
+    member,key,_=active_grant(db,member)
+    issued=now()
+    return prepare(core,db,member,'prepare_work_plan',payload.model_dump(mode='json'),
+                   key,issued,issued+75,browser=True)
+
+
+def prepare(core,db,member,tool,args,grant_key,issued,expires,*,browser=False):
+    require(not browser or tool=='prepare_work_plan')
+    if browser:browser_session(db,member)
+    event='mcp_proposal_browser_prepare' if browser else 'mcp_proposal_prepare'
     payload=WRITE_CONTRACTS[tool][0].model_validate(args)
     req=payload.model_dump(mode='json')
     request_hash=digest({'kind':tool,'payload':req})
@@ -140,11 +156,11 @@ def prepare(core,db,member,tool,args,grant_key,issued,expires):
     core._enforce_rate_limit(db,f'mcp-proposal-member:{member.tenant_id}:{member.id}',12,60)
     core._enforce_rate_limit(db,f'mcp-proposal-tenant:{member.tenant_id}',40,60)
     existing=by_request(db,member,payload.request_id)
-    if existing:
+    if existing and not browser:
         actual=check_row(db,member,existing)
         require(hmac.compare_digest(existing.request_hash,request_hash))
         response=output(db,actual,existing)
-        audit(db,actual,'mcp_proposal_prepare','replayed',existing.id);db.commit()
+        audit(db,actual,event,'replayed',existing.id);db.commit()
         return response
     # Cached work is only a proposed preview, never write authority. These reads
     # may charge independent API quotas; no transaction locks have been acquired.
@@ -153,17 +169,26 @@ def prepare(core,db,member,tool,args,grant_key,issued,expires):
     # Serialize proposal creation and grant changes. PostgreSQL is mandatory for
     # deployment; SQLite is used only for single-threaded source tests.
     member,_,rev=active_grant(db,member,key=grant_key,issued=issued,lock=True)
+    if browser:browser_session(db,member,lock=True)
     require(now()<expires)
     existing=by_request(db,member,payload.request_id)
     if existing:
         check_row(db,member,existing)
         require(hmac.compare_digest(existing.request_hash,request_hash))
         response=output(db,member,existing)
-        audit(db,member,'mcp_proposal_prepare','replayed',existing.id);db.commit()
+        audit(db,member,event,'replayed',existing.id);db.commit()
         return response
     # Never allow an employee or a model to accumulate an unlimited pending queue.
-    pending=db.query(m.McpActionProposal.id).filter_by(tenant_id=member.tenant_id,member_id=member.id,state='pending').filter(m.McpActionProposal.expires_at>now()).limit(11).all()
+    pending=db.query(m.McpActionProposal).filter_by(tenant_id=member.tenant_id,member_id=member.id,state='pending').filter(m.McpActionProposal.expires_at>now()).limit(11).all()
     require(len(pending)<10)
+    if tool=='prepare_work_plan':
+        # Neither a browser drop nor a new model plan should silently duplicate
+        # an outstanding move. Grant changes and expired proposals are excluded.
+        task_ids={move.task_id for move in payload.moves}
+        for prior in pending:
+            if (prior.kind=='prepare_work_plan' and prior.user_id==member.user_id
+                and prior.grant_key==grant_key and prior.policy_revision==rev):
+                require(not any(item.get('task_id') in task_ids for item in prior.preview))
     prepared=build(core,db,member,payload,works)
     preview=prepared.projection()
     created=now()
@@ -179,7 +204,7 @@ def prepare(core,db,member,tool,args,grant_key,issued,expires):
         state='pending',created_at=created,expires_at=created+PROPOSAL_TTL_SECONDS,result=[])
     db.add(row);db.flush()
     response=output(db,member,row)
-    audit(db,member,'mcp_proposal_prepare','success',row.id);db.commit()
+    audit(db,member,event,'success',row.id);db.commit()
     return response
 
 

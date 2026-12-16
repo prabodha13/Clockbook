@@ -1,7 +1,7 @@
 """Normal ClockBook browser-only review and confirmation; never registered as MCP tools."""
 import os
 from fastapi import Depends, HTTPException, Response
-from mcp_write_contracts import ProposalId, BrowserApproval, BrowserDraftEdit
+from mcp_write_contracts import ProposalId, BrowserApproval, BrowserDraftEdit, PlanProposal
 
 
 def proposal_access_available(db,member):
@@ -49,6 +49,20 @@ def register(app,core):
             return pending_proposals(db,member,details=details)
         except Exception:
             db.rollback()
+            raise unavailable() from None
+
+    @app.post('/api/mcp/proposals/plan',include_in_schema=False)
+    def stage_existing_work(payload:PlanProposal,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        response.headers['Cache-Control']='no-store'
+        from mcp_write_service import prepare_browser_plan, audit
+        try:
+            return prepare_browser_plan(core,db,member,payload)
+        except Exception:
+            db.rollback()
+            try:
+                audit(db,member,'mcp_proposal_browser_prepare','rejected');db.commit()
+            except Exception:
+                db.rollback()
             raise unavailable() from None
 
     @app.get('/api/mcp/proposals/{proposal_id}',include_in_schema=False)
