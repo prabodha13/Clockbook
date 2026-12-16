@@ -14,7 +14,7 @@ class ProposalProtocolTest(unittest.TestCase):
             return int(time.time())+300 if token=='valid-token' else None
         async def proposal(endpoint,secret,token,name,args):
             calls.append((name,args))
-            return ProposalResult(proposal_id='mcp_'+'a'*32,status='awaiting_confirmation',expires_at=int(time.time())+300,items=[],results=[],instruction='Review in ClockBook Planner.')
+            return ProposalResult(proposal_id='mcp_'+'a'*32,status='awaiting_confirmation',expires_at=int(time.time())+300,items=[],results=[],instruction='Review and approve this proposal in ClockBook Planner.')
         with patch.dict(os.environ,{**ENV,'CLOCKBOOK_MCP_PHASE2_ENABLED':'true','CLOCKBOOK_MCP_PHASE34_ENABLED':'true'}),patch('server.verify_remote',verify),patch('proposal_tools.remote_proposal',proposal):
             with TestClient(build(),base_url='https://mcp.example') as client:
                 headers={'Accept':'application/json, text/event-stream','Authorization':'Bearer valid-token','MCP-Protocol-Version':'2025-11-25'}
@@ -26,11 +26,12 @@ class ProposalProtocolTest(unittest.TestCase):
                 for t in tools:
                     self.assertFalse(t['inputSchema']['additionalProperties']);self.assertFalse(t['outputSchema']['additionalProperties'])
                 args={'request_id':'request_123','tasks':[{'kind':'ordinary','client_id':'client1','name':'Review invoices','work_role':'Accounting Associate','task_type':'Bookkeeping'}]}
-                for name,arguments in [('prepare_task_creation',args),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32})]:
+                plan={'request_id':'request_plan_123','moves':[{'task_id':'task1','expected_planned_date':None,'new_planned_date':'2026-12-17'}]}
+                for name,arguments in [('prepare_task_creation',args),('prepare_work_plan',plan),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32})]:
                     result=call('tools/call',{'name':name,'arguments':arguments})['result']
                     self.assertFalse(result.get('isError',False));self.assertEqual(result['structuredContent']['status'],'awaiting_confirmation')
                 for name,arguments in [('approve_proposal',{}),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32,'confirm':True}),('submit_task',{})]:
                     result=call('tools/call',{'name':name,'arguments':arguments})
                     self.assertTrue('error' in result or result.get('result',{}).get('isError'))
-                self.assertEqual(len(calls),2)
+                self.assertEqual([name for name,_ in calls],['prepare_task_creation','prepare_work_plan','execute_approved_action'])
 if __name__=='__main__':unittest.main()
