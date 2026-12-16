@@ -10,7 +10,7 @@ assert.match(workweek,/if\(proposalView&&mcpProposalsAvailable&&member\.id===cur
 assert.doesNotMatch(review,/getMcpProposalAccess\(|showModal\(|<dialog/);
 assert.match(review,/visibility:count\?"visible":"hidden"/);
 assert.match(review,/onDragStart=\{e=>startDrag\(e,row\)\}/);
-assert.match(review,/onDrop:e=>drop\(e,day\)/);
+assert.match(review,/onDragOver=\{onListDragOver\} onDrop=\{onListDrop\}/);
 assert.match(css,/\.mcp-proposal-count\{[^}]*width:24px/);
 console.log('PASS: dedicated authorized list, stable count, drag/drop wiring');
 // Both weeks share one scrollable vertical list; neither days nor headings may shrink.
@@ -34,3 +34,10 @@ assert.match(review,/returnedAvailableKeys\(g.all/);
 assert.doesNotMatch(review,/api\.moveWorkweek\(/);
 assert.match(workweek,/groupingReady=\{groupingReady\}/);
 console.log('PASS: existing backlog drops create pending drafts, not operational moves');
+
+assert.match(review,/data-mcp-day=\{key\}/);
+assert.match(review,/canDropOnDay\(day,today,kind\)/);
+assert.match(review,/scroller.current\?\.track\(e.clientX,e.clientY\)/);
+assert.match(review,/Past date · cannot drop/);
+assert.match(css,/mcp-drop-pulse/);
+console.log('PASS: whole-list drop handling, visible past days, continuous scroll and destination feedback');
