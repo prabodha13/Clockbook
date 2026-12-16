@@ -46,3 +46,53 @@ const original={proposal_id:'p',groups:[0,0,2],items:[{operation:'move',task_id:
 assert.deepEqual([...returnedAvailableKeys(flattenDrafts([original]),['p:0','p:2'],'available')],['p:0','p:1']);
 assert.equal(returnedAvailableKeys(flattenDrafts([original]),['p:0'],'2026-12-23').size,0);
 console.log('PASS: existing available work, linked grouping, batching, no duplicate pending moves and returning a draft without deleting');
+
+const {groupReviewClients,reviewClientSelection}=await import('../src/mcpProposalDrafts.js');
+const groupedRows=flattenDrafts([
+  {proposal_id:'grouped',groups:[0,0,2,3],items:[
+    {client_id:'c',client_name:'Internal Admin',name:'First',planned_date:'2026-12-22'},
+    {client_id:'c',client_name:'Internal Admin',name:'Linked',planned_date:'2026-12-23'},
+    {client_id:'c',client_name:'Internal Admin',name:'Independent',planned_date:'2026-12-22'},
+    {client_id:'distinct',client_name:'Internal Admin',name:'Other client',planned_date:'2026-12-22'}
+  ]}
+]);
+const confirmed=task('approved','2026-12-22',{client_name:'Internal Admin'});
+const dayRows=groupedRows.filter(r=>r.planned_date==='2026-12-22');
+const clientGroups=groupReviewClients(dayRows,available,[confirmed]);
+assert.equal(clientGroups.length,2); // same display name cannot merge distinct IDs
+const client=clientGroups.find(g=>g.drafts.some(r=>r.client_id==='c'));
+assert.deepEqual(client.drafts.map(r=>r.name),['First','Independent']);
+assert.equal(client.existing[0].id,'approved');
+assert.equal(client.available.length,3);
+const selection=reviewClientSelection(client,groupedRows,['grouped:0','grouped:1'],[]);
+assert.deepEqual(selection.draftKeys,['grouped:0','grouped:1','grouped:2']); // includes linked sibling on another date
+assert.deepEqual(selection.availableKeys,['task:c','work:w']); // excludes the blocked training task
+assert.equal(selection.partial,true);
+assert.equal(selection.allChecked,false);
+assert.equal(reviewClientSelection(client,groupedRows,selection.draftKeys,selection.availableKeys).allChecked,true);
+assert.equal(reviewClientSelection({drafts:[],available:[],existing:[confirmed]},groupedRows,[],[]).eligible,false);
+assert.equal(groupReviewClients([],[...available],[confirmed]).length,1); // once approved, actual row retains same client group
+assert.equal(groupReviewClients([{key:'x',client_name:'Unknown'},{key:'y',client_name:'Unknown'}]).length,2);
+console.log('PASS: stable client grouping across draft, available and existing tasks; linked selection and read-only exclusions preserved');
+
+const {existingWorkGroups,indexExistingMoveGroups}=await import('../src/mcpProposalDrafts.js');
+const datedTasks=[...queued,task('approved','2026-12-22'),task('runningDated','2026-12-22',{status:'running'}),task('otherDated','2026-12-22',{owner_id:'other'})];
+const allExisting=existingWorkGroups(datedTasks,index,'me',[]);
+assert(allExisting.some(g=>g.key==='task:approved'));
+assert(!allExisting.some(g=>g.key==='task:runningDated'||g.key==='task:otherDated'));
+const byTask=indexExistingMoveGroups(allExisting);
+assert.equal(byTask.get('a'),byTask.get('b'));
+assert.deepEqual(packAvailableMoves(allExisting,['task:approved'],'2026-12-24'),[[{task_id:'approved',expected_planned_date:'2026-12-22',new_planned_date:'2026-12-24'}]]);
+assert.deepEqual(packAvailableMoves(allExisting,['task:approved'],'available'),[[{task_id:'approved',expected_planned_date:'2026-12-22',new_planned_date:null}]]);
+assert.deepEqual(packAvailableMoves(allExisting,['task:approved'],'2026-12-22'),[]);
+assert.deepEqual(packAvailableMoves(allExisting,['work:w'],'2026-12-22').flat().sort((a,b)=>a.task_id.localeCompare(b.task_id)),[
+  {task_id:'a',expected_planned_date:null,new_planned_date:'2026-12-22'},
+  {task_id:'b',expected_planned_date:'2026-12-22',new_planned_date:'2026-12-22'}
+]);
+assert.equal(packAvailableMoves(allExisting,['work:w'],'available').flat().length,2);
+assert(!existingWorkGroups(datedTasks,index,'me',[{operation:'move',task_id:'approved'}]).some(g=>g.key==='task:approved'));
+assert.equal(indexExistingMoveGroups(existingWorkGroups(datedTasks,index,'me',[{operation:'move',task_id:'b'}])).get('a').reason,'Linked work already has a pending draft.');
+assert.deepEqual(reviewClientSelection(client,groupedRows,[],[],byTask).availableKeys.sort(),['task:approved','task:c','work:w']);
+assert.deepEqual(reviewClientSelection({drafts:[],available:[linked],existing:[task('b','2026-12-22'),task('runningDated','2026-12-22')]},[],[],[],byTask).availableKeys,['work:w']);
+assert.equal(indexExistingMoveGroups([linked,{...linked,key:'duplicate'}]).get('a'),null);
+console.log('PASS: approved dates can be revised or cleared; full linked groups, no-op exclusion, exact dates, selection and pending safety');

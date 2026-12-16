@@ -36,8 +36,23 @@ assert.match(workweek,/groupingReady=\{groupingReady\}/);
 console.log('PASS: existing backlog drops create pending drafts, not operational moves');
 
 assert.match(review,/data-mcp-day=\{key\}/);
-assert.match(review,/canDropOnDay\(day,today,kind\)/);
+assert.match(review,/canDropOnDay\(day,today,kind,dragCanReturn\(\)\)/);
 assert.match(review,/scroller.current\?\.track\(e.clientX,e.clientY\)/);
 assert.match(review,/Past date · cannot drop/);
 assert.match(css,/mcp-drop-pulse/);
 console.log('PASS: whole-list drop handling, visible past days, continuous scroll and destination feedback');
+assert.match(review,/const clientGroups=groupReviewClients\(visible,day\?\[\]:visibleAvailable,context\)/);
+assert.match(review,/clientGroups\.map\(client=>clientSection\(client,day\)\)/);
+assert.match(review,/onDragStart=\{e=>startDragKeys\(e,draftKeys,availableKeys\)\}/);
+assert.match(review,/moveClientWork\(keys,existingKeys,day\)/);
+assert.match(review,/Existing planned work/);
+assert.match(review,/client\.existing\.map\(existingPlannedRow\)/);
+assert.doesNotMatch(review,/<strong>\{row\.client_name\}<\/strong>/);
+assert.match(css,/\.mcp-client-head\{/);
+console.log('PASS: unified collapsible clients, compact task rows, mixed draft drag and visible existing planned work');
+
+assert.match(review,/existingMoveByTask/);
+assert.match(review,/canReturnExisting/);
+assert.match(review,/packAvailableMoves\(existingGroups,keys,destination\)/);
+assert.match(review,/onDragStart=\{e=>startAvailableDrag\(e,group\)\}/);
+console.log('PASS: existing planned work uses the approval-only draft path');

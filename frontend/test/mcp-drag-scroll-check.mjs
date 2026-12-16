@@ -70,3 +70,12 @@ listeners.get('dragleave')({clientX:801,clientY:395});assert.equal(frames.size,0
 scroller.track(500,395);assert.equal(frames.size,1);
 scroller.dispose();assert.equal(frames.size,0);assert.equal(listeners.size,0);
 console.log('PASS: preserve past dates, reject invalid drops, auto-scroll through past days, highlight newly visible targets, nested scrolling and cleanup');
+assert.equal(canDropOnDay(today,today,'mixed'),true);
+assert.equal(canDropOnDay('2026-12-15',today,'mixed'),false);
+assert.equal(canDropOnDay('available',today,'mixed'),false);
+
+assert.equal(canDropOnDay('available',today,'existing',true),true);
+assert.equal(canDropOnDay('available',today,'mixed',true),true);
+assert.equal(canDropOnDay('2026-12-15',today,'existing',true),false);
+assert.equal(canDropOnDay('2026-12-15',today,'mixed',true),false);
+console.log('PASS: dated queued work may return to available, but past dates remain invalid destinations');
