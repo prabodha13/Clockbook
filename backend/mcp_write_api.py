@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from mcp_phase1_identity import validate_claims, subject_key
 from mcp_phase2_api import _unique_pairs, _nonfinite, denied, MAX_REQUEST, MAX_RESPONSE
 from mcp_write_contracts import WRITE_CONTRACTS
-from mcp_write_service import prepare, receipt, audit, enabled
+from mcp_write_service import prepare, receipt, model_pending_proposals, audit, enabled
 from mcp_write_actions import reads, require
 
 
@@ -32,6 +32,11 @@ def authenticated(factory,resolver,config,claims,raw):
             if tool=='execute_approved_action':
                 reads.core._enforce_rate_limit(db,f'mcp-receipt-member:{member.tenant_id}:{member.id}',30,60)
                 data=receipt(db,member,args['proposal_id'])
+            elif tool=='get_my_pending_proposals':
+                reads.core._enforce_rate_limit(db,f'mcp-pending-member:{member.tenant_id}:{member.id}',30,60)
+                reads.core._enforce_rate_limit(db,f'mcp-pending-tenant:{member.tenant_id}',120,60)
+                data=model_pending_proposals(db,member,grant_key=subject_key(config.issuer,sub),issued=issued,expires=expires)
+                audit(db,member,'mcp_proposal_list','success');db.commit()
             else:
                 data=prepare(reads.core,db,member,tool,args,subject_key(config.issuer,sub),issued,expires)
             if len(json.dumps(data,ensure_ascii=False).encode('utf-8'))>MAX_RESPONSE:return None,503

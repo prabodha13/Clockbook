@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 import models as m
 from mcp_phase1_policy import ENABLE_KEY, EPOCH_KEY, setting, lock_workspace, revision, member_grants
-from mcp_write_contracts import WRITE_CONTRACTS, ProposalResult, ProposalItem, ResultItem, CreateProposal
+from mcp_write_contracts import WRITE_CONTRACTS, ProposalResult, ProposalItem, ResultItem, CreateProposal, PendingProposalItem, PendingProposal, PendingProposalsResult
 from mcp_write_actions import (Rejected, require, work_keys, read_work, live_work, build, execute, own_task, reads, move_context)
 
 
@@ -328,16 +328,68 @@ def edit_draft(core,db,member,identifier,edit):
     return response
 
 
+def pending_rows(db,member,key,rev,*,limit=11):
+    # The browser inbox and OAuth discovery use the same exact scope and order.
+    # Neither caller can select another tenant, employee, user or grant.
+    return (db.query(m.McpActionProposal)
+            .filter_by(tenant_id=member.tenant_id,member_id=member.id,user_id=member.user_id,
+                       grant_key=key,policy_revision=rev,state='pending')
+            .filter(m.McpActionProposal.expires_at>now())
+            .order_by(m.McpActionProposal.created_at.desc(),m.McpActionProposal.id.desc())
+            .limit(limit).populate_existing().all())
+
+
+def model_pending_proposals(db,member,*,grant_key,issued,expires):
+    """Read the employee's live draft inbox using the existing OAuth/grant gates.
+
+    Mirrors the browser's scope and integrity checks. A fresh browser session
+    is not needed for this strictly read-only projection; approval still is.
+    No Karbon fetch, task update, draft edit, digest or operational write.
+    """
+    require(now()<expires)
+    member,key,rev=active_grant(db,member,key=grant_key,issued=issued)
+    scope=(member.tenant_id,member.id,member.user_id,member.pod_id,member.role,member.email)
+    rows=pending_rows(db,member,key,rev,limit=12)
+    partial=len(rows)>11
+    proposals=[]
+    for row in rows[:11]:
+        try:
+            actual=check_row(db,member,row)
+            result=output(db,actual,row)
+            if result['status']!='awaiting_confirmation':
+                continue
+            require(bool(result['items']))
+            groups=draft_groups(db,actual,row)
+            require(len(groups)==len(result['items']))
+            items=[]
+            for item,group in zip(result['items'],groups):
+                # Explicit minimal projection; omit bank labels, internal
+                # approval hashes, role/tenant bindings, results and raw payload.
+                if item.get('bank_account_id'):
+                    require(reads.scoped(db,actual,m.BankAccount).filter_by(
+                        id=item['bank_account_id'],client_id=item['client_id']).first() is not None)
+                fields={name:item[name] for name in PendingProposalItem.model_fields if name!='group_index'}
+                items.append(PendingProposalItem(**fields,group_index=group))
+            proposals.append(PendingProposal(proposal_id=result['proposal_id'],
+                status='awaiting_confirmation',created_at=row.created_at,expires_at=result['expires_at'],items=items))
+        except (Rejected,reads.Unavailable,ValidationError,ValueError,TypeError,KeyError):
+            # Invalid, stale or out-of-scope drafts are never exposed. Tell
+            # the model not to infer that this is a complete duplicate check.
+            partial=True
+    actual,current_key,current_rev=active_grant(db,member,key=grant_key,issued=issued)
+    require(current_key==key and current_rev==rev and
+            (actual.tenant_id,actual.id,actual.user_id,actual.pod_id,actual.role,actual.email)==scope)
+    as_of=now()
+    require(as_of<expires)
+    return PendingProposalsResult(as_of=as_of,partial=partial,
+        proposals=[p for p in proposals if p.expires_at>as_of]).model_dump(mode='json')
+
+
 def pending_proposals(db, member, *, details=False):
     """Browser-only, bounded discovery; detailed mode returns only the actor's digest-bound drafts."""
     browser_session(db,member)
     member,key,rev=active_grant(db,member)
-    rows=(db.query(m.McpActionProposal)
-          .filter_by(tenant_id=member.tenant_id,member_id=member.id,user_id=member.user_id,
-                     grant_key=key,policy_revision=rev,state='pending')
-          .filter(m.McpActionProposal.expires_at>now())
-          .order_by(m.McpActionProposal.created_at.desc(),m.McpActionProposal.id.desc())
-          .limit(11).populate_existing().all())
+    rows=pending_rows(db,member,key,rev)
     proposals=[]
     for row in rows:
         try:

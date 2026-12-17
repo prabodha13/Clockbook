@@ -265,6 +265,6 @@ DESCRIPTIONS = {
     'get_client_bank_accounts': 'Read selection labels for an available client.',
     'get_my_karbon_work': 'Read your assigned outstanding work and deadlines. Outstanding does not prove work is unfinished. Confirm with the employee before planning. Results may be incomplete.',
     'get_my_tasks': 'Read your own operational tasks, work associations and planning dates.',
-    'get_my_plan': 'Read your planned, available and missed work for a calendar range.',
+    'get_my_plan': 'Read your planned, available and missed work for a calendar range. Draft proposals are not applied work; if available, also read get_my_pending_proposals before preparing a plan.',
     'get_task_creation_context': 'Read creation requirements for a client, template, assigned work or your previous linked task. This is guidance only and does not create or change work.',
 }

@@ -135,6 +135,46 @@ class ProposalResult(Closed):
     instruction: Literal['Review and approve this proposal in ClockBook Planner.','This proposal has been executed.','This proposal expired. Prepare a new proposal.']
 
 
+# A zero-argument, employee-bound read. This is not the browser approval
+# payload: no digest, request IDs, token bindings, or approval capability.
+class PendingProposalsRequest(Closed):
+    pass
+
+
+class PendingProposalItem(Closed):
+    operation: Literal['create','import','continue','move']
+    client_id: Id
+    client_name: Text
+    name: Text
+    work_role: Text
+    task_type: Text
+    task_id: Id | None = None
+    previous_task_id: Id | None = None
+    karbon_work_id: Id | None = None
+    template_task_id: Id | None = None
+    bank_account_id: Id | None = None
+    period: PeriodSelection | None = None
+    previous_planned_date: Day | None = None
+    planned_date: Day | None = None
+    deadline: Day | None = None
+    group_index: int = Field(ge=0, le=9)
+
+
+class PendingProposal(Closed):
+    proposal_id: ProposalId
+    status: Literal['awaiting_confirmation']
+    created_at: int = Field(ge=0)
+    expires_at: int = Field(ge=0)
+    items: list[PendingProposalItem] = Field(min_length=1, max_length=10)
+
+
+class PendingProposalsResult(Closed):
+    as_of: int = Field(ge=0)
+    partial: bool
+    # Ten pending proposals, plus one temporary split while approving a subset.
+    proposals: list[PendingProposal] = Field(max_length=11)
+
+
 class BrowserApproval(Closed):
     digest: Digest
     confirm: bool
@@ -174,9 +214,11 @@ WRITE_CONTRACTS = {
     'prepare_task_creation': (CreateProposal, ProposalResult),
     'prepare_work_plan': (PlanProposal, ProposalResult),
     'execute_approved_action': (ReceiptRequest, ProposalResult),
+    'get_my_pending_proposals': (PendingProposalsRequest, PendingProposalsResult),
 }
 WRITE_DESCRIPTIONS = {
-    'prepare_task_creation': 'Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
-    'prepare_work_plan': 'Prepare up to ten changes to the planned dates of your existing eligible queued tasks. Include all queued tasks in a linked work group. No changes are made until you approve in ClockBook. Reuse the request_id on retry.',
+    'prepare_task_creation': 'First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
+    'prepare_work_plan': 'First call get_my_pending_proposals to check current drafts rather than relying on previous conversation. Prepare up to ten changes to the planned dates of your existing eligible queued tasks. Include all queued tasks in a linked work group. No changes are made until you approve in ClockBook. Reuse the request_id on retry.',
+    'get_my_pending_proposals': 'Read your current unexpired pending drafts in ClockBook Plan Studio, including employee-edited dates, original task and Karbon work IDs, linked group indices and expiry times (Unix seconds). Use this before planning to avoid duplicates; do not assume past proposals are still pending. Drafts are not applied work. If partial is true, do not assume unseen drafts are absent. This does not create, edit, approve or execute work.',
     'execute_approved_action': 'Check the result of a proposal after the employee has reviewed and approved it in ClockBook Planner. Approval executes the action inside ClockBook; this tool cannot grant approval or execute an unapproved proposal.',
 }
