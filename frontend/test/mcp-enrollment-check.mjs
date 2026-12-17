@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const source=name=>readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
+const app=source('App.jsx'),settings=source('McpSettings.jsx'),api=source('api.js');
+assert.match(app,/MANAGE_MCP_ACCESS: "manage_mcp_access"/);
+assert.match(app,/currentUser\?\.role === "admin" && hasAdditionalPermission\(currentUser, ACCESS_PERMISSION\.MANAGE_MCP_ACCESS\)/);
+assert.match(app,/canManageMcpAccess && activeWorkspaceId/);
+assert.match(app,/checkbox\(ACCESS_PERMISSION\.MANAGE_MCP_ACCESS, "Manage MCP access"/);
+assert.match(settings,/!policy.can_manage_workspace/);
+assert.match(settings,/change\('invite',!e.invited,e\)/);
+assert.match(settings,/e.identity_ready\|\|e.can_revoke/);
+assert.match(settings,/e.authorized&&<label/);
+assert.match(settings,/change\('write',event.target.checked,e\)/);
+assert.match(settings,/api.startMcpEnrollment\(\)/);
+assert.match(settings,/token===getToken\(\)\)window.location.assign\(result.url\)/);
+assert.match(settings,/if\(!available\)return null/);
+assert.match(api,/\/integrations\/mcp\/enrollment\/start/);
+console.log('PASS: delegated permission visibility, invited employee link, explicit authorisation and proposal controls');
