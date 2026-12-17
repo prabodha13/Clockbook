@@ -2730,14 +2730,18 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
   const karbonWritable = karbonPreview?.writable === true;
   const karbonPolicy = karbonPreview?.templatePolicy;
   const mandatoryTemplate = karbonPolicy?.mode === "mandatory";
-  const karbonCanCreate = karbonWritable && karbonPolicy?.mode !== "blocked" && (!mandatoryTemplate || templates.some(t => t.id === karbonPolicy.template_id));
+  const mappedMode = mandatoryTemplate || karbonPolicy?.mode === "suggested";
+  const mappedTemplateIds = karbonPolicy?.template_ids || (karbonPolicy?.template_id ? [karbonPolicy.template_id] : []);
+  const templateChoices = mappedMode ? templates.filter(t => mappedTemplateIds.includes(t.id)) : templates;
+  const mappingAvailable = !mappedMode || (mappedTemplateIds.length > 0 && templateChoices.length === mappedTemplateIds.length);
+  const karbonCanCreate = karbonWritable && karbonPolicy?.mode !== "blocked" && mappingAvailable;
   const [clientMode, setClientMode] = useState(clients.length ? "existing" : "new");
   const [clientId, setClientId] = useState(karbonPreview?.clientId || "");
   const [newClientName, setNewClientName] = useState("");
   const [newClientCode, setNewClientCode] = useState("");
 
   const [taskMode, setTaskMode] = useState(karbonPreview ? (karbonPolicy && templates.length ? "template" : "custom") : templates.length ? "template" : "custom");
-  const [templateId, setTemplateId] = useState(karbonPolicy?.template_id || "");
+  const [templateId, setTemplateId] = useState(mappedTemplateIds.length === 1 ? mappedTemplateIds[0] : "");
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [bankAccountByTaskId, setBankAccountByTaskId] = useState({});
   const [roleByTaskId, setRoleByTaskId] = useState({});
@@ -2758,7 +2762,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const selectedTemplate = templates.find((t) => t.id === templateId) || null;
+  const selectedTemplate = templateChoices.find((t) => t.id === templateId) || null;
   const clientAccounts = clientMode === "existing" ? bankAccounts.filter((a) => a.client_id === clientId) : [];
 
   useEffect(() => {
@@ -2804,8 +2808,8 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
   async function handleSubmit(e, startImmediately = false) {
     e.preventDefault();
     if (karbonPreview && !karbonCanCreate) return;
-    if (mandatoryTemplate && (taskMode !== "template" || templateId !== karbonPolicy.template_id)) {
-      setError("Use the mandatory template for this Karbon work type."); return;
+    if ((mandatoryTemplate && taskMode !== "template") || (mappedMode && taskMode === "template" && !mappedTemplateIds.includes(templateId))) {
+      setError("Choose one of the mapped templates for this Karbon work type."); return;
     }
     if (karbonWritable && (clientMode !== "existing" || clientId !== karbonPreview.clientId || ownerId !== currentUser.id)) {
       setError("Use the verified existing client and your own account for this pilot."); return;
@@ -2925,11 +2929,11 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             {karbonPlanning && karbonBatchProgress && <><div className="kw-plan-progress"><strong>Work item {karbonBatchProgress.index} of {karbonBatchProgress.total}</strong><span>{karbonPlanLabel}</span></div>{karbonBatchProgress.total>1&&<progress className="kw-plan-progress-bar" value={karbonBatchProgress.index} max={karbonBatchProgress.total}/>}</>}
             {karbonPreview && <div className={karbonPlanning?"cb-field kw-plan-summary":"cb-field"}>{karbonPlanning&&<small>{karbonBatchProgress?.clientName || clients.find(c=>c.id===karbonPreview.clientId)?.name}</small>}<strong>{karbonPlanning?karbonPreview.title:`Karbon work item: ${karbonPreview.title}`}</strong>{karbonPlanning&&<small>{karbonBatchProgress?.status}{karbonBatchProgress?.deadline?` · Deadline: ${karbonBatchProgress.deadline}`:""}</small>}<div>{karbonPlanning ? `Client linked. No timer will start.` : karbonWritable ? "Verified client. Use an existing task or select another subtask. Tasks can only be assigned to you." : (karbonPreview.setupAllowed && karbonPreview.clientMatch === "not_found" ? "Client setup is required before task creation." : "Preview only. No task or timer can be created.")} {!karbonWritable && (karbonPreview.clientId ? "Client code matched." : "No verified client match.")}</div>
               {karbonPolicy?.work_type && <div className="cb-hint">Karbon work type: {karbonPolicy.work_type}</div>}
-              {mandatoryTemplate && <div className="cb-hint">This work type requires its mapped template. Custom tasks are not permitted.</div>}
-              {karbonPolicy?.mode === "suggested" && <div className="cb-hint">Suggested template selected. You may choose a different template or Custom.</div>}
+              {mandatoryTemplate && <div className="cb-hint">Choose one mapped template for this work type. Custom tasks are not permitted.</div>}
+              {karbonPolicy?.mode === "suggested" && <div className="cb-hint">Choose one of the suggested templates or Custom.</div>}
               {karbonPolicy?.mode === "unmapped" && <div className="cb-hint">No template mapping is configured for this work type. Select a template or Custom.</div>}
               {karbonPolicy?.mode === "blocked" && <div className="cb-error">{karbonPolicy.reason}</div>}
-              {mandatoryTemplate && !templates.some(t => t.id === karbonPolicy.template_id) && <div className="cb-error">Mapped template is unavailable. Refresh ClockBook or ask an administrator.</div>}
+              {mappedMode && !mappingAvailable && <div className="cb-error">A mapped template is unavailable. Refresh ClockBook or ask an administrator.</div>}
               {karbonPreview.setupAllowed && !karbonPreview.clientId && karbonPreview.clientMatch === "not_found" && <div className="cb-field" style={{marginTop: 8}}>
                 <div className="cb-hint">No matching ClockBook client. Review and add the client before creating tasks.</div>
                 <div>{karbonPreview.clientName} ({karbonPreview.clientCode})</div>
@@ -2973,7 +2977,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                 <>
                   <div style={{ marginBottom: 10 }}>
                     <SearchableSelect
-                      options={mandatoryTemplate ? templates.filter(t => t.id === karbonPolicy.template_id) : templates} value={templateId} onChange={id => { if (!mandatoryTemplate || id === karbonPolicy.template_id) pickTemplate(id); }}
+                      options={templateChoices} value={templateId} onChange={id => { if (!mappedMode || mappedTemplateIds.includes(id)) pickTemplate(id); }}
                       placeholder="Search templates..." getLabel={(t) => t.name} getSecondary={(t) => t.field}
                     />
                   </div>
@@ -4735,6 +4739,7 @@ function KarbonWorkTypeRules({ templates }) {
   const [workTypes, setWorkTypes] = useState([]);
   const [catalogueBusy, setCatalogueBusy] = useState(false);
   const [catalogueError, setCatalogueError] = useState("");
+  const normalizeRules = entries => entries.map(r => ({work_type:r.work_type,mode:r.mode,template_ids:r.template_ids || (r.template_id ? [r.template_id] : [])}));
   const catalogueAlive = useRef(false);
   async function loadCatalogue(refresh = false) {
     setCatalogueBusy(true); setCatalogueError("");
@@ -4751,7 +4756,7 @@ function KarbonWorkTypeRules({ templates }) {
   }, []);
   useEffect(() => {
     let alive = true;
-    api.getKarbonWorkTypeRules().then(r => { if (alive) { setRules(r.rules); setSavedCount(r.rules.length); setRevision(r.revision); } })
+    api.getKarbonWorkTypeRules().then(r => { if (alive) { setRules(normalizeRules(r.rules)); setSavedCount(r.rules.length); setRevision(r.revision); } })
       .catch(err => { if (alive) setMessage(err.message || "Could not load work type mappings."); });
     return () => { alive = false; };
   }, []);
@@ -4762,13 +4767,13 @@ function KarbonWorkTypeRules({ templates }) {
     setBusy(true); setMessage("");
     try {
       const result = await api.saveKarbonWorkTypeRules(rules, revision);
-      setRules(result.rules); setSavedCount(result.rules.length); setRevision(result.revision); setMessage("Work type mappings saved.");
+      setRules(normalizeRules(result.rules)); setSavedCount(result.rules.length); setRevision(result.revision); setMessage("Work type mappings saved.");
     } catch (err) { setMessage(err.message || "Could not save mappings."); }
     finally { setBusy(false); }
   }
   return <div style={{marginTop: 18, maxWidth: 1000}}>
     <div className="cb-tmpl-name">Karbon work type mapping</div>
-    <div className="cb-hint" style={{margin: "6px 0 10px"}}>Select a work type retrieved from Karbon. Mandatory mappings require the selected ClockBook template. Suggested mappings preselect it. Unmapped work types remain selectable. Applies only to Karbon-initiated tasks.</div>
+    <div className="cb-hint" style={{margin: "6px 0 10px"}}>Select a work type retrieved from Karbon. Select one or more allowed ClockBook templates for each work type. Employees choose one mapped template per work item. Mandatory requires a mapped template; Suggested also allows Custom. Unmapped work types are unrestricted.</div>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:10,flexWrap:"wrap"}}>
       <span className="cb-hint" role="status">{catalogueBusy ? "Loading Karbon work types…" : catalogueError || (workTypes.length ? `${workTypes.length} saved Karbon work types` : "No saved work types. Click Refresh work types to retrieve them.")}</span>
       <button type="button" className="cb-btn cb-btn-sm" disabled={catalogueBusy || busy} onClick={() => loadCatalogue(true)}>Refresh work types</button>
@@ -4785,19 +4790,25 @@ function KarbonWorkTypeRules({ templates }) {
           {rule.work_type && !workTypes.includes(rule.work_type) && <option value={rule.work_type}>{rule.work_type} (saved mapping)</option>}
           {workTypes.map(name => <option key={name} value={name} disabled={rules.some((r,j) => j !== i && r.work_type.toLowerCase() === name.toLowerCase())}>{name}</option>)}
         </select>
-        <select className="cb-select" style={{flex: "1 1 180px"}} aria-label="ClockBook template" value={rule.template_id} required disabled={busy} onChange={e => edit(i, {template_id: e.target.value})}>
-          <option value="">Select template</option>
-          {!templates.some(t => t.id === rule.template_id) && rule.template_id && <option value={rule.template_id}>Unavailable template — replace</option>}
-          {templates.map(t => <option key={t.id} value={t.id}>{t.name} ({t.field})</option>)}
-        </select>
+        <details style={{minWidth:0}}>
+          <summary className="cb-input" aria-label={"Select allowed ClockBook templates for " + (rule.work_type || "work type")} style={{display:"list-item",cursor:"pointer",minHeight:38,padding:"8px 10px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={rule.template_ids.map(id=>templates.find(t=>t.id===id)?.name || "Unavailable template").join(", ")}>
+            {rule.template_ids.length === 0 ? "Select templates" : rule.template_ids.length === 1 ? templates.find(t=>t.id===rule.template_ids[0])?.name || "Unavailable template" : `${rule.template_ids.length} templates selected`}
+          </summary>
+          <fieldset disabled={busy} style={{border:"1px solid var(--line)",borderRadius:6,padding:8,margin:"4px 0 0",minWidth:0,maxHeight:220,overflowY:"auto"}}>
+            <legend className="cb-hint">Allowed templates (select up to 20)</legend>
+            {rule.template_ids.filter(id=>!templates.some(t=>t.id===id)).map(id=><label key={id} style={{display:"flex",gap:6,alignItems:"center",padding:"4px 0"}}><input type="checkbox" checked onChange={()=>edit(i,{template_ids:rule.template_ids.filter(x=>x!==id)})}/> Unavailable template (remove)</label>)}
+            {templates.map(t=><label key={t.id} style={{display:"flex",gap:6,alignItems:"flex-start",padding:"4px 0",overflowWrap:"anywhere",fontSize:12}}><input type="checkbox" checked={rule.template_ids.includes(t.id)} disabled={!rule.template_ids.includes(t.id) && (rule.template_ids.length>=20 || !t.tasks?.length)} onChange={()=>edit(i,{template_ids:rule.template_ids.includes(t.id)?rule.template_ids.filter(x=>x!==t.id):[...rule.template_ids,t.id]})}/><span>{t.name} ({t.field}){!t.tasks?.length?" · empty":""}</span></label>)}
+            {!templates.length&&<span className="cb-hint">No templates available.</span>}
+          </fieldset>
+        </details>
         <select className="cb-select" aria-label="Template rule" value={rule.mode} disabled={busy} onChange={e => edit(i, {mode: e.target.value})}>
           <option value="mandatory">Mandatory</option><option value="suggested">Suggested</option>
         </select>
         <button type="button" className="cb-btn cb-btn-sm" style={{justifySelf:"start",width:"auto",height:38}} disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
       </div>)}
       <div style={{display: "flex", gap: 8}}>
-        <button type="button" className="cb-btn" disabled={!revision || busy || catalogueBusy || !workTypes.length || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_id: "", mode: "mandatory"}])}>Add mapping</button>
-        <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy || rules.some(r => !r.work_type || !r.template_id)}>{busy ? "Saving..." : "Save mappings"}</button>
+        <button type="button" className="cb-btn" disabled={!revision || busy || catalogueBusy || !workTypes.length || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_ids: [], mode: "mandatory"}])}>Add mapping</button>
+        <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy || rules.some(r => !r.work_type || !r.template_ids.length || r.template_ids.some(id=>!templates.some(t=>t.id===id && t.tasks?.length)))}>{busy ? "Saving..." : "Save mappings"}</button>
       </div>
     </form>
     </div>
