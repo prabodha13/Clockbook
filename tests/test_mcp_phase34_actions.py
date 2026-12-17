@@ -818,3 +818,97 @@ def test_mcp_ordinary_work_type_conflicts_not_silently_ignored(writes):
     ctx=s.get('get_task_creation_context',{'client_id':s.client,'work_type':'Payroll','task_type':'Bookkeeping'})
     assert ctx['status']=='blocked' and ctx['template_policy']=='blocked'
     assert s.prep([s.ordinary(work_type='Payroll',task_type='Bookkeeping',template_task_id=s.wrong_tt)]).status_code==409
+
+
+def setup_request(s,p,action,**fields):
+    return s.browser.post('/api/mcp/proposals/'+p['proposal_id']+'/setup/'+action,
+                          headers=s.browser_headers,json={'digest':p['digest'],**fields})
+
+
+def setup_item(s,**fields):
+    return dict({'kind':'template_setup','client_id':s.client,'name':'Bookkeeping work',
+                 'work_type':'Bookkeeping','planned_date':s.dest},**fields)
+
+
+def setup_selection(s,bank):
+    return {'template_task_id':s.tt,'work_role':'Accounting Associate','task_type':'Bookkeeping','bank_account_id':bank}
+
+
+def test_template_setup_ordinary_browser_only_bank_and_approval(writes):
+    s=writes
+    before=db_snapshot(s)
+    draft=get_ok(s.prep([setup_item(s)]));pid=draft['proposal_id']
+    assert draft['items'][0]['operation']=='configure' and 'setup' in draft['instruction']
+    assert model_pending(s)['proposals'][0]['items'][0]['operation']=='configure'
+    assert s.approval(pid).status_code==409
+    assert s.prep([setup_item(s)]).status_code==409
+    assert db_snapshot(s)==before
+    p=get_ok(s.review(pid))
+    ctx=get_ok(setup_request(s,p,'context'))
+    assert [t['template_id'] for t in ctx['templates']]==[s.tpl]
+    assert any(a['account_id']==s.bank for a in ctx['bank_accounts'])
+    assert setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,None)]).status_code==409
+    assert setup_request(s,p,'complete',template_id=s.wrong_tpl,tasks=[setup_selection(s,s.bank)]).status_code==409
+    assert setup_request(s,p,'bank-account',name='New current account',confirm=False).status_code==422
+    assert setup_request(s,p,'bank-account',name='IE12BANK12345678',confirm=True).status_code==409
+    assert s.call('add_bank_account',{'client_id':s.client,'name':'New current account'}).status_code!=200
+    assert s.browser.post('/api/mcp/proposals/'+pid+'/setup/bank-account',headers=s.headers,
+                          json={'digest':p['digest'],'name':'New current account','confirm':True}).status_code!=200
+    account=get_ok(setup_request(s,p,'bank-account',name='New current account',confirm=True))
+    repeat=get_ok(setup_request(s,p,'bank-account',name='new current account',confirm=True))
+    assert repeat['account_id']==account['account_id']
+    with SessionLocal() as db:
+        a=db.get(m.BankAccount,account['account_id'])
+        assert a.tenant_id==s.tenant and a.client_id==s.client
+    assert db_snapshot(s)==before
+    ready=get_ok(setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,account['account_id'])]))
+    assert ready['expires_at']==p['expires_at'] and ready['digest']!=p['digest']
+    assert ready['items'][0]['operation']=='create' and ready['items'][0]['bank_account_id']==account['account_id']
+    assert setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,s.bank)]).status_code==409
+    assert db_snapshot(s)==before
+    done=get_ok(s.approval(pid))
+    with SessionLocal() as db:
+        t=db.get(m.TaskInstance,done['results'][0]['task_id'])
+        assert t.bank_account_id==account['account_id'] and t.source_template_task_id==s.tt
+
+
+def test_template_setup_karbon_and_mapping_revalidation(writes):
+    s=writes
+    item=setup_item(s,karbon_work_id=s.work_new,expected_deadline='2026-12-14')
+    p=get_ok(s.prep([item]));pid=p['proposal_id']
+    p=get_ok(s.review(pid))
+    assert p['items'][0]['karbon_work_id']==s.work_new and p['items'][0]['requires_outstanding_confirmation']
+    assert s.prep([s.imp()]).status_code==409
+    assert s.approval(pid).status_code==409
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.wrong_tpl}])
+    assert setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,s.bank)]).status_code==409
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.tpl}])
+    p=get_ok(setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,s.bank)]))
+    assert p['items'][0]['operation']=='import'
+    assert s.approval(pid,confirm_outstanding=False).status_code==409
+    assert get_ok(s.approval(pid))['status']=='executed'
+
+
+def test_template_setup_scope_multiple_mappings_and_drag(writes):
+    s=writes
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_ids':[s.tpl,s.wrong_tpl]}])
+    assert s.prep([setup_item(s,client_id=s.restricted)]).status_code==409
+    assert s.prep([setup_item(s,client_id=s.foreign_client)]).status_code==409
+    assert s.prep([setup_item(s,work_type='Unknown',name='Unmapped')]).status_code==409
+    p=get_ok(s.prep([setup_item(s)]));pid=p['proposal_id']
+    p=get_ok(s.review(pid))
+    ctx=get_ok(setup_request(s,p,'context'))
+    assert {t['template_id'] for t in ctx['templates']}=={s.tpl,s.wrong_tpl}
+    assert all('PRIVATE_' not in a['label'] for a in ctx['bank_accounts'])
+    with SessionLocal() as db:
+        restricted_bank=db.query(m.BankAccount).filter_by(tenant_id=s.tenant,client_id=s.restricted).one().id
+    assert setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,restricted_bank)]).status_code==409
+    assert setup_request(s,p,'complete',template_id=s.tpl,tasks=[setup_selection(s,s.bank),setup_selection(s,s.bank)]).status_code==409
+    changed=get_ok(edit_browser(s,p,[draft_item(0,None)]))['proposal']
+    assert changed['items'][0]['planned_date'] is None and changed['items'][0]['operation']=='configure'
+    assert setup_request(s,p,'context').status_code==409
+    alt={'template_task_id':s.wrong_tt,'work_role':'Accounting Associate','task_type':'Bookkeeping'}
+    ready=get_ok(setup_request(s,changed,'complete',template_id=s.wrong_tpl,tasks=[alt]))
+    assert ready['items'][0]['planned_date'] is None and ready['items'][0]['template_task_id']==s.wrong_tt
+    get_ok(edit_browser(s,ready,[]))
+    assert model_pending(s)['proposals']==[]
