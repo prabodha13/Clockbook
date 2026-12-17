@@ -11,7 +11,9 @@ assert.doesNotMatch(review,/getMcpProposalAccess\(|showModal\(|<dialog/);
 assert.match(review,/visibility:count\?"visible":"hidden"/);
 assert.match(review,/onDragStart=\{e=>startDrag\(e,row\)\}/);
 assert.match(review,/onDragOver=\{onListDragOver\} onDrop=\{onListDrop\}/);
-assert.match(css,/\.mcp-proposal-count\{[^}]*width:24px/);
+assert.match(css,/\.mcp-proposal-nav\{[^}]*position:relative;justify-content:center/);
+assert.match(css,/\.mcp-proposal-count\{[^}]*position:absolute;top:-7px;right:-3px/);
+assert.doesNotMatch(css,/\.mcp-proposal-count\{[^}]*margin-left|\.mcp-proposal-count\{[^}]*flex:0/);
 console.log('PASS: dedicated authorized list, stable count, drag/drop wiring');
 // Both weeks share one scrollable vertical list; neither days nor headings may shrink.
 assert.match(css,/\.mcp-day-list\{[^}]*display:flex;flex-direction:column;[^}]*min-height:120px;overflow:auto/);
