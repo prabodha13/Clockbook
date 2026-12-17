@@ -32,7 +32,10 @@ export function sanitizeNavigation(value) {
   const v = value && typeof value === 'object' ? value : {};
   return {
     page: PAGES.includes(v.page) ? v.page : 'dashboard',
-    plannerTab: TABS.includes(v.plannerTab) ? v.plannerTab : 'week',
+    // Restore a nested Planner view only while Planner is the active section.
+    // A deliberate visit to any other section clears the nested route, but
+    // keeps the saved week and weekend preferences for future visits.
+    plannerTab: v.page === 'workweek' && TABS.includes(v.plannerTab) ? v.plannerTab : 'week',
     plannerWeek: safeDay(v.plannerWeek),
     plannerWeekends: v.plannerWeekends === true,
     studioWeek: safeDay(v.studioWeek),
