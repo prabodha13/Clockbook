@@ -707,3 +707,27 @@ def test_model_pending_closed_and_authenticated(writes,monkeypatch):
     monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor}')
     monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
     assert s.call('get_my_pending_proposals',{}).status_code==403
+
+
+def test_mcp_multi_template_context_and_approval_revalidation(writes):
+    s=writes
+    with SessionLocal() as db:
+        rule=db.query(m.TenantSetting).filter_by(tenant_id=s.tenant,key=core._KARBON_TEMPLATE_RULES_KEY).one()
+        rule.value=json.dumps([{'work_type':'Bookkeeping','mode':'mandatory','template_ids':[s.tpl,s.wrong_tpl]}])
+        db.commit()
+    ctx=s.get('get_task_creation_context',{'karbon_work_id':s.work_new})
+    assert ctx['template_ids']==[s.tpl,s.wrong_tpl] and ctx['template_id'] is None and ctx['status']=='blocked'
+    other=s.imp(template_task_id=s.wrong_tt,bank_account_id=None)
+    selected=s.get('get_task_creation_context',{'karbon_work_id':s.work_new,'template_task_id':s.wrong_tt})
+    assert selected['status']=='review' and selected['template_task']['template_task_id']==s.wrong_tt
+    before=db_snapshot(s)
+    assert s.prep([s.imp(),other]).status_code==409
+    assert s.prep([s.imp(template_task_id=None,bank_account_id=None)]).status_code==409
+    assert s.prep([s.imp(template_task_id=s.foreign_tt,bank_account_id=None)]).status_code==409
+    assert db_snapshot(s)==before
+    p=get_ok(s.prep([other]));assert p['items'][0]['template_task_id']==s.wrong_tt
+    with SessionLocal() as db:
+        rule=db.query(m.TenantSetting).filter_by(tenant_id=s.tenant,key=core._KARBON_TEMPLATE_RULES_KEY).one()
+        rule.value=json.dumps([{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.tpl}]);db.commit()
+    assert s.approval(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before

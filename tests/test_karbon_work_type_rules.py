@@ -132,3 +132,58 @@ def test_setup_not_offered_for_unknown_or_conflict(pilot,monkeypatch):
     pilot.row['ClientUserDefinedIdentifier']='NEW02';pilot.row['ClientName']='Missing new client'
     monkeypatch.setenv('CLOCKBOOK_KARBON_PILOT_TASK_CREATION_ENABLED','0')
     assert not pilot.context().json()['task_context']['setup_allowed']
+
+
+def test_multiple_mapped_alternatives_and_tenant_validation(pilot):
+    pilot.row['WorkType']='Bookkeeping'
+    make_admin(pilot)
+    with database.SessionLocal() as db:
+        db.info['tenant_id']=pilot.tenant
+        cleanup=models.Template(name='Bookkeeping Cleanup',field='Accounting')
+        unrelated=models.Template(name='Unrelated',field='Accounting')
+        empty=models.Template(name='Empty',field='Accounting')
+        db.add_all([cleanup,unrelated,empty]);db.flush()
+        task=models.TemplateTask(template_id=cleanup.id,name='Cleanup review',role='Reviewer',task_type='Bookkeeping')
+        wrong=models.TemplateTask(template_id=unrelated.id,name='Wrong review',role='Reviewer',task_type='Bookkeeping')
+        db.add_all([task,wrong]);db.commit()
+        cleanup_id,cleanup_task,wrong_id,wrong_task,empty_id=cleanup.id,task.id,unrelated.id,wrong.id,empty.id
+    original=template_id(pilot)
+    foreign=template_id(pilot,pilot.foreign_tt,pilot.other_tenant)
+    current=pilot.api.get(RULES,headers=pilot.headers).json()
+    def save(ids,mode='mandatory',revision=None):
+        return pilot.api.put(RULES,headers=pilot.headers,json={'revision':revision or current['revision'],'rules':[{'work_type':'Bookkeeping','mode':mode,'template_ids':ids}]})
+    assert save([original,foreign]).status_code==400
+    assert save([original,empty_id]).status_code==400
+    assert save([original,original]).status_code==422
+    assert save([]).status_code==422
+    assert save([original,cleanup_id]).status_code==200
+    assert save([original]).status_code==409
+    data=pilot.api.get(RULES,headers=pilot.headers).json()
+    assert data['rules']==[{'work_type':'Bookkeeping','mode':'mandatory','template_ids':[original,cleanup_id]}]
+    ctx=pilot.context().json()['task_context']['template_policy']
+    assert ctx=={'mode':'mandatory','work_type':'Bookkeeping','template_id':None,'template_ids':[original,cleanup_id]}
+    cleanup_payload=dict(pilot.base,source_template_task_id=cleanup_task)
+    wrong_payload=dict(pilot.base,source_template_task_id=wrong_task)
+    assert pilot.create([pilot.base]).status_code==400
+    assert pilot.create([wrong_payload]).status_code==400
+    assert pilot.create([pilot.template,cleanup_payload]).status_code==400
+    assert pilot.counts()==(0,0)
+    result=pilot.create([cleanup_payload])
+    assert result.status_code==201,result.text
+    assert result.json()[0]['source_template_task_id']==cleanup_task
+    # Removing an allowed choice invalidates outdated requests.
+    assert save([original],revision=data['revision']).status_code==200
+    assert pilot.create([cleanup_payload]).status_code==400
+
+
+def test_suggested_mapping_limits_templates_but_keeps_custom(pilot):
+    pilot.row['WorkType']='Bookkeeping'
+    configure(pilot,mode='suggested')
+    with database.SessionLocal() as db:
+        db.info['tenant_id']=pilot.tenant
+        template=models.Template(name='Unmapped alternative',field='Accounting')
+        db.add(template);db.flush()
+        task=models.TemplateTask(template_id=template.id,name='Wrong',role='Reviewer',task_type='Bookkeeping')
+        db.add(task);db.commit();tid=task.id
+    assert pilot.create([dict(pilot.base,source_template_task_id=tid)]).status_code==400
+    assert pilot.create([pilot.base]).status_code==201

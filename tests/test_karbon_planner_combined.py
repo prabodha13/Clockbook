@@ -298,3 +298,25 @@ def test_deferred_custom_period_required_at_completion(kp):
     assert kp.api.post(url, headers=kp.headers, json={'note':'Done'}).status_code == 400
     r = kp.api.post(url, headers=kp.headers, json={'note':'Done','period_type':'monthly','period_year':2026,'period_number':12})
     assert r.status_code == 200, r.text
+
+
+def test_multiple_mapped_templates_planner_import_chooses_one(kp):
+    with database.SessionLocal() as db:
+        db.info['tenant_id']=kp.tenant
+        cleanup=models.Template(name='Bookkeeping Cleanup',field='Accounting')
+        wrong=models.Template(name='Unmapped',field='Accounting')
+        db.add_all([cleanup,wrong]);db.flush()
+        c=models.TemplateTask(template_id=cleanup.id,name='Cleanup review',role='Reviewer',task_type='Review')
+        w=models.TemplateTask(template_id=wrong.id,name='Unmapped review',role='Reviewer',task_type='Review')
+        db.add_all([c,w]);db.flush()
+        ids=[kp.template,cleanup.id];cleanup_id,wrong_id=c.id,w.id
+        db.add(models.TenantSetting(tenant_id=kp.tenant,key=main._KARBON_TEMPLATE_RULES_KEY,value=json.dumps([{'work_type':'Bookkeeping','mode':'mandatory','template_ids':ids}])));db.commit()
+    ctx=kp.context().json()['template_policy'];assert ctx['template_ids']==ids and ctx['template_id'] is None
+    cleanup=dict(kp.base,source_template_task_id=cleanup_id)
+    assert kp.plan([dict(kp.base,source_template_task_id=wrong_id)],day=kp.future).status_code==400
+    assert kp.plan([kp.template_task2,cleanup],day=kp.future).status_code==400
+    assert kp.plan([kp.base],day=kp.future).status_code==400
+    assert kp.counts()==(0,0,0)
+    r=kp.plan([cleanup],day=kp.future);assert r.status_code==201,r.text
+    assert r.json()[0]['source_template_task_id']==cleanup_id
+    assert kp.counts()==(1,1,1)
