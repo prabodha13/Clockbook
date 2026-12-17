@@ -4881,7 +4881,8 @@ function SettingsView({
   const canManageDelegationExclusions = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_DELEGATION_EXCLUSIONS);
   const canManageBranding = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING);
   const canManageIntegrations = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_INTEGRATIONS);
-  const canManageMcpAccess = (realIsSuperAdmin && viewMode === "super_admin") || (!realIsSuperAdmin && currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_MCP_ACCESS));
+  const demoMcpAdmin = realIsSuperAdmin && viewMode === "admin";
+  const canManageMcpAccess = (realIsSuperAdmin && viewMode === "super_admin") || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_MCP_ACCESS));
   const canManageKarbonPlanner = isSuperAdmin || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_KARBON_PLANNER));
   const canManageAuditRecording = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_AUDIT_RECORDING);
 
@@ -5715,7 +5716,7 @@ function SettingsView({
       {canManageMcpAccess && activeWorkspaceId && (
         <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
           <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">MCP integration</div></div></div>
-          <div style={SETTINGS_BODY_STYLE}><McpSettings key={`mcp-settings:${activeWorkspaceId}`} workspaceId={activeWorkspaceId}/></div>
+          <div style={SETTINGS_BODY_STYLE}><McpSettings key={`mcp-settings:${activeWorkspaceId}:${demoMcpAdmin}`} workspaceId={activeWorkspaceId} demoAdmin={demoMcpAdmin}/></div>
         </div>
       )}
 

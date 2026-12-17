@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, getToken } from './api.js';
 
-export default function McpSettings({ workspaceId }) {
+export default function McpSettings({ workspaceId,demoAdmin=false }) {
   const [policy, setPolicy] = useState(null), [busy, setBusy] = useState(false);
   const [error, setError] = useState(''), [message, setMessage] = useState('');
   const [expanded, setExpanded] = useState(false), [search, setSearch] = useState('');
@@ -12,7 +12,10 @@ export default function McpSettings({ workspaceId }) {
     const token = getToken(), id = ++requestId.current;
     const current = () => alive.current && token === getToken() && id === requestId.current;
     try {
-      const result = change ? await api.saveMcpPolicy(workspaceId, change) : await api.getMcpPolicy(workspaceId);
+      const result = change ? await api.saveMcpPolicy(workspaceId, change,demoAdmin) : await api.getMcpPolicy(workspaceId,demoAdmin);
+      // Hide the panel instead of displaying a full-privilege snapshot if an
+      // older server does not support the restricted demo-admin request.
+      if (demoAdmin && result?.can_manage_workspace !== false) throw new Error('Admin-mode MCP settings are unavailable. Reload after the deployment is updated.');
       if (current()) { setPolicy(result); if (change) setMessage('MCP access settings saved.'); }
     } catch (e) {
       if (current()) { setError(typeof e?.message === 'string' ? e.message : 'Could not load MCP settings.'); if (change) setPolicy(null); }
@@ -21,11 +24,11 @@ export default function McpSettings({ workspaceId }) {
     }
   }
   useEffect(() => {
-    alive.current = true; request();
+    alive.current = true; setPolicy(null); request();
     return () => { alive.current = false; ++requestId.current; locked.current = false; };
-  }, [workspaceId]);
+  }, [workspaceId,demoAdmin]);
   function change(action, enabled, employee = null) {
-    if (!policy || busy || locked.current || (action === 'workspace' && enabled && !policy.can_enable)) return;
+    if (!policy || busy || locked.current || (action === 'workspace' && (demoAdmin || !policy.can_manage_workspace || (enabled && !policy.can_enable)))) return;
     const prompt = action === 'workspace'
       ? (enabled ? 'Enable MCP connection access for authorised employees?' : 'Disable MCP access for this workspace? Existing connections will be denied on their next request.')
       : action==='invite' ? (enabled?`Invite ${employee.name} to verify their own identity? They will receive a notification in ClockBook. This does not grant MCP access.`:`Cancel the invitation for ${employee.name}?`)
@@ -41,8 +44,8 @@ export default function McpSettings({ workspaceId }) {
     {policy && <>
       <div style={{border:'1px solid var(--line)',borderRadius:9,padding:12,marginBottom:10}}>
         <div className="cb-label" style={{fontWeight:600,marginBottom:8}}>Workspace access</div>
-        <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={policy.enabled} disabled={busy || !policy.can_manage_workspace || (!policy.enabled && !policy.can_enable)} onChange={e=>change('workspace',e.target.checked)}/> Enable MCP connection access</label>
-        {policy.can_manage_workspace&&!policy.can_enable && <div className="cb-hint" style={{marginTop:6}}>Activation requires deployment approval. Employee access can be configured in advance.</div>}
+        {!demoAdmin&&policy.can_manage_workspace&&<label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={policy.enabled} disabled={busy || (!policy.enabled && !policy.can_enable)} onChange={e=>change('workspace',e.target.checked)}/> Enable MCP connection access</label>}
+        {!demoAdmin&&policy.can_manage_workspace&&!policy.can_enable && <div className="cb-hint" style={{marginTop:6}}>Activation requires deployment approval. Employee access can be configured in advance.</div>}
         <div className="cb-hint" style={{marginTop:6}}>Workspace policy: <strong>{policy.enabled?'Enabled':'Disabled'}</strong>. A separate deployment safety switch must also be enabled.</div>
       </div>
       <div style={{border:'1px solid var(--line)',borderRadius:9,padding:12,marginBottom:10}}>
