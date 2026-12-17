@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {placeTourPanel} from '../src/plannerTourPosition.js';
+import {plannerTourSteps,karbonTourSteps,studioTourSteps,tourPhases,adjacentTourPhase,tourPhaseLabel} from '../src/plannerTourSteps.js';
 import {readFileSync} from 'node:fs';
 const rect=(left,top,width,height)=>({left,top,width,height});
 const size=[420,210,1792,829];
@@ -22,9 +23,43 @@ assert.match(src('Workweek.jsx'),/karbonEnabled&&member.id===currentUser.id/);
 assert.match(src('Workweek.jsx'),/onTourInfo=\{tourActive\?setTourKarbonInfo:undefined\}/);
 assert.equal((src('Workweek.jsx').match(/Take a tour/g)||[]).length,1);
 assert.doesNotMatch(src('KarbonWorkPreview.jsx'),/<PlannerTour|Take a tour/);
-assert.match(src('PlannerTour.jsx'),/setIndex\(0\);onViewChange\(true\)/);
-assert.match(src('PlannerTour.jsx'),/setIndex\(plannerSteps.length-1\);onViewChange\(false\)/);
+assert.match(src('PlannerTour.jsx'),/setIndex\(0\);onViewChange\(nextPhase\)/);
+assert.match(src('PlannerTour.jsx'),/setIndex\(null\);onViewChange\(previousPhase\)/);
 assert.match(src('KarbonWorkPreview.jsx'),/allowStatus:result\?\.allow_status_changes===true,allowClose:result\?\.allow_submit_close===true/);
-assert.match(src('PlannerTour.jsx'),/\.\.\.\(allowStatus\?/);
-assert.match(src('PlannerTour.jsx'),/\.\.\.\(allowClose\?/);
+assert.match(src('plannerTourSteps.js'),/\.\.\.\(allowStatus\?/);
+assert.match(src('plannerTourSteps.js'),/\.\.\.\(allowClose\?/);
 console.log('Placement cases and continuous-tour wiring checks passed.');
+
+// A single continuous tour with exactly the permitted sections in either direction.
+for(const karbonEnabled of [false,true])for(const studioEnabled of [false,true]){
+  const options={karbonEnabled,studioEnabled};
+  const expected=['planner',...(karbonEnabled?['karbon']:[]),...(studioEnabled?['studio']:[])];
+  assert.deepEqual(tourPhases(options),expected);
+  for(let i=0;i<expected.length;i++){
+    assert.equal(adjacentTourPhase(expected,expected[i],1),expected[i+1]??null);
+    assert.equal(adjacentTourPhase(expected,expected[i],-1),expected[i-1]??null);
+  }
+  const steps=plannerTourSteps(options);
+  assert.equal(steps.some(s=>s.target==='[data-tour-studio-tab]'),studioEnabled);
+  assert.equal(steps.some(s=>s.target==='[data-tour-karbon-tab]'),karbonEnabled);
+}
+assert.equal(tourPhaseLabel('studio'),'Plan Studio');
+assert.equal(adjacentTourPhase(['planner'],'studio',1),null);
+assert.equal(karbonTourSteps().some(s=>s.title==='Update Karbon status'),false);
+assert.equal(karbonTourSteps({allowStatus:true,allowClose:true}).length,karbonTourSteps().length+2);
+assert.equal(studioTourSteps().length,4);
+const review=src('McpProposalReview.jsx'),week=src('Workweek.jsx'),tour=src('PlannerTour.jsx');
+assert.match(review,/data-tour-studio-tab onClick=\{onClick\}>Plan Studio/);
+assert.match(review,/data-tour-studio-heading>Plan Studio/);
+assert.doesNotMatch(review,/>Review proposals</);
+for(const step of studioTourSteps()){
+  if(step.target.startsWith('[data-'))assert(review.includes(step.target.slice(1,-1)));
+  else for(const cls of step.target.split(' '))assert(review.includes(cls.slice(1)));
+}
+assert.match(week,/studioEnabled=\{mcpProposalsAvailable&&member.id===currentUser.id\}/);
+assert.match(week,/mcp-dedicated-page">\{tour\}<McpProposalReview/);
+assert.match(week,/setProposalView\(next==='studio'&&mcpProposalsAvailable&&member.id===currentUser.id\)/);
+assert.match(week,/if\(karbonView\|\|proposalView\)tourView\('planner'\)/);
+assert.match(tour,/index===null\?runSteps.length-1/);
+assert.doesNotMatch(tour,/api\.|stageMcpPlan|approveMcpProposal/);
+console.log('PASS: Plan Studio branding and guided tour, conditional access, forward/back navigation and no work mutations');
