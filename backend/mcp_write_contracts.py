@@ -1,7 +1,7 @@
 """Closed employee-facing proposal contracts. No operational API or admin fields."""
 from datetime import date
 from typing import Annotated, Literal
-from pydantic import Field, AfterValidator, model_validator, field_validator
+from pydantic import Field, AfterValidator, model_validator, field_validator, model_serializer
 from mcp_phase2_contracts import Closed, Id, Text, Period, clean_projection, AccountLabel, CalendarDate
 
 
@@ -41,6 +41,16 @@ class CreateFields(Closed):
 class Ordinary(CreateFields):
     kind: Literal['ordinary']
     name: Name | None = None
+    work_type: Choice | None = None
+
+    @model_serializer(mode='wrap')
+    def serialize_ordinary(self, handler):
+        # Keep the canonical payload and request hash stable for pre-update
+        # proposals that do not specify a work type.
+        value = handler(self)
+        if self.work_type is None:
+            value.pop('work_type', None)
+        return value
 
     @model_validator(mode='after')
     def selection(self):
@@ -217,7 +227,7 @@ WRITE_CONTRACTS = {
     'get_my_pending_proposals': (PendingProposalsRequest, PendingProposalsResult),
 }
 WRITE_DESCRIPTIONS = {
-    'prepare_task_creation': 'First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. Read get_task_creation_context first; use one allowed mapped template per Karbon work item, and ask the employee if unsure which alternative applies. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
+    'prepare_task_creation': 'First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. Read get_task_creation_context for every new task, including ordinary requests: pass the real work_type, task_type and task_name. For ordinary creations pass the same work_type in the proposal. Existing saved Karbon work type mappings are enforced for both ordinary work and Karbon imports. Mandatory work must use actual task IDs from an allowed template (including required bank accounts); choose one template per work item and ask the employee if the choice is unclear. Do not create a generic placeholder, rename the work or change the task type to evade a mandatory mapping. Suggested allows custom work or one mapped template. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
     'prepare_work_plan': 'First call get_my_pending_proposals to check current drafts rather than relying on previous conversation. Prepare up to ten changes to the planned dates of your existing eligible queued tasks. Include all queued tasks in a linked work group. No changes are made until you approve in ClockBook. Reuse the request_id on retry.',
     'get_my_pending_proposals': 'Read your current unexpired pending drafts in ClockBook Plan Studio, including employee-edited dates, original task and Karbon work IDs, linked group indices and expiry times (Unix seconds). Use this before planning to avoid duplicates; do not assume past proposals are still pending. Drafts are not applied work. If partial is true, do not assume unseen drafts are absent. This does not create, edit, approve or execute work.',
     'execute_approved_action': 'Check the result of a proposal after the employee has reviewed and approved it in ClockBook Planner. Approval executes the action inside ClockBook; this tool cannot grant approval or execute an unapproved proposal.',

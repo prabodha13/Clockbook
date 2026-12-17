@@ -100,13 +100,17 @@ class ContextInput(Closed):
     client_id: Id | None = None
     template_task_id: Id | None = None
     task_type: Query = ''
+    work_type: Query = ''
+    task_name: Annotated[str, Field(max_length=240)] = ''
     karbon_work_id: Id | None = None
     previous_task_id: Id | None = None
 
     @model_validator(mode='after')
     def check_reference(self):
-        if self.previous_task_id and (self.karbon_work_id or self.template_task_id or self.task_type or self.client_id):
+        if self.previous_task_id and (self.karbon_work_id or self.template_task_id or self.task_type or self.work_type or self.task_name or self.client_id):
             raise ValueError('Use only the previous task reference')
+        if self.karbon_work_id and (self.work_type or self.task_name):
+            raise ValueError("Karbon work supplies its own work type and title")
         if not (self.client_id or self.karbon_work_id or self.previous_task_id):
             raise ValueError('A client or work reference is required')
         return self
@@ -232,6 +236,7 @@ class ContextResult(Closed):
     work_id: Id | None = None
     previous_task_id: Id | None = None
     template_policy: Mode
+    mapped_work_type: Text | None = None
     template_id: Id | None = None
     template_ids: list[Id] = Field(default_factory=list, max_length=20)
     template_task: TemplateTaskItem | None = None
@@ -245,7 +250,7 @@ class ContextResult(Closed):
     requires_employee_confirmation: Literal[True] = True
     # Never an authorization to write, even when the data is current.
     status: Literal['review','blocked']
-    note: Literal['Review required before creation.','Work could not be verified.','Select the required template.','Previous work must be submitted first.','Existing linked work must be reviewed.']
+    note: Literal['Review required before creation.','Work could not be verified.','Select the required template.','Previous work must be submitted first.','Existing linked work must be reviewed.','More than one mapped work type matches; clarify or separate the work.']
 
 
 CONTRACTS = {
@@ -267,5 +272,5 @@ DESCRIPTIONS = {
     'get_my_karbon_work': 'Read your assigned outstanding work and deadlines. Outstanding does not prove work is unfinished. Confirm with the employee before planning. Results may be incomplete.',
     'get_my_tasks': 'Read your own operational tasks, work associations and planning dates.',
     'get_my_plan': 'Read your planned, available and missed work for a calendar range. Draft proposals are not applied work; if available, also read get_my_pending_proposals before preparing a plan.',
-    'get_task_creation_context': 'Read creation requirements for a client, template, assigned work or your previous linked task. For a mapped Karbon work type, template_ids are the only allowed templates; choose one per work item, and ask the employee when the choice is unclear. Mandatory disallows custom work; suggested permits custom. This is guidance only and does not create or change work.',
+    'get_task_creation_context': 'Read creation requirements before drafting any new work, including ordinary ClockBook tasks. For ordinary work supply the actual work_type (e.g. Bookkeeping), task_type and task_name, not just the client. Existing Karbon work type mappings also apply to ordinary MCP requests. If template_policy is mandatory, retrieve only the returned template_ids using get_task_templates, ask the employee when uncertain which template applies, and select actual template task IDs and required bank accounts. Suggested permits custom or one allowed template; never substitute an unrelated task type to avoid a mapping. A blocked context must be resolved before drafting. This read does not create or change work.',
 }

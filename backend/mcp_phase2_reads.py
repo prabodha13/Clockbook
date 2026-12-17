@@ -381,9 +381,59 @@ def type_item(r):
     return dict(name=display(r.name),allowed_period_types=periods,period_required_at_completion=bool(r.period_required and periods))
 
 
+def _work_words(value):
+    # Normalize punctuation, case and common billing label prefixes without
+    # fuzzy matching unrelated words (e.g. tax must not match taxi).
+    value = (value or '').strip().casefold()
+    value = re.sub(r'^\s*(?:non[-\s]*billable|billable)\s*:\s*', '', value)
+    value = re.sub(r'\bbook[\s_-]+keeping\b', 'bookkeeping', value)
+    return ' '.join(re.findall(r'[^\W_]+', value))
+
+
+def ordinary_template_policy(db, member, *, work_type='', task_type='', task_name='', template_task_id=None):
+    """Apply existing tenant rules to ordinary MCP proposals as well as Karbon work.
+
+    Match the declared work type and the actual requested labels independently;
+    an unrelated billing type or renamed task must not override a known mapping.
+    Prefer a more specific matching phrase over a contained, shorter name in
+    the same label. Independent/conflicting matches require clarification.
+    Template metadata also comes from the server, not the model.
+    """
+    rules, _ = core._karbon_template_rules(db)
+    if not rules:
+        return {'mode':'unmapped','work_type':'','template_id':None}
+    labels = [work_type, task_type, task_name]
+    if template_task_id:
+        tt = scoped(db, member, m.TemplateTask).filter_by(id=template_task_id).first()
+        template = scoped(db, member, m.Template).filter_by(id=tt.template_id).first() if tt else None
+        if not tt or not template or excluded_type(tt.task_type):
+            raise Unavailable()
+        labels.extend([tt.task_type, tt.name, template.name])
+    normalized = [(rule['work_type'], _work_words(rule['work_type'])) for rule in rules]
+    def contains(text, phrase):
+        return bool(phrase and (' '+phrase+' ') in (' '+text+' '))
+    matches = set()
+    for label in labels:
+        words = _work_words(label)
+        if not words:
+            continue
+        found = [(name, phrase) for name, phrase in normalized if contains(words, phrase)]
+        # A longer contained label is more specific, e.g. Income Tax vs Tax.
+        matches.update(name for name, phrase in found if not any(
+            other != phrase and contains(other, phrase) for _, other in found))
+    if len(matches) > 1:
+        return {'mode':'blocked','work_type':'','template_id':None,'ambiguous':True}
+    if not matches:
+        return {'mode':'unmapped','work_type':'','template_id':None}
+    work = next(iter(matches))
+    if '[restricted]' in display(work) or not work:
+        return {'mode':'blocked','work_type':'','template_id':None}
+    return core._karbon_template_policy(db,member,work)
+
+
 def context(db,member,p):
     kind='ordinary';work_id=p.karbon_work_id;previous=None;template_task_id=p.template_task_id;client_id=p.client_id
-    selected_type=p.task_type;policy='unmapped';mapped_template=None;mapped_templates=[];note='Review required before creation.';status='review'
+    selected_type=p.task_type;policy='unmapped';mapped_template=None;mapped_templates=[];mapped_work_type=None;note='Review required before creation.';status='review'
     karbon_source=None;karbon_fetched_at=None;karbon_partial=False
     if p.previous_task_id:
         kind='continuation'
@@ -410,23 +460,33 @@ def context(db,member,p):
             client_id=item['client_id']
             rule=({'mode':'blocked','template_id':None} if '[restricted]' in item['work_type']
                   else core._karbon_template_policy(db,member,item['work_type']))
-            policy=rule['mode'];mapped_template=rule['template_id']
+            policy=rule['mode'];mapped_template=rule['template_id'];mapped_work_type=display(rule.get('work_type')) or None
             mapped_templates=rule.get('template_ids') or ([mapped_template] if mapped_template else [])
             if any(not safe_id(t) for t in mapped_templates):raise Unavailable()
             if policy=='blocked':status='blocked';note='Work could not be verified.'
             elif kind=='karbon' and (item['already_linked'] or item['already_planned']):status='blocked';note='Existing linked work must be reviewed.'
     client(db,member,client_id)
+    if kind=='ordinary':
+        rule=ordinary_template_policy(db,member,work_type=p.work_type,task_type=selected_type,
+                                      task_name=p.task_name,template_task_id=template_task_id)
+        policy=rule['mode'];mapped_template=rule['template_id']
+        mapped_templates=rule.get('template_ids') or ([mapped_template] if mapped_template else [])
+        mapped_work_type=display(rule.get('work_type')) or None
+        if any(not safe_id(t) for t in mapped_templates):raise Unavailable()
+        if policy=='blocked':
+            status='blocked'
+            note='More than one mapped work type matches; clarify or separate the work.' if rule.get('ambiguous') else 'Work could not be verified.'
     selected=None
     if template_task_id:
         tt=scoped(db,member,m.TemplateTask).filter_by(id=template_task_id).first()
         if not tt or not safe_id(tt.id) or excluded_type(tt.task_type) or not scoped(db,member,m.Template).filter_by(id=tt.template_id).first():raise Unavailable()
         if policy in ('mandatory','suggested') and tt.template_id not in mapped_templates:status='blocked';note='Select the required template.'
-        else:selected=template_task(tt)
+        elif policy!='blocked':selected=template_task(tt)
     elif policy=='mandatory':status='blocked';note='Select the required template.'
     role_rows=scoped(db,member,m.Role).order_by(m.Role.name,m.Role.id).limit(101).all()
     type_rows=scoped(db,member,m.TaskTypeOption).order_by(m.TaskTypeOption.name,m.TaskTypeOption.id).limit(101).all()
     selected_row=scoped(db,member,m.TaskTypeOption).filter_by(name=selected_type).first() if selected_type and not excluded_type(selected_type) else None
-    return dict(client_id=client_id,kind=kind,work_id=work_id,previous_task_id=previous,template_policy=policy,
+    return dict(client_id=client_id,kind=kind,work_id=work_id,previous_task_id=previous,template_policy=policy,mapped_work_type=mapped_work_type,
         template_id=mapped_template if safe_id(mapped_template) else None,template_ids=mapped_templates,template_task=selected,task_type=type_item(selected_row) if selected_row else None,
         available_work_roles=[display(r.name) for r in role_rows[:100] if not HIDDEN.search(r.name)],
         available_task_types=[type_item(r) for r in type_rows[:100] if not excluded_type(r.name)],catalogue_partial=len(role_rows)>100 or len(type_rows)>100,

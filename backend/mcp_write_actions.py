@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import json
 import re
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 import models as m
 import schemas
 import karbon_planning as kp
@@ -237,12 +237,27 @@ def prepare_creation(core, db, member, payload, works, *, lock=False):
     ordinary, imports, continuations = [], [], []
     grouped = defaultdict(list)
     signatures = set(); linked_signatures = set(); successors = set()
+    # Match the mapping-settings lock already used by verified Karbon imports.
+    # Ordinary task approval must not race a mandatory mapping change either.
+    if lock and any(isinstance(item, Ordinary) for item in payload.tasks) and db.get_bind().dialect.name == 'postgresql':
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:scope))"),
+                   {"scope": f"karbon-template-rules:{member.tenant_id}"})
     for i, item in enumerate(payload.tasks):
         kp._destination(member, calendar(item.planned_date))
         if isinstance(item, KarbonImport):
             grouped[item.karbon_work_id].append((i, item))
             continue
         if isinstance(item, Ordinary):
+            rule = reads.ordinary_template_policy(db, member, work_type=item.work_type or '',
+                    task_type=item.task_type, task_name=item.name or '', template_task_id=item.template_task_id)
+            policy = rule['mode']
+            require(policy in ('unmapped','mandatory','suggested'))
+            if policy in ('mandatory','suggested'):
+                if item.template_task_id:
+                    template_task = lock_query(reads.scoped(db, member, m.TemplateTask).filter_by(id=item.template_task_id), lock).first()
+                    require(template_task and template_task.template_id in kp.mapped_template_ids(rule))
+                else:
+                    require(policy != 'mandatory')
             p = template_payload(item, item.name or 'Template task')
             draft = validated_draft(core, db, member, p, lock=lock)
             sig = signature(draft)
@@ -250,7 +265,7 @@ def prepare_creation(core, db, member, payload, works, *, lock=False):
             signatures.add(sig)
             check_ordinary_duplicate(db, member, draft)
             ordinary.append((i,p,item.planned_date))
-            items[i] = preview_item(db, member, draft, 'create', item.planned_date)
+            items[i] = preview_item(db, member, draft, 'create', item.planned_date, policy=policy)
             continue
         require(isinstance(item, Continuation))
         previous, mapping, parent = mapped_predecessor(db, member, item.previous_task_id)
