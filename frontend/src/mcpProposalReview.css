@@ -124,3 +124,25 @@
 .mcp-linked-task-line small.ww-overdue{color:#a82020}
 .mcp-linked-date{white-space:normal}
 @media(max-width:700px){.mcp-client-body .mcp-row-meta{padding-top:0}.mcp-linked-task-line{gap:3px 8px}}
+
+.mcp-setup-notice{margin:6px 0;padding:9px 12px;border:1px solid #dfc88c;border-radius:6px;background:#fbf4df;color:#755718;font-size:13px}
+.mcp-configure-btn{align-self:flex-end;font-weight:600}
+.mcp-setup-dialog{width:min(720px,calc(100vw - 36px));max-height:calc(100vh - 48px);padding:0;border:1px solid #d7ddd8;border-radius:10px;color:inherit;background:var(--cb-surface,#fff);box-shadow:0 20px 65px #0003}
+.mcp-setup-dialog::backdrop{background:#18251e70}
+.mcp-setup-dialog form{display:flex;flex-direction:column;max-height:calc(100vh - 52px);margin:0}
+.mcp-setup-dialog header,.mcp-setup-dialog footer{padding:16px 20px;border-bottom:1px solid #e3e6e3}
+.mcp-setup-dialog header h2{font-size:20px;margin:0 0 5px}
+.mcp-setup-dialog header p{margin:0;color:#676e69;font-size:13px}
+.mcp-setup-body{padding:16px 20px;overflow:auto;min-height:0}
+.mcp-setup-field,.mcp-setup-task-fields label:not(.mcp-setup-check){display:flex;flex-direction:column;gap:5px;font-size:13px}
+.mcp-setup-field select,.mcp-setup-task-fields select{width:100%;min-width:0}
+.mcp-setup-task-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px}
+.mcp-setup-task{padding:10px 0;border-top:1px solid #e4e7e4}
+.mcp-setup-check{display:flex;align-items:center;gap:8px;font-size:13px}
+.mcp-setup-task-fields{margin:9px 0 0 24px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mcp-setup-task-fields small,.mcp-setup-bank{grid-column:1/-1}
+.mcp-setup-bank{border:1px solid #dfe4df;border-radius:6px;padding:9px;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:7px;font-size:13px}
+.mcp-setup-bank-form{background:#f6f8f5;border:1px solid #dce3db;border-radius:6px;padding:12px;margin-top:10px}
+.mcp-setup-bank-form small{display:block;margin-top:7px}
+.mcp-setup-dialog footer{border-top:1px solid #e3e6e3;border-bottom:0;display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.mcp-setup-dialog footer span{margin-right:auto;color:#666;font-size:13px}
