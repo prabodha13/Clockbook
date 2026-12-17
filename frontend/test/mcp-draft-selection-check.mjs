@@ -96,3 +96,17 @@ assert.deepEqual(reviewClientSelection(client,groupedRows,[],[],byTask).availabl
 assert.deepEqual(reviewClientSelection({drafts:[],available:[linked],existing:[task('b','2026-12-22'),task('runningDated','2026-12-22')]},[],[],[],byTask).availableKeys,['work:w']);
 assert.equal(indexExistingMoveGroups([linked,{...linked,key:'duplicate'}]).get('a'),null);
 console.log('PASS: approved dates can be revised or cleared; full linked groups, no-op exclusion, exact dates, selection and pending safety');
+
+const {groupReviewWorkRows}=await import('../src/mcpProposalDrafts.js');
+const draftSections=groupReviewWorkRows(groupedRows,r=>r.group);
+assert.equal(draftSections.length,3);
+assert.deepEqual(draftSections[0].items.map(r=>r.key),['grouped:0','grouped:1']);
+assert.deepEqual(groupReviewWorkRows(dayRows,r=>r.group).map(g=>g.items.length),[1,1,1]);
+assert.deepEqual(expandSelection(groupedRows,draftSections[0].items.map(r=>r.key)),['grouped:0','grouped:1']);
+const confirmedSections=groupReviewWorkRows([task('a'),task('b','2026-12-22'),task('approved','2026-12-22'),task('runningDated','2026-12-22')],t=>byTask.get(t.id)?.parent?byTask.get(t.id).key:null);
+assert.equal(confirmedSections.length,3);
+assert.deepEqual(confirmedSections[0].items.map(t=>t.id),['a','b']);
+assert.equal(confirmedSections[1].linked,false);
+assert.equal(confirmedSections[2].linked,false);
+assert.equal(groupReviewWorkRows([{id:'same',name:'Same title'},{id:'other',name:'Same title'}],()=>null).length,2);
+console.log('PASS: presentation groups only verified IDs and never change row keys or linked selection');
