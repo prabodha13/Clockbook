@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {placeTourPanel} from '../src/plannerTourPosition.js';
-import {plannerTourSteps,karbonTourSteps,studioTourSteps,tourPhases,adjacentTourPhase,tourPhaseLabel} from '../src/plannerTourSteps.js';
+import {plannerTourSteps,radarTourSteps,karbonTourSteps,studioTourSteps,tourPhases,adjacentTourPhase,tourPhaseLabel} from '../src/plannerTourSteps.js';
 import {readFileSync} from 'node:fs';
 const rect=(left,top,width,height)=>({left,top,width,height});
 const size=[420,210,1792,829];
@@ -33,7 +33,7 @@ console.log('Placement cases and continuous-tour wiring checks passed.');
 // A single continuous tour with exactly the permitted sections in either direction.
 for(const karbonEnabled of [false,true])for(const studioEnabled of [false,true]){
   const options={karbonEnabled,studioEnabled};
-  const expected=['planner',...(karbonEnabled?['karbon']:[]),...(studioEnabled?['studio']:[])];
+  const expected=['planner','radar',...(karbonEnabled?['karbon']:[]),...(studioEnabled?['studio']:[])];
   assert.deepEqual(tourPhases(options),expected);
   for(let i=0;i<expected.length;i++){
     assert.equal(adjacentTourPhase(expected,expected[i],1),expected[i+1]??null);
@@ -44,6 +44,7 @@ for(const karbonEnabled of [false,true])for(const studioEnabled of [false,true])
   assert.equal(steps.some(s=>s.target==='[data-tour-karbon-tab]'),karbonEnabled);
 }
 assert.equal(tourPhaseLabel('studio'),'Plan Studio');
+assert.equal(tourPhaseLabel('radar'),'Work Radar');
 assert.equal(adjacentTourPhase(['planner'],'studio',1),null);
 assert.equal(karbonTourSteps().some(s=>s.title==='Update Karbon status'),false);
 assert.equal(karbonTourSteps({allowStatus:true,allowClose:true}).length,karbonTourSteps().length+2);
@@ -59,7 +60,13 @@ for(const step of studioTourSteps()){
 assert.match(week,/studioEnabled=\{mcpProposalsAvailable&&member.id===currentUser.id\}/);
 assert.match(week,/mcp-dedicated-page">\{tour\}<McpProposalReview/);
 assert.match(week,/setProposalView\(next==='studio'&&mcpProposalsAvailable&&member.id===currentUser.id\)/);
-assert.match(week,/if\(karbonView\|\|proposalView\)tourView\('planner'\)/);
+assert.match(week,/if\(karbonView\|\|proposalView\|\|plannedView\)tourView\('planner'\)/);
+assert.match(week,/setPlannedView\(next==='radar'\)/);
+assert.match(tour,/plannedView\?'radar':'planner'/);
+assert.match(tour,/phase==='radar'\?radarTourSteps\(\)/);
+assert.equal(radarTourSteps().length,3);
+for(const step of radarTourSteps()) assert(week.includes(step.target.slice(1,-1)));
+assert(plannerTourSteps().some(step=>step.target==='[data-tour-radar-tab]'));
 assert.match(tour,/index===null\?runSteps.length-1/);
 assert.doesNotMatch(tour,/api\.|stageMcpPlan|approveMcpProposal/);
 console.log('PASS: Plan Studio branding and guided tour, conditional access, forward/back navigation and no work mutations');
