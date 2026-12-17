@@ -28,7 +28,7 @@ export default function McpSettings({ workspaceId }) {
     if (!policy || busy || locked.current || (action === 'workspace' && enabled && !policy.can_enable)) return;
     const prompt = action === 'workspace'
       ? (enabled ? 'Enable MCP connection access for authorised employees?' : 'Disable MCP access for this workspace? Existing connections will be denied on their next request.')
-      : action==='invite' ? (enabled?`Invite ${employee.name} to verify their own identity? They will see a link in ClockBook. This does not grant MCP access.`:`Cancel the invitation for ${employee.name}?`)
+      : action==='invite' ? (enabled?`Invite ${employee.name} to verify their own identity? They will receive a notification in ClockBook. This does not grant MCP access.`:`Cancel the invitation for ${employee.name}?`)
       : action==='write' ? (enabled?`Allow ${employee.name} to prepare task and planning proposals? Actual changes still require their approval in ClockBook.`:`Disable task and planning proposals for ${employee.name}?`)
       : (enabled ? `Authorise the verified identity for ${employee.name}?` : `Revoke MCP access for ${employee.name}?`);
     if (!window.confirm(prompt)) return;
@@ -71,26 +71,85 @@ export default function McpSettings({ workspaceId }) {
 }
 
 
-export function McpEnrollmentButton({workspaceId,memberId}){
-  const [available,setAvailable]=useState(false),[busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
+// Invitations are discovered while the employee is in ClockBook. The notice
+// does not open an external sign-in until the employee explicitly accepts.
+export function McpEnrollmentNotice({workspaceId,memberId}){
+  const [notice,setNotice]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const alive=useRef(false),linking=useRef(false);
+  const snoozeKey=`clockbook-mcp-invitation-snooze:${workspaceId}:${memberId}`;
   useEffect(()=>{
-    let alive=true;
+    let current=true,inFlight=false,lastCheck=0;
+    alive.current=true;
     const token=getToken();
-    setAvailable(false);setError('');
-    async function refresh(){
-      try{const result=await api.getMcpEnrollment();if(alive&&token===getToken())setAvailable(result.available===true);}catch{}
+    async function refresh(force=false){
+      if(!current||!token||token!==getToken()||document.visibilityState==='hidden'||
+        inFlight||linking.current||(!force&&Date.now()-lastCheck<10000))return;
+      inFlight=true;lastCheck=Date.now();
+      try{
+        const result=await api.getMcpEnrollment();
+        if(!current||token!==getToken())return;
+        if(!result.available){setNotice(null);setError('');return;}
+        const ref=result.invitation_ref||'active';
+        let deferred=false;
+        try{
+          const saved=JSON.parse(sessionStorage.getItem(snoozeKey)||'null');
+          deferred=saved?.ref===ref&&Number(saved.until)>Date.now();
+        }catch{}
+        setNotice(deferred?null:ref);
+      }catch(e){
+        if(current&&token===getToken()&&e?.status===401)setNotice(null);
+      }finally{inFlight=false;}
     }
-    if(workspaceId&&memberId){refresh();window.addEventListener('focus',refresh);}
-    return()=>{alive=false;window.removeEventListener('focus',refresh);};
-  },[workspaceId,memberId]);
-  async function link(){
-    if(busy)return;
-    setBusy(true);setError('');
-    const token=getToken();
-    try{const result=await api.startMcpEnrollment();if(token===getToken())window.location.assign(result.url);}
-    catch(e){setError(e.message||'Could not start identity verification.');setBusy(false);}
+    const check=()=>refresh();
+    if(workspaceId&&memberId&&token){
+      refresh(true);
+      window.addEventListener('focus',check);
+      document.addEventListener('visibilitychange',check);
+    }
+    const interval=workspaceId&&memberId&&token?window.setInterval(check,60000):null;
+    return()=>{
+      current=false;alive.current=false;
+      if(interval!==null)window.clearInterval(interval);
+      window.removeEventListener('focus',check);
+      document.removeEventListener('visibilitychange',check);
+    };
+  },[workspaceId,memberId,snoozeKey]);
+  function later(){
+    if(linking.current)return;
+    try{sessionStorage.setItem(snoozeKey,JSON.stringify({ref:notice,until:Date.now()+30*60000}));}catch{}
+    setNotice(null);setError('');
   }
-  if(!available)return null;
-  return <div style={{display:'flex',flexDirection:'column',gap:3}}><button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={link}>{busy?'Opening verification…':'Link MCP account'}</button>{error&&<small role="alert" style={{color:'var(--danger)',maxWidth:220}}>{error}</small>}</div>;
+  async function link(){
+    if(linking.current||!notice)return;
+    linking.current=true;setBusy(true);setError('');
+    const token=getToken();
+    try{
+      const result=await api.startMcpEnrollment();
+      if(!alive.current||token!==getToken())return;
+      const redirect=new URL(result.url).searchParams.get('redirect_uri');
+      // Session storage is origin-specific. An alternative ClockBook hostname
+      // cannot complete this flow using the original browser session.
+      if(!redirect||new URL(redirect).origin!==window.location.origin){
+        setError('Open ClockBook using its configured sign-in address and try again. [MCP-LINK-BROWSER-ORIGIN]');
+        return;
+      }
+      window.location.assign(result.url);
+    }catch(e){
+      if(alive.current&&token===getToken())setError(e.message||'Could not start identity verification.');
+    }finally{
+      linking.current=false;
+      if(alive.current&&token===getToken())setBusy(false);
+    }
+  }
+  if(!notice)return null;
+  return <div className="cb-notice" style={{flexWrap:'wrap'}} role="region" aria-label="ClockBook MCP invitation">
+    <div style={{flex:'1 1 260px'}}>
+      <div role="status"><strong>Connect ClockBook to Claude</strong><div>Your administrator has invited you to link your work account. Verify your identity to request access.</div></div>
+      {error&&<div role="alert" style={{color:'var(--red)',marginTop:4}}>{error}</div>}
+    </div>
+    <div style={{display:'flex',gap:8,flexShrink:0,flexWrap:'wrap'}}>
+      <button type="button" className="cb-btn cb-btn-sm cb-btn-primary" disabled={busy} onClick={link}>{busy?'Opening verification…':'Link account'}</button>
+      <button type="button" className="cb-btn cb-btn-sm cb-btn-ghost" disabled={busy} onClick={later}>Not now</button>
+    </div>
+  </div>;
 }

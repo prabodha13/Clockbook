@@ -16,7 +16,7 @@ import {
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
 } from "lucide-react";
 import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
-import McpSettings, {McpEnrollmentButton} from "./McpSettings.jsx";
+import McpSettings, {McpEnrollmentNotice} from "./McpSettings.jsx";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
@@ -1303,7 +1303,6 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
         <button className="cb-btn cb-btn-sm" data-tour="global-meeting" onClick={onQuickMeeting} title="Create a Google Meet now (Ctrl+Shift+M)">
           <Video size={13} />Meeting
         </button>
-        <McpEnrollmentButton workspaceId={activeWorkspaceId} memberId={currentUser.id}/>
         {onStartTour && (
           <button className="cb-btn cb-btn-sm" onClick={onStartTour} title="Replay the ClockBook guided tour">
             <HelpCircle size={13} />Tour
@@ -15375,6 +15374,7 @@ export default function App() {
             onToggleDemoModeControls={toggleSuperAdminDemoControls}
             timerActionPending={timerActionPending}
           />
+          <McpEnrollmentNotice key={`${activeWorkspaceId}:${currentUser.id}`} workspaceId={activeWorkspaceId} memberId={currentUser.id}/>
           {"Notification" in window && Notification.permission === "default" && !alertsBannerDismissed && (
             <AlertsBanner onEnable={handleEnableAlerts} onDismiss={() => setAlertsBannerDismissed(true)} />
           )}
