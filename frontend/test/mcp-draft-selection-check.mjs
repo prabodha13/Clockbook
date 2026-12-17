@@ -110,3 +110,32 @@ assert.equal(confirmedSections[1].linked,false);
 assert.equal(confirmedSections[2].linked,false);
 assert.equal(groupReviewWorkRows([{id:'same',name:'Same title'},{id:'other',name:'Same title'}],()=>null).length,2);
 console.log('PASS: presentation groups only verified IDs and never change row keys or linked selection');
+
+const {reviewCalendar,reviewDraftCounts,isReviewWeekend}=await import('../src/mcpProposalDrafts.js');
+const weekdays=reviewCalendar('2026-12-17');
+assert.deepEqual(weekdays.shownDays,['2026-12-14','2026-12-15','2026-12-16','2026-12-17','2026-12-18']);
+assert.deepEqual(weekdays.hiddenWeekendDays,['2026-12-19','2026-12-20']);
+assert.equal(weekdays.calendarDays.length,7);
+const withWeekend=reviewCalendar('2026-12-17',false,true);
+assert.equal(withWeekend.shownDays.length,7);
+assert.deepEqual(withWeekend.hiddenWeekendDays,[]);
+const twoWeeks=reviewCalendar('2026-12-17',true,false);
+assert.equal(twoWeeks.shownDays.length,10);
+assert.deepEqual(twoWeeks.hiddenWeekendDays,['2026-12-19','2026-12-20','2026-12-26','2026-12-27']);
+assert.equal(twoWeeks.calendarDays.length,14);
+assert.equal(reviewCalendar('2026-12-17',true,true).shownDays.length,14);
+assert.deepEqual(reviewCalendar('2026-12-30',true,false).hiddenWeekendDays,['2027-01-02','2027-01-03','2027-01-09','2027-01-10']);
+assert(!isReviewWeekend(null)&&!isReviewWeekend('2026-12-18')&&isReviewWeekend('2026-12-19')&&isReviewWeekend('2026-12-20'));
+const screenshotRows=flattenDrafts([
+  {proposal_id:'linked',groups:[0,0,0,0,0,0],items:Array.from({length:6},()=>({planned_date:'2026-12-17'}))},
+  {proposal_id:'rynb',items:[{planned_date:'2026-12-18'}]},
+  {proposal_id:'other',items:[{planned_date:'2026-12-18'},{planned_date:'2026-12-18'}]},
+  {proposal_id:'weekend',items:[{planned_date:'2026-12-19'}]}
+]);
+assert.deepEqual(reviewDraftCounts(screenshotRows,screenshotRows.map(r=>r.key)),{tasks:10,selectedTasks:10,proposals:4});
+const visibleWeekendOff=screenshotRows.filter(r=>!r.planned_date||weekdays.shownDays.includes(r.planned_date)).map(r=>r.key);
+assert.equal(visibleWeekendOff.length,9);
+assert.equal(expandSelection(screenshotRows,visibleWeekendOff).length,9);
+assert.equal(screenshotRows.filter(r=>r.planned_date&&!weekdays.calendarDays.includes(r.planned_date)).length,0);
+assert.deepEqual(reviewDraftCounts(screenshotRows,visibleWeekendOff),{tasks:10,selectedTasks:9,proposals:4});
+console.log('PASS: weekdays by default, weekend visibility across two weeks and year boundary, hidden weekend distinct from other weeks, correct task/proposal counts');
