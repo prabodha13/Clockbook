@@ -125,3 +125,16 @@ export function reviewClientSelection(client,allRows,selected,availableSelected,
   const checked=draftKeys.filter(k=>selected.includes(k)).length+availableKeys.filter(k=>availableSelected.includes(k)).length;
   return {draftKeys,availableKeys,allChecked:total>0&&checked===total,partial:checked>0&&checked<total,eligible:total>0};
 }
+
+// Display groups within the current client/date only, without altering the
+// proposal or existing-work group identities used by selection and approval.
+export function groupReviewWorkRows(items,linkedKey){
+  const groups=new Map();
+  for(const item of items){
+    const link=linkedKey(item);
+    const key=JSON.stringify(link?['linked',link]:['task',item.key??item.id]);
+    if(!groups.has(key))groups.set(key,{key,linked:!!link,items:[]});
+    groups.get(key).items.push(item);
+  }
+  return [...groups.values()];
+}

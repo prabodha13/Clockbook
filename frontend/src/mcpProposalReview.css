@@ -87,8 +87,8 @@
 .mcp-client-toggle strong{font-size:14px;overflow-wrap:anywhere}
 .mcp-client-toggle svg{flex:none}
 .mcp-client-count{color:var(--ink-soft,#64746b);font-size:12px;text-align:right}
-.mcp-client-body .mcp-draft-row,.mcp-client-body .mcp-available-row{padding:6px 12px 6px 30px;align-items:center}
-.mcp-client-body .mcp-draft-row>input,.mcp-client-body .mcp-available-row>input{margin-top:0}
+.mcp-client-body .mcp-draft-row,.mcp-client-body .mcp-available-row{padding:7px 12px 7px 30px;align-items:start}
+.mcp-client-body .mcp-draft-row>input,.mcp-client-body .mcp-available-row>input{margin:3px 0 0;justify-self:start}
 .mcp-client-body .mcp-task-name{font-size:13px;font-weight:550}
 .mcp-row-subline{display:flex;align-items:baseline;gap:3px 12px;flex-wrap:wrap;min-width:0}
 .mcp-row-subline .mcp-row-details[open]{flex:1 1 100%}
@@ -107,3 +107,17 @@
 .mcp-planned-row{background:rgba(120,130,125,.025)}
 .mcp-planned-row.mcp-selected{background:rgba(36,101,76,.075)}
 .mcp-planned-row .mcp-grip:disabled{opacity:.45}
+
+/* Anchor controls to the work heading, not the expanded list below it. */
+.mcp-client-body .mcp-grip{height:20px}
+.mcp-client-body .mcp-task-name{line-height:20px}
+.mcp-client-body .mcp-row-meta{padding-top:2px;gap:3px}
+.mcp-client-body .mcp-remove{align-self:start}
+.mcp-linked-details summary{width:fit-content;font-weight:500}
+.mcp-linked-details ul{list-style:disc;margin:5px 0 0;padding-left:18px;display:grid;gap:4px}
+.mcp-linked-details li{padding-left:1px;line-height:1.4}
+.mcp-linked-task-line{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
+.mcp-linked-task-line .mcp-row-details[open]{flex:1 1 100%}
+.mcp-linked-task-line small.ww-overdue{color:#a82020}
+.mcp-linked-date{white-space:normal}
+@media(max-width:700px){.mcp-client-body .mcp-row-meta{padding-top:0}.mcp-linked-task-line{gap:3px 8px}}
