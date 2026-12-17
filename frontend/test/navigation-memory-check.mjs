@@ -17,6 +17,32 @@ assert.equal(restored.studioWeek,'2026-12-28');
 assert.equal(restored.studioFollowing,true);
 assert.equal(restored.studioWeekends,true);
 assert.equal(restored.mappingsOpen,true);
+
+// A refresh while Planner is active restores its nested view; leaving the
+// section and reopening it always opens the main weekly Planner instead.
+for (const tab of ['studio','karbon','planned']) {
+  saveNavigation(scope,{page:'workweek',plannerTab:tab},storage);
+  assert.equal(readNavigation(scope,storage).plannerTab,tab);
+  for (const page of ['dashboard','clients','settings','planner']) {
+    saveNavigation(scope,{page:'workweek',plannerTab:tab},storage);
+    saveNavigation(scope,{page},storage);
+    assert.equal(readNavigation(scope,storage).plannerTab,'week');
+    assert.equal(readNavigation(scope,storage).plannerWeek,'2026-12-21');
+    assert.equal(readNavigation(scope,storage).studioWeek,'2026-12-28');
+    assert.equal(readNavigation(scope,storage).plannerWeekends,true);
+    assert.equal(readNavigation(scope,storage).mappingsOpen,true);
+    saveNavigation(scope,{page:'workweek'},storage);
+    assert.equal(readNavigation(scope,storage).plannerTab,'week');
+  }
+}
+// Existing browser records from before the fix must not reopen a stale tab.
+const key=[...map.keys()][0];
+map.set(key,JSON.stringify({scope,page:'dashboard',plannerTab:'studio',plannerWeek:'2026-12-21'}));
+assert.equal(readNavigation(scope,storage).plannerTab,'week');
+saveNavigation(scope,{page:'workweek'},storage);
+assert.equal(readNavigation(scope,storage).plannerTab,'week');
+saveNavigation(scope,{page:'workweek',plannerTab:'studio'},storage);
+assert.equal(readNavigation(scope,storage).plannerTab,'studio');
 for(const s of [other,otherUser,'']) {
   assert.equal(readNavigation(s,storage).page,'dashboard');
   assert.equal(readNavigation(s,storage).plannerTab,'week');
