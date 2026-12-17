@@ -1,5 +1,7 @@
-.mcp-proposal-nav{white-space:nowrap}
-.mcp-proposal-count{display:inline-flex;align-items:center;justify-content:center;width:24px;height:20px;padding:0 2px;box-sizing:border-box;flex:0 0 24px;margin-left:6px;border-radius:10px;background:#24654c;color:#fff;font-size:11px;font-weight:600}
+.mcp-proposal-nav{position:relative;justify-content:center;white-space:nowrap;overflow:visible}
+/* A corner counter stays out of the flex layout. Showing or hiding it must
+   not change the tab's width, height, label alignment or neighbouring tabs. */
+.mcp-proposal-count{position:absolute;top:-7px;right:-3px;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:10px;background:#24654c;color:#fff;font-size:10px;font-weight:600;line-height:1;pointer-events:none}
 .mcp-dedicated-page{min-height:0;overflow:auto}
 .mcp-review-page{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;flex:1}
 .mcp-review-page > :not(.mcp-day-list){flex:none}
