@@ -26,9 +26,9 @@ export function karbonTourSteps({allowStatus=false,allowClose=false}={}) {
 export function studioTourSteps(){
   return [
     {target:'[data-tour-studio-heading]',title:'Your draft planning workspace',body:'Plan Studio collects pending proposals from Claude automatically. You can also draft your own changes using existing work. Nothing is applied until you approve.'},
-    {target:'[data-tour-studio-controls]',title:'Plan across weeks',body:'Use This week, Next week or the date arrows to choose a week. Show following week displays two weeks together. Refresh retrieves the latest proposals.'},
+    {target:'[data-tour-studio-controls]',title:'Plan across weeks',body:'Use This week, Next week or the date arrows to choose a week. Show following week displays two weeks together. Tick Show weekends to include Saturday and Sunday. Hidden weekend work is flagged. Refresh retrieves the latest proposals.'},
     {target:'.mcp-day-list .mcp-day-head',title:'Refine your plan',body:'Expand clients and linked work to see their tasks. Drag eligible work into today or future days, or back to Available work. Drag near the top or bottom to scroll. Linked tasks move together; past days cannot receive work.'},
-    {target:'[data-tour-studio-approve]',title:'Review and approve',body:'Select draft changes to approve or remove. Approval updates My work. Rescheduling moves the original tasks. If permitted, Close in Karbon immediately updates the status of genuinely completed work after a separate confirmation.'},
+    {target:'[data-tour-studio-approve]',title:'Review and approve',body:'The count shows individual draft tasks and the number of proposals, including linked tasks. Select draft changes to approve or remove. Approval updates My work. Rescheduling moves the original tasks. If permitted, Close in Karbon immediately updates the status of genuinely completed work after a separate confirmation.'},
   ];
 }
 

@@ -1,4 +1,30 @@
 // Pure browser list helpers. A row index is meaningful only with its proposal digest.
+import {weekDays,shiftDay} from './workweekDates.js';
+
+export function isReviewWeekend(day){
+  if(!day)return false;
+  const weekday=new Date(day+'T12:00:00Z').getUTCDay();
+  return weekday===0||weekday===6;
+}
+
+// A display filter only; the complete calendar range is retained so that
+// weekend work isn't confused with work on a different week.
+export function reviewCalendar(week,following=false,weekends=false){
+  const current=weekDays(week),next=weekDays(shiftDay(week,7));
+  const calendarDays=following?[...current,...next]:current;
+  const visible=days=>weekends?days:days.slice(0,5);
+  const currentDays=visible(current),followingDays=visible(next);
+  return {currentDays,followingDays,calendarDays,
+    shownDays:following?[...currentDays,...followingDays]:currentDays,
+    hiddenWeekendDays:weekends?[]:calendarDays.filter(isReviewWeekend)};
+}
+
+export function reviewDraftCounts(rows,selected){
+  const keys=new Set(selected);
+  return {tasks:rows.length,selectedTasks:rows.filter(r=>keys.has(r.key)).length,
+    proposals:new Set(rows.map(r=>r.proposal.proposal_id)).size};
+}
+
 export const rowKey=(id,index)=>id+':'+index;
 export function flattenDrafts(proposals){
   return proposals.flatMap(p=>(p.items||[]).map((item,index)=>({

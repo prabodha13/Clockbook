@@ -37,6 +37,7 @@
 .mcp-proposal-error{color:#a82020;font-size:13px;margin:0;overflow-wrap:anywhere}.mcp-proposal-success{color:#24654c;font-size:13px;font-weight:600;margin:0}
 @media(max-width:700px){.mcp-review-controls .mcp-search{margin-left:0;max-width:none}.mcp-draft-row{grid-template-columns:22px 18px minmax(0,1fr) auto;padding:9px 8px;gap:5px}.mcp-row-meta{grid-column:3/4;justify-items:start;text-align:left;grid-row:2}.mcp-remove{grid-column:4;grid-row:1}.mcp-day-head{gap:6px;padding:9px 8px}.mcp-day-head>small{white-space:normal;text-align:right}.mcp-day-toggle strong{font-size:13px}.mcp-bulk-bar{position:static}.mcp-approve-all{margin-left:0}.mcp-existing>div{flex-direction:column;gap:2px}}
 .mcp-following{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+.mcp-weekend-selected{color:#8b4f0f;font-weight:600}
 .mcp-week-heading{font-size:14px;margin:4px 0 0;color:var(--ink-soft,#64746b)}
 
 /* Use the existing ClockBook shimmer while the first proposal list loads. */
