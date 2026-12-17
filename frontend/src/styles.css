@@ -445,3 +445,47 @@ html:has(.cb-planner-root), body:has(.cb-planner-root) { overflow: hidden; }
 .cb-planner-root .cb-main>.cb-topbar, .cb-planner-root .cb-main>.cb-notice { flex-shrink: 0; }
 .cb-planner-root .cb-content { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; background: var(--paper); }
 .cb-planner-root .planner { min-width: 0; }
+
+/* Keep every mapping control aligned, even while the template picker is open. */
+.cb-integrations-card { overflow: visible; }
+.cb-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, .9fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cb-mapping-row > .cb-select,
+.cb-mapping-trigger,
+.cb-mapping-remove { height: 38px; min-width: 0; }
+.cb-mapping-picker { position: relative; min-width: 0; }
+.cb-mapping-trigger {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; cursor: pointer; list-style: none;
+}
+.cb-mapping-trigger::-webkit-details-marker { display: none; }
+.cb-mapping-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-mapping-chevron {
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  width: 7px; height: 7px; flex-shrink: 0; transform: rotate(45deg); margin: 0 2px 3px;
+}
+.cb-mapping-picker[open] .cb-mapping-chevron { transform: rotate(225deg); margin: 3px 2px 0; }
+.cb-mapping-popover {
+  position: absolute; top: calc(100% + 5px); left: 0; z-index: 15;
+  width: max(100%, 250px); max-width: min(360px, calc(100vw - 32px));
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px;
+  box-shadow: 0 7px 20px rgb(28 35 32 / 13%); padding: 8px;
+}
+.cb-mapping-options { min-width: 0; border: 0; margin: 0; padding: 0 3px; max-height: 220px; overflow-y: auto; }
+.cb-mapping-options legend { padding: 0; margin-bottom: 4px; }
+.cb-mapping-options input { flex-shrink: 0; }
+.cb-mapping-remove { justify-content: center; }
+@media (max-width: 850px) {
+  .cb-mapping-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cb-mapping-remove { justify-self: start; }
+  .cb-mapping-popover { width: 100%; max-width: none; }
+}
+@media (max-width: 540px) {
+  .cb-mapping-row { grid-template-columns: minmax(0, 1fr); }
+  .cb-mapping-popover { width: 100%; min-width: 0; }
+}

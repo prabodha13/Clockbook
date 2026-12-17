@@ -1,3 +1,4 @@
+import {readNavigation, saveNavigation} from './navigationMemory.js';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {ArrowLeft,Calendar,ChevronDown,ChevronLeft,ChevronRight,GripVertical,RefreshCw,Trash2} from 'lucide-react';
 import {api,getToken} from './api.js';
@@ -43,9 +44,11 @@ function Detail({item}){
   </dl></details>;
 }
 
-export default function McpProposalReview({today,onBack,onApplied,tasks=[],workIndex=new Map(),groupingReady=false,ownerId}){
+export default function McpProposalReview({today,onBack,onApplied,tasks=[],workIndex=new Map(),groupingReady=false,ownerId,pageScope=""}){
   const [proposals,setProposals]=useState([]),[canClose,setCanClose]=useState(false),[selected,setSelected]=useState([]);
-  const [week,setWeek]=useState(()=>mondayOf(today)),[following,setFollowing]=useState(false),[weekends,setWeekends]=useState(false),[collapsed,setCollapsed]=useState({}),[query,setQuery]=useState('');
+  const [savedNavigation]=useState(()=>readNavigation(pageScope));
+  const [week,setWeek]=useState(()=>mondayOf(savedNavigation.studioWeek||today)),[following,setFollowing]=useState(savedNavigation.studioFollowing),[weekends,setWeekends]=useState(savedNavigation.studioWeekends),[collapsed,setCollapsed]=useState({}),[query,setQuery]=useState('');
+  useEffect(()=>{saveNavigation(pageScope,{studioWeek:week,studioFollowing:following,studioWeekends:weekends});},[pageScope,week,following,weekends]);
   const [busy,setBusy]=useState(true),[error,setError]=useState(''),[message,setMessage]=useState(''),[over,setOver]=useState('');
   const [reference,setReference]=useState('');
   const [availableSelection,setAvailableSelection]=useState([]);

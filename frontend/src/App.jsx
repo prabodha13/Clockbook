@@ -1,4 +1,5 @@
 import Workweek from "./Workweek.jsx";
+import { navigationScope, allowedNavigationPage, readNavigation, saveNavigation, clearNavigation } from "./navigationMemory.js";
 import { visibleToday } from "./workweekDates.js";
 import Planner from "./Planner.jsx";
 import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
@@ -4729,9 +4730,9 @@ function LearningDevelopmentView({ currentUser, members, categories }) {
 }
 
 
-function KarbonWorkTypeRules({ templates }) {
+function KarbonWorkTypeRules({ templates, pageScope = "" }) {
   const [rules, setRules] = useState([]);
-  const [mappingsOpen, setMappingsOpen] = useState(false);
+  const [mappingsOpen, setMappingsOpen] = useState(() => pageScope ? readNavigation(pageScope).mappingsOpen : false);
   const [savedCount, setSavedCount] = useState(0);
   const [revision, setRevision] = useState(null);
   const [message, setMessage] = useState("");
@@ -4741,6 +4742,17 @@ function KarbonWorkTypeRules({ templates }) {
   const [catalogueError, setCatalogueError] = useState("");
   const normalizeRules = entries => entries.map(r => ({work_type:r.work_type,mode:r.mode,template_ids:r.template_ids || (r.template_id ? [r.template_id] : [])}));
   const catalogueAlive = useRef(false);
+  const mappingFormRef = useRef(null);
+  useEffect(() => { if (pageScope) saveNavigation(pageScope, {mappingsOpen}); }, [pageScope, mappingsOpen]);
+  useEffect(() => {
+    function closeOutside(event) {
+      mappingFormRef.current?.querySelectorAll("details.cb-mapping-picker[open]").forEach(picker => {
+        if (!picker.contains(event.target)) picker.open = false;
+      });
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
   async function loadCatalogue(refresh = false) {
     setCatalogueBusy(true); setCatalogueError("");
     try {
@@ -4783,28 +4795,28 @@ function KarbonWorkTypeRules({ templates }) {
         <span><span className="cb-label" style={{fontWeight:600}}>Saved mappings ({savedCount})</span><span className="cb-hint" style={{display:"block",marginTop:3}}>Manage work type and template associations</span></span>
         <span className="cb-hint" aria-hidden="true">{mappingsOpen ? "Hide mappings ▴" : "Show mappings ▾"}</span>
       </button>
-    <form onSubmit={save} hidden={!mappingsOpen} style={{marginTop:12}}>
-      {rules.map((rule, i) => <div key={i} style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))", alignItems: "center", gap: 8, marginBottom: 8}}>
+    <form ref={mappingFormRef} onSubmit={save} hidden={!mappingsOpen} style={{marginTop:12}}>
+      {rules.map((rule, i) => <div key={i} className="cb-mapping-row">
         <select className="cb-select" style={{minWidth:0}} aria-label="Karbon work type" title={rule.work_type} value={rule.work_type} required disabled={busy || catalogueBusy} onChange={e => edit(i, {work_type: e.target.value})}>
           <option value="">Select Karbon work type</option>
           {rule.work_type && !workTypes.includes(rule.work_type) && <option value={rule.work_type}>{rule.work_type} (saved mapping)</option>}
           {workTypes.map(name => <option key={name} value={name} disabled={rules.some((r,j) => j !== i && r.work_type.toLowerCase() === name.toLowerCase())}>{name}</option>)}
         </select>
-        <details style={{minWidth:0}}>
-          <summary className="cb-input" aria-label={"Select allowed ClockBook templates for " + (rule.work_type || "work type")} style={{display:"list-item",cursor:"pointer",minHeight:38,padding:"8px 10px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={rule.template_ids.map(id=>templates.find(t=>t.id===id)?.name || "Unavailable template").join(", ")}>
-            {rule.template_ids.length === 0 ? "Select templates" : rule.template_ids.length === 1 ? templates.find(t=>t.id===rule.template_ids[0])?.name || "Unavailable template" : `${rule.template_ids.length} templates selected`}
+        <details className="cb-mapping-picker" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
+          <summary className="cb-input cb-mapping-trigger" aria-label={"Select allowed ClockBook templates for " + (rule.work_type || "work type")} title={rule.template_ids.map(id=>templates.find(t=>t.id===id)?.name || "Unavailable template").join(", ")}>
+            <span>{rule.template_ids.length === 0 ? "Select templates" : rule.template_ids.length === 1 ? templates.find(t=>t.id===rule.template_ids[0])?.name || "Unavailable template" : `${rule.template_ids.length} templates selected`}</span><span className="cb-mapping-chevron" aria-hidden="true"/>
           </summary>
-          <fieldset disabled={busy} style={{border:"1px solid var(--line)",borderRadius:6,padding:8,margin:"4px 0 0",minWidth:0,maxHeight:220,overflowY:"auto"}}>
+          <div className="cb-mapping-popover"><fieldset disabled={busy} className="cb-mapping-options">
             <legend className="cb-hint">Allowed templates (select up to 20)</legend>
             {rule.template_ids.filter(id=>!templates.some(t=>t.id===id)).map(id=><label key={id} style={{display:"flex",gap:6,alignItems:"center",padding:"4px 0"}}><input type="checkbox" checked onChange={()=>edit(i,{template_ids:rule.template_ids.filter(x=>x!==id)})}/> Unavailable template (remove)</label>)}
             {templates.map(t=><label key={t.id} style={{display:"flex",gap:6,alignItems:"flex-start",padding:"4px 0",overflowWrap:"anywhere",fontSize:12}}><input type="checkbox" checked={rule.template_ids.includes(t.id)} disabled={!rule.template_ids.includes(t.id) && (rule.template_ids.length>=20 || !t.tasks?.length)} onChange={()=>edit(i,{template_ids:rule.template_ids.includes(t.id)?rule.template_ids.filter(x=>x!==t.id):[...rule.template_ids,t.id]})}/><span>{t.name} ({t.field}){!t.tasks?.length?" · empty":""}</span></label>)}
             {!templates.length&&<span className="cb-hint">No templates available.</span>}
-          </fieldset>
+          </fieldset></div>
         </details>
         <select className="cb-select" aria-label="Template rule" value={rule.mode} disabled={busy} onChange={e => edit(i, {mode: e.target.value})}>
           <option value="mandatory">Mandatory</option><option value="suggested">Suggested</option>
         </select>
-        <button type="button" className="cb-btn cb-btn-sm" style={{justifySelf:"start",width:"auto",height:38}} disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
+        <button type="button" className="cb-btn cb-btn-sm cb-mapping-remove" disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
       </div>)}
       <div style={{display: "flex", gap: 8}}>
         <button type="button" className="cb-btn" disabled={!revision || busy || catalogueBusy || !workTypes.length || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_ids: [], mode: "mandatory"}])}>Add mapping</button>
@@ -5591,7 +5603,7 @@ function SettingsView({
       )}
 
       {canManageIntegrations && (
-        <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
+        <div className="cb-tmpl-card cb-integrations-card" style={SETTINGS_CARD_STYLE}>
           <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}>
             <div>
               <div className="cb-tmpl-field">Settings</div>
@@ -5646,7 +5658,7 @@ function SettingsView({
               </form>
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
-              <KarbonWorkTypeRules key={`work-types:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
+              <KarbonWorkTypeRules pageScope={navigationScope(currentUser, activeWorkspaceId)} key={`work-types:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
               {canManageKarbonPlanner && <KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
             </div>
 
@@ -12768,6 +12780,7 @@ export default function App() {
   const [timerActionPending, setTimerActionPending] = useState(null);
   const timerActionPendingRef = useRef(null);
   const [view, setView] = useState("dashboard");
+  const [navigationReady, setNavigationReady] = useState(false);
   const personalUtilisation = usePersonalUtilisation(authState === "ready" ? currentUser?.id : null, view === "dashboard");
   const [superAdminViewMode, setSuperAdminViewMode] = useState(() => {
     try {
@@ -13031,6 +13044,9 @@ export default function App() {
   // account change (password reset, role change, deletion), move back to Login cleanly.
   useEffect(() => {
     function handleSessionRevoked() {
+      clearNavigation();
+      setView("dashboard");
+      setNavigationReady(false);
       clearToken();
       setCurrentUser(null);
       setWorkspaces([]);
@@ -13049,6 +13065,9 @@ export default function App() {
   }, []);
 
   async function acceptInvitation(result) {
+    clearNavigation();
+    setView("dashboard");
+    setNavigationReady(false);
     setToken(result.token);
     setCurrentUser(result.member);
     setInvitationToken("");
@@ -13094,6 +13113,7 @@ export default function App() {
       // workspace switch starts fresh; refreshes and redeploys within the same workspace keep it.
       clearNoTrackCountdownStart();
       const result = await api.switchWorkspace(tenantId);
+      clearNavigation();
       setToken(result.token);
       // Reloading after a workspace switch deliberately clears all tenant-owned UI state,
       // cached integration state and open modals before loading the target workspace.
@@ -13268,6 +13288,9 @@ export default function App() {
 
   async function handleLogin(email, password, takeover = false) {
     const res = await api.login(email, password, takeover);
+    clearNavigation();
+    setView("dashboard");
+    setNavigationReady(false);
     setToken(res.token);
     setCurrentUser(res.member);
     setAuthState("ready");
@@ -13275,6 +13298,9 @@ export default function App() {
 
   async function handleClaim({ memberId, name, email, password }) {
     const res = await api.claimAccount({ member_id: memberId, name, email, password });
+    clearNavigation();
+    setView("dashboard");
+    setNavigationReady(false);
     setToken(res.token);
     setCurrentUser(res.member);
     setAuthState("ready");
@@ -13287,6 +13313,9 @@ export default function App() {
       // proceed with a local logout even if the server call fails
     }
     clearToken();
+    clearNavigation();
+    setView("dashboard");
+    setNavigationReady(false);
     writeSessionJson(PENDING_RECOVERY_STORAGE_KEY, null);
     writeSessionJson(PENDING_AWAY_STORAGE_KEY, null);
     writeSessionJson(PENDING_MEETING_STORAGE_KEY, null);
@@ -13384,6 +13413,21 @@ export default function App() {
   const staffUtilisationHistory = useStaffUtilisationHistory(currentUser?.id, activeWorkspaceId, authState === "ready" && isAdmin && hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_UTILISATION), view === "staff", realIsSuperAdmin && effectiveRole === "admin", effectiveCurrentUser?.pod_id);
   const allowedReportModes = reportModesForMember(effectiveCurrentUser);
   const canViewReports = allowedReportModes.length > 0;
+  const pageScope = navigationScope(currentUser, activeWorkspaceId);
+  const navigationPermissions = {isAdmin, alwaysShowSettings:realIsSuperAdmin, canViewReports, karbonConnected:integrationStatus.karbon_connected};
+  const viewAllowed = allowedNavigationPage(view, navigationPermissions);
+  // Restore after both authentication and integration access are known. Avoid flashing Dashboard.
+  useEffect(() => {
+    if (authState !== "ready" || !currentUser || dataLoading || !integrationStatus.loaded || navigationReady) return;
+    const saved = readNavigation(pageScope).page;
+    setView(currentUser.staff_tour_completed && allowedNavigationPage(saved, navigationPermissions) ? saved : "dashboard");
+    setNavigationReady(true);
+  }, [authState, currentUser, dataLoading, integrationStatus.loaded, pageScope, navigationReady, isAdmin, realIsSuperAdmin, canViewReports, integrationStatus.karbon_connected]);
+  useEffect(() => {
+    if (authState !== "ready" || !navigationReady || !integrationStatus.loaded || !pageScope) return;
+    if (!viewAllowed) { setView("dashboard"); return; }
+    saveNavigation(pageScope, {page:view});
+  }, [authState, navigationReady, integrationStatus.loaded, pageScope, view, viewAllowed]);
   const canSeeSuperAdmins = hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_SUPER_ADMINS);
   const reportMembers = effectiveCurrentUser?.role === "admin"
     ? members.filter((m) => (canSeeSuperAdmins || m.role !== "super_admin") && (m.role === "super_admin" || !effectiveCurrentUser?.pod_id || m.pod_id === effectiveCurrentUser.pod_id))
@@ -15295,6 +15339,9 @@ export default function App() {
       </div>
     );
   }
+  if (!navigationReady) {
+    return <div className="cb-root" spellCheck={false}><LoadingScreen /></div>;
+  }
   if (authState === "ready" && currentUser && !(currentUser.timezone_name || "").trim()) {
     return <div className="cb-root" spellCheck={false}><InitialTimezoneModal currentUser={currentUser} onConfirm={confirmInitialTimezone} /></div>;
   }
@@ -15349,7 +15396,7 @@ export default function App() {
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
             {view === "workweek" && !integrationStatus.loaded && <div className="cb-page ww-page" role="status" aria-busy="true"><div className="cb-page-head"><div><div className="cb-page-title cb-serif">Planner</div><div className="cb-page-sub">Loading Planner…</div></div></div></div>}
-            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} onNewTask={() => setShowNewTask("planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
+            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} pageScope={pageScope} onNewTask={() => setShowNewTask("planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
                 renderKarbonTaskForm={({formKey,preview,planLabel,batchProgress,onClose,onCreate,onSkip}) => <NewTaskModal key={formKey}
                   clients={clients} templates={templates} members={members} bankAccounts={bankAccounts} roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
                   karbonPreview={preview} karbonPlanning karbonPlanLabel={planLabel} karbonBatchProgress={batchProgress} onKarbonSkip={onSkip} onClose={onClose} onCreate={onCreate}
