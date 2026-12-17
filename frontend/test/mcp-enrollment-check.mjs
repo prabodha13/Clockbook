@@ -5,6 +5,15 @@ const app=source('App.jsx'),settings=source('McpSettings.jsx'),api=source('api.j
 assert.match(app,/MANAGE_MCP_ACCESS: "manage_mcp_access"/);
 assert.match(app,/currentUser\?\.role === "admin" && hasAdditionalPermission\(currentUser, ACCESS_PERMISSION\.MANAGE_MCP_ACCESS\)/);
 assert.match(app,/canManageMcpAccess && activeWorkspaceId/);
+assert.match(app,/const demoMcpAdmin = realIsSuperAdmin && viewMode === "admin"/);
+assert.doesNotMatch(app,/const canManageMcpAccess = [^;]*!realIsSuperAdmin/);
+assert.match(app,/demoAdmin=\{demoMcpAdmin\}/);
+assert.match(app,/mcp-settings:\$\{activeWorkspaceId\}:\$\{demoMcpAdmin\}/);
+assert.match(settings,/api.getMcpPolicy\(workspaceId,demoAdmin\)/);
+assert.match(settings,/api.saveMcpPolicy\(workspaceId, change,demoAdmin\)/);
+assert.match(settings,/demoAdmin && result\?\.can_manage_workspace !== false/);
+assert.match(settings,/!demoAdmin&&policy.can_manage_workspace&&<label/);
+assert.equal((api.match(/\?demo_admin=true/g)||[]).length>=2,true);
 assert.match(app,/checkbox\(ACCESS_PERMISSION\.MANAGE_MCP_ACCESS, "Manage MCP access"/);
 assert.match(settings,/!policy.can_manage_workspace/);
 assert.match(settings,/change\('invite',!e.invited,e\)/);
