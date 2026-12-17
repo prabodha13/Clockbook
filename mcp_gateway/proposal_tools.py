@@ -1,10 +1,10 @@
-"""Three fixed proposal tools. Only the normal browser can approve and execute."""
+"""Fixed proposal tools and read-only draft discovery. Only the normal browser can approve and execute."""
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from mcp_phase2_contracts import CONTRACTS
 from mcp_write_contracts import (WRITE_CONTRACTS, WRITE_DESCRIPTIONS, CreateItem, Move,
-                                 RequestId, ProposalId, ProposalResult)
+                                 RequestId, ProposalId, ProposalResult, PendingProposalsResult)
 from read_tools import StrictReadMCP
 from proposal_transport import remote_proposal, ProposalUnavailable
 
@@ -24,6 +24,8 @@ def register_proposal_tools(server,endpoint,secret):
         try:
             return await remote_proposal(endpoint,secret,token.token,name,args)
         except ProposalUnavailable:
+            if name=='get_my_pending_proposals':
+                raise ToolError('Pending proposals unavailable. Do not assume Plan Studio is empty; retry the read or ask the employee to verify current drafts.') from None
             raise ToolError('Proposal unavailable. Review the requirements in ClockBook or prepare a new proposal.') from None
 
     @server.tool(name='prepare_task_creation',description=WRITE_DESCRIPTIONS['prepare_task_creation'],annotations=PREPARE)
@@ -37,3 +39,8 @@ def register_proposal_tools(server,endpoint,secret):
     @server.tool(name='execute_approved_action',description=WRITE_DESCRIPTIONS['execute_approved_action'],annotations=RECEIPT)
     async def execute_approved_action(proposal_id:ProposalId)->ProposalResult:
         return await call('execute_approved_action',{'proposal_id':proposal_id})
+
+
+    @server.tool(name='get_my_pending_proposals',description=WRITE_DESCRIPTIONS['get_my_pending_proposals'],annotations=RECEIPT)
+    async def get_my_pending_proposals()->PendingProposalsResult:
+        return await call('get_my_pending_proposals',{})

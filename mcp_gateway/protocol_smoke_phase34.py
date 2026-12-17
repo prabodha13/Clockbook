@@ -5,7 +5,7 @@ from starlette.testclient import TestClient
 from server import build
 from protocol_smoke import ENV
 from mcp_phase2_contracts import CONTRACTS
-from mcp_write_contracts import WRITE_CONTRACTS,ProposalResult
+from mcp_write_contracts import WRITE_CONTRACTS,ProposalResult,PendingProposalsResult
 
 class ProposalProtocolTest(unittest.TestCase):
     def test_proposal_surface(self):
@@ -14,6 +14,7 @@ class ProposalProtocolTest(unittest.TestCase):
             return int(time.time())+300 if token=='valid-token' else None
         async def proposal(endpoint,secret,token,name,args):
             calls.append((name,args))
+            if name=='get_my_pending_proposals':return PendingProposalsResult(as_of=int(time.time()),partial=False,proposals=[])
             return ProposalResult(proposal_id='mcp_'+'a'*32,status='awaiting_confirmation',expires_at=int(time.time())+300,items=[],results=[],instruction='Review and approve this proposal in ClockBook Planner.')
         with patch.dict(os.environ,{**ENV,'CLOCKBOOK_MCP_PHASE2_ENABLED':'true','CLOCKBOOK_MCP_PHASE34_ENABLED':'true'}),patch('server.verify_remote',verify),patch('proposal_tools.remote_proposal',proposal):
             with TestClient(build(),base_url='https://mcp.example') as client:
@@ -25,13 +26,22 @@ class ProposalProtocolTest(unittest.TestCase):
                 self.assertEqual({t['name'] for t in tools},set(CONTRACTS)|set(WRITE_CONTRACTS))
                 for t in tools:
                     self.assertFalse(t['inputSchema']['additionalProperties']);self.assertFalse(t['outputSchema']['additionalProperties'])
+                pending=next(t for t in tools if t['name']=='get_my_pending_proposals')
+                self.assertTrue(pending['annotations']['readOnlyHint'])
+                self.assertFalse(pending['annotations']['destructiveHint'])
+                self.assertTrue(pending['annotations']['idempotentHint'])
+                self.assertEqual(pending['inputSchema']['properties'],{})
+                result=call('tools/call',{'name':'get_my_pending_proposals','arguments':{}})['result']
+                self.assertFalse(result.get('isError',False))
+                self.assertEqual(result['structuredContent']['proposals'],[])
+                self.assertFalse(result['structuredContent']['partial'])
                 args={'request_id':'request_123','tasks':[{'kind':'ordinary','client_id':'client1','name':'Review invoices','work_role':'Accounting Associate','task_type':'Bookkeeping'}]}
                 plan={'request_id':'request_plan_123','moves':[{'task_id':'task1','expected_planned_date':None,'new_planned_date':'2026-12-17'}]}
                 for name,arguments in [('prepare_task_creation',args),('prepare_work_plan',plan),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32})]:
                     result=call('tools/call',{'name':name,'arguments':arguments})['result']
                     self.assertFalse(result.get('isError',False));self.assertEqual(result['structuredContent']['status'],'awaiting_confirmation')
-                for name,arguments in [('approve_proposal',{}),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32,'confirm':True}),('submit_task',{})]:
+                for name,arguments in [('get_my_pending_proposals',{'tenant_id':'foreign'}),('get_my_pending_proposals',{'confirm':True}),('approve_proposal',{}),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32,'confirm':True}),('submit_task',{})]:
                     result=call('tools/call',{'name':name,'arguments':arguments})
                     self.assertTrue('error' in result or result.get('result',{}).get('isError'))
-                self.assertEqual([name for name,_ in calls],['prepare_task_creation','prepare_work_plan','execute_approved_action'])
+                self.assertEqual([name for name,_ in calls],['get_my_pending_proposals','prepare_task_creation','prepare_work_plan','execute_approved_action'])
 if __name__=='__main__':unittest.main()
