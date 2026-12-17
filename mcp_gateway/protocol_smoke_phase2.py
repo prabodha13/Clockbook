@@ -6,7 +6,7 @@ from unittest.mock import patch
 from starlette.testclient import TestClient
 from server import build
 from protocol_smoke import ENV
-from mcp_phase2_contracts import CONTRACTS, ClientsPage
+from mcp_phase2_contracts import CONTRACTS, ClientsPage, ContextResult
 
 
 class ReadProtocolTest(unittest.TestCase):
@@ -16,6 +16,8 @@ class ReadProtocolTest(unittest.TestCase):
             return int(time.time())+300 if state['allow'] and token=='valid-token' else None
         async def read(endpoint,secret,token,name,args):
             forwarded.append((endpoint,token,name,args))
+            if name=='get_task_creation_context':
+                return ContextResult(client_id='c1',kind='ordinary',template_policy='mandatory',mapped_work_type='Bookkeeping',template_ids=['tpl1','tpl2'],available_work_roles=[],available_task_types=[],catalogue_partial=False,status='blocked',note='Select the required template.')
             return ClientsPage(items=[{'client_id':'c1','name':'Client A','code':'A'}])
         with patch.dict(os.environ,{**ENV,'CLOCKBOOK_MCP_PHASE2_ENABLED':'true'}), patch('server.verify_remote',verify), patch('read_tools.remote_read',read):
             with TestClient(build(),base_url='https://mcp.example') as client:
@@ -32,10 +34,15 @@ class ReadProtocolTest(unittest.TestCase):
                 result=call('tools/call',{'name':'search_clients','arguments':{'query':'A'}}).json()['result']
                 self.assertFalse(result.get('isError',False));self.assertEqual(result['structuredContent']['items'][0]['client_id'],'c1')
                 self.assertEqual(forwarded,[('https://identity.example/internal/mcp/read','valid-token','search_clients',{'query':'A','limit':25,'offset':0})])
+                result=call('tools/call',{'name':'get_task_creation_context','arguments':{'client_id':'c1','work_type':'Bookkeeping','task_type':'Ad hoc','task_name':'Monthly bookkeeping'}}).json()['result']
+                self.assertFalse(result.get('isError',False))
+                self.assertEqual(result['structuredContent']['template_ids'],['tpl1','tpl2'])
+                self.assertEqual(forwarded[-1][3]['work_type'],'Bookkeeping')
+                self.assertEqual(forwarded[-1][3]['task_name'],'Monthly bookkeeping')
                 for name,args in [('create_task',{}),('search_clients',{'employee_id':'other'}),('search_clients',{'limit':True})]:
                     result=call('tools/call',{'name':name,'arguments':args}).json()
                     self.assertTrue('error' in result or result.get('result',{}).get('isError'))
-                self.assertEqual(len(forwarded),1)
+                self.assertEqual(len(forwarded),2)
                 state['allow']=False
                 self.assertEqual(call('tools/list').status_code,401)
 

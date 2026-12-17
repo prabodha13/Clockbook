@@ -35,7 +35,7 @@ class ProposalProtocolTest(unittest.TestCase):
                 self.assertFalse(result.get('isError',False))
                 self.assertEqual(result['structuredContent']['proposals'],[])
                 self.assertFalse(result['structuredContent']['partial'])
-                args={'request_id':'request_123','tasks':[{'kind':'ordinary','client_id':'client1','name':'Review invoices','work_role':'Accounting Associate','task_type':'Bookkeeping'}]}
+                args={'request_id':'request_123','tasks':[{'kind':'ordinary','client_id':'client1','name':'Review invoices','work_role':'Accounting Associate','task_type':'Bookkeeping','work_type':'Bookkeeping','template_task_id':'template_task1'}]}
                 plan={'request_id':'request_plan_123','moves':[{'task_id':'task1','expected_planned_date':None,'new_planned_date':'2026-12-17'}]}
                 for name,arguments in [('prepare_task_creation',args),('prepare_work_plan',plan),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32})]:
                     result=call('tools/call',{'name':name,'arguments':arguments})['result']
@@ -43,5 +43,7 @@ class ProposalProtocolTest(unittest.TestCase):
                 for name,arguments in [('get_my_pending_proposals',{'tenant_id':'foreign'}),('get_my_pending_proposals',{'confirm':True}),('approve_proposal',{}),('execute_approved_action',{'proposal_id':'mcp_'+'a'*32,'confirm':True}),('submit_task',{})]:
                     result=call('tools/call',{'name':name,'arguments':arguments})
                     self.assertTrue('error' in result or result.get('result',{}).get('isError'))
+                self.assertEqual(calls[1][1]['tasks'][0]['work_type'],'Bookkeeping')
+                self.assertEqual(calls[1][1]['tasks'][0]['template_task_id'],'template_task1')
                 self.assertEqual([name for name,_ in calls],['get_my_pending_proposals','prepare_task_creation','prepare_work_plan','execute_approved_action'])
 if __name__=='__main__':unittest.main()

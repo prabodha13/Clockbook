@@ -67,5 +67,5 @@ def register_read_tools(server,endpoint,secret):
         return await call('get_my_plan',dict(start_date=start_date,end_date=end_date,client_id=client_id,limit=limit,offset=offset))
 
     @server.tool(name='get_task_creation_context',description=DESCRIPTIONS['get_task_creation_context'],annotations=ANNOTATIONS)
-    async def get_task_creation_context(client_id:Id|None=None,template_task_id:Id|None=None,task_type:Query='',karbon_work_id:Id|None=None,previous_task_id:Id|None=None)->ContextResult:
-        return await call('get_task_creation_context',dict(client_id=client_id,template_task_id=template_task_id,task_type=task_type,karbon_work_id=karbon_work_id,previous_task_id=previous_task_id))
+    async def get_task_creation_context(client_id:Id|None=None,template_task_id:Id|None=None,task_type:Query='',karbon_work_id:Id|None=None,previous_task_id:Id|None=None,work_type:Query='',task_name:str='')->ContextResult:
+        return await call('get_task_creation_context',dict(client_id=client_id,template_task_id=template_task_id,task_type=task_type,karbon_work_id=karbon_work_id,previous_task_id=previous_task_id,work_type=work_type,task_name=task_name))
