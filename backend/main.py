@@ -9017,7 +9017,7 @@ def _karbon_template_rules(db):
         parsed = json.loads(raw) if raw else []
         if not isinstance(parsed, list) or len(parsed) > 100:
             raise ValueError()
-        rules = [schemas.KarbonWorkTypeRule.model_validate(row).model_dump() for row in parsed]
+        rules = [schemas.KarbonWorkTypeRule.model_validate(row).model_dump(exclude_none=True) for row in parsed]
         keys = [r["work_type"].strip().casefold() for r in rules]
         if any(not k for k in keys) or len(set(keys)) != len(keys):
             raise ValueError()
@@ -9034,10 +9034,14 @@ def _karbon_template_policy(db, member, work_type):
         return {"mode": "blocked", "work_type": "", "template_id": None, "reason": "Work type unavailable. Verify Karbon work type before creating a task."}
     if not rule:
         return {"mode": "unmapped", "work_type": work_type, "template_id": None}
-    template = db.query(models.Template).filter_by(tenant_id=member.tenant_id, id=rule["template_id"]).first()
-    if not template or not template.tasks:
-        return {"mode": "blocked", "work_type": work_type, "template_id": None, "reason": "Mapped template is missing or empty. Ask an administrator to review the mapping."}
-    return {"mode": rule["mode"], "work_type": work_type, "template_id": template.id}
+    ids = rule.get("template_ids") or [rule["template_id"]]
+    templates = db.query(models.Template).filter_by(tenant_id=member.tenant_id).filter(models.Template.id.in_(ids)).all()
+    if len(templates) != len(ids) or any(not template.tasks for template in templates):
+        return {"mode": "blocked", "work_type": work_type, "template_id": None, "reason": "A mapped template is missing or empty. Ask an administrator to review the mapping."}
+    # Keep the old response shape for existing single-template mappings.
+    if len(ids) == 1:
+        return {"mode": rule["mode"], "work_type": work_type, "template_id": ids[0]}
+    return {"mode": rule["mode"], "work_type": work_type, "template_id": None, "template_ids": ids}
 
 
 @app.get("/api/integrations/karbon/work-types")
@@ -9069,11 +9073,13 @@ def save_karbon_work_type_rules(payload: schemas.KarbonWorkTypeRulesSave, curren
         key = work_type.casefold()
         if not key or key in seen:
             raise HTTPException(400, "Enter a unique Karbon work type for each mapping")
-        template = db.query(models.Template).filter_by(tenant_id=current_member.tenant_id, id=entry.template_id).first()
-        if not template or not template.tasks:
-            raise HTTPException(400, "Select an existing non-empty template from this workspace")
+        ids = entry.selected_ids()
+        templates = db.query(models.Template).filter_by(tenant_id=current_member.tenant_id).filter(models.Template.id.in_(ids)).all()
+        if len(templates) != len(ids) or any(not template.tasks for template in templates):
+            raise HTTPException(400, "Select existing non-empty templates from this workspace")
         seen.add(key)
-        rules.append({"work_type": work_type, "template_id": template.id, "mode": entry.mode})
+        choice = {"template_id": ids[0]} if len(ids) == 1 else {"template_ids": ids}
+        rules.append({"work_type": work_type, **choice, "mode": entry.mode})
     raw = json.dumps(rules, separators=(",", ":"), ensure_ascii=False)
     _set_setting_value(db, _KARBON_TEMPLATE_RULES_KEY, raw)
     try:
@@ -9278,6 +9284,9 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
         raise HTTPException(409, policy["reason"])
     occupied = {slot for slot, history in histories.items() if history[-1][1].status not in ("submitted", "deleted")}
     prepared = []
+    selected_templates = set()
+    selected_custom = False
+    allowed_templates = karbon_planning.mapped_template_ids(policy)
     for task_payload in payload.tasks:
         if (task_payload.client_id != client.id or task_payload.owner_id not in (None, current_member.id) or
                 task_payload.source_calendar_event_id or not task_payload.role.strip() or not task_payload.task_type.strip()):
@@ -9289,12 +9298,18 @@ def karbon_pilot_create_tasks(payload: schemas.KarbonPilotTaskCreate,
                                                                      tenant_id=current_member.tenant_id).first()
             if not template_task or (not template_task.requires_bank_account and task_payload.bank_account_id):
                 raise HTTPException(400, "Select a valid template task and its applicable bank account")
-            if policy["mode"] == "mandatory" and template_task.template_id != policy["template_id"]:
-                raise HTTPException(400, "Use the mandatory template mapped to this Karbon work type")
+            if policy["mode"] in ("mandatory", "suggested") and template_task.template_id not in allowed_templates:
+                raise HTTPException(400, "Choose a template mapped to this Karbon work type")
+            selected_templates.add(template_task.template_id)
+            if allowed_templates and (len(selected_templates) > 1 or selected_custom):
+                raise HTTPException(400, "Choose one mapped template for this Karbon work item")
             slot = f"template:{template_task.id}:{task_payload.bank_account_id or ''}"
         else:
             if policy["mode"] == "mandatory":
-                raise HTTPException(400, "This Karbon work type requires its mapped template; custom tasks are not permitted")
+                raise HTTPException(400, "This Karbon work type requires a mapped template; custom tasks are not permitted")
+            selected_custom = True
+            if allowed_templates and selected_templates:
+                raise HTTPException(400, "Choose one mapped template or custom work, not both")
             if (task_payload.source_template_name or task_payload.source_template_field or task_payload.source_template_category or task_payload.bank_account_id):
                 raise HTTPException(400, "A configured template task is required for template work")
             if len(metadata["title"].strip()) > 240:

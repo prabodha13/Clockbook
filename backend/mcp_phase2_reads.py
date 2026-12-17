@@ -383,7 +383,7 @@ def type_item(r):
 
 def context(db,member,p):
     kind='ordinary';work_id=p.karbon_work_id;previous=None;template_task_id=p.template_task_id;client_id=p.client_id
-    selected_type=p.task_type;policy='unmapped';mapped_template=None;note='Review required before creation.';status='review'
+    selected_type=p.task_type;policy='unmapped';mapped_template=None;mapped_templates=[];note='Review required before creation.';status='review'
     karbon_source=None;karbon_fetched_at=None;karbon_partial=False
     if p.previous_task_id:
         kind='continuation'
@@ -411,6 +411,8 @@ def context(db,member,p):
             rule=({'mode':'blocked','template_id':None} if '[restricted]' in item['work_type']
                   else core._karbon_template_policy(db,member,item['work_type']))
             policy=rule['mode'];mapped_template=rule['template_id']
+            mapped_templates=rule.get('template_ids') or ([mapped_template] if mapped_template else [])
+            if any(not safe_id(t) for t in mapped_templates):raise Unavailable()
             if policy=='blocked':status='blocked';note='Work could not be verified.'
             elif kind=='karbon' and (item['already_linked'] or item['already_planned']):status='blocked';note='Existing linked work must be reviewed.'
     client(db,member,client_id)
@@ -418,14 +420,14 @@ def context(db,member,p):
     if template_task_id:
         tt=scoped(db,member,m.TemplateTask).filter_by(id=template_task_id).first()
         if not tt or not safe_id(tt.id) or excluded_type(tt.task_type) or not scoped(db,member,m.Template).filter_by(id=tt.template_id).first():raise Unavailable()
-        if policy=='mandatory' and tt.template_id!=mapped_template:status='blocked';note='Select the required template.'
+        if policy in ('mandatory','suggested') and tt.template_id not in mapped_templates:status='blocked';note='Select the required template.'
         else:selected=template_task(tt)
     elif policy=='mandatory':status='blocked';note='Select the required template.'
     role_rows=scoped(db,member,m.Role).order_by(m.Role.name,m.Role.id).limit(101).all()
     type_rows=scoped(db,member,m.TaskTypeOption).order_by(m.TaskTypeOption.name,m.TaskTypeOption.id).limit(101).all()
     selected_row=scoped(db,member,m.TaskTypeOption).filter_by(name=selected_type).first() if selected_type and not excluded_type(selected_type) else None
     return dict(client_id=client_id,kind=kind,work_id=work_id,previous_task_id=previous,template_policy=policy,
-        template_id=mapped_template if safe_id(mapped_template) else None,template_task=selected,task_type=type_item(selected_row) if selected_row else None,
+        template_id=mapped_template if safe_id(mapped_template) else None,template_ids=mapped_templates,template_task=selected,task_type=type_item(selected_row) if selected_row else None,
         available_work_roles=[display(r.name) for r in role_rows[:100] if not HIDDEN.search(r.name)],
         available_task_types=[type_item(r) for r in type_rows[:100] if not excluded_type(r.name)],catalogue_partial=len(role_rows)>100 or len(type_rows)>100,
         karbon_source=karbon_source,karbon_fetched_at=karbon_fetched_at,karbon_partial=karbon_partial,

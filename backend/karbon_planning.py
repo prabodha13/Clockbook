@@ -119,11 +119,21 @@ def _destination(member, day):
     return today
 
 
+def mapped_template_ids(policy):
+    """Authoritative allowed alternatives; legacy single mappings are preserved."""
+    if policy['mode'] not in ('mandatory', 'suggested'):
+        return set()
+    return set(policy.get('template_ids') or ([policy['template_id']] if policy.get('template_id') else []))
+
+
 def _prepare(core, db, member, client, row, policy, payloads):
     if policy['mode'] == 'blocked':
         raise HTTPException(409, policy['reason'])
     occupied = set()
     result = []
+    allowed_templates = mapped_template_ids(policy)
+    selected_templates = set()
+    selected_custom = False
     for p in payloads:
         if p.client_id != client.id or p.owner_id not in (None, member.id) or p.source_calendar_event_id or not p.role.strip() or not p.task_type.strip():
             raise HTTPException(400, 'Select the verified client, your own account, a role and a task type')
@@ -131,12 +141,18 @@ def _prepare(core, db, member, client, row, policy, payloads):
             tt = db.query(models.TemplateTask).filter_by(tenant_id=member.tenant_id, id=p.source_template_task_id).first()
             if not tt or (not tt.requires_bank_account and p.bank_account_id):
                 raise HTTPException(400, 'Select a valid template task and its applicable bank account')
-            if policy['mode'] == 'mandatory' and tt.template_id != policy['template_id']:
-                raise HTTPException(400, 'Use the mandatory template mapped to this Karbon work type')
+            if policy['mode'] in ('mandatory', 'suggested') and tt.template_id not in allowed_templates:
+                raise HTTPException(400, 'Choose a template mapped to this Karbon work type')
+            selected_templates.add(tt.template_id)
+            if allowed_templates and (len(selected_templates) > 1 or selected_custom):
+                raise HTTPException(400, 'Choose one mapped template for this Karbon work item')
             slot = f'template:{tt.id}:{p.bank_account_id or ""}'
         else:
             if policy['mode'] == 'mandatory':
-                raise HTTPException(400, 'This work type requires its mapped template')
+                raise HTTPException(400, 'This work type requires a mapped template')
+            selected_custom = True
+            if allowed_templates and selected_templates:
+                raise HTTPException(400, 'Choose one mapped template or custom work, not both')
             if p.source_template_name or p.source_template_field or p.source_template_category or p.bank_account_id:
                 raise HTTPException(400, 'Use a configured template task')
             if len(row['title']) > 240:

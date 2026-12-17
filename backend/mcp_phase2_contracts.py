@@ -233,6 +233,7 @@ class ContextResult(Closed):
     previous_task_id: Id | None = None
     template_policy: Mode
     template_id: Id | None = None
+    template_ids: list[Id] = Field(default_factory=list, max_length=20)
     template_task: TemplateTaskItem | None = None
     task_type: TaskTypeItem | None = None
     available_work_roles: list[Text] = Field(max_length=100)
@@ -266,5 +267,5 @@ DESCRIPTIONS = {
     'get_my_karbon_work': 'Read your assigned outstanding work and deadlines. Outstanding does not prove work is unfinished. Confirm with the employee before planning. Results may be incomplete.',
     'get_my_tasks': 'Read your own operational tasks, work associations and planning dates.',
     'get_my_plan': 'Read your planned, available and missed work for a calendar range. Draft proposals are not applied work; if available, also read get_my_pending_proposals before preparing a plan.',
-    'get_task_creation_context': 'Read creation requirements for a client, template, assigned work or your previous linked task. This is guidance only and does not create or change work.',
+    'get_task_creation_context': 'Read creation requirements for a client, template, assigned work or your previous linked task. For a mapped Karbon work type, template_ids are the only allowed templates; choose one per work item, and ask the employee when the choice is unclear. Mandatory disallows custom work; suggested permits custom. This is guidance only and does not create or change work.',
 }

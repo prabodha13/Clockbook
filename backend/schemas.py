@@ -1,6 +1,6 @@
 from datetime import datetime, date, timezone
-from typing import Optional, List, Literal
-from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, field_serializer
+from typing import Optional, List, Literal, Annotated
+from pydantic import BaseModel as PydanticBaseModel, ConfigDict, Field, field_serializer, model_validator
 
 
 class BaseModel(PydanticBaseModel):
@@ -90,8 +90,22 @@ class PodCreate(BaseModel):
 
 class KarbonWorkTypeRule(BaseModel):
     work_type: str = Field(min_length=1, max_length=160)
-    template_id: str = Field(min_length=1, max_length=128)
+    # Legacy single-template rules remain readable and writable.
+    template_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    template_ids: Optional[List[Annotated[str, Field(min_length=1, max_length=128)]]] = Field(default=None, min_length=1, max_length=20)
     mode: Literal["mandatory", "suggested"]
+
+    @model_validator(mode="after")
+    def validate_choices(self):
+        if (self.template_id is None) == (self.template_ids is None):
+            raise ValueError("Specify one template ID or a list of template IDs")
+        ids = self.template_ids if self.template_ids is not None else [self.template_id]
+        if len(set(ids)) != len(ids) or any(not item.strip() or item != item.strip() for item in ids):
+            raise ValueError("Select distinct existing templates")
+        return self
+
+    def selected_ids(self):
+        return self.template_ids if self.template_ids is not None else [self.template_id]
 
 
 class KarbonWorkTypeRulesSave(BaseModel):
