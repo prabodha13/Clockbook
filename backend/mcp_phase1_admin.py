@@ -1,4 +1,4 @@
-"""Browser-only Super Admin access management, not an MCP tool or resource."""
+"""Browser-only MCP access management, not an MCP tool or resource."""
 import json
 import os
 import time
@@ -34,9 +34,15 @@ def manager(member):
     return member.role=='super_admin' or (member.role=='admin' and isinstance(permissions,list) and MANAGE_MCP in permissions)
 
 
-def target_allowed(actor,target):
+def workspace_manager(actor, *, demo_admin=False):
+    # A Super Admin's demo mode is a restricted view of their real account.
+    # The optional request flag can only narrow privileges, never expand them.
+    return actor.role=='super_admin' and not demo_admin
+
+
+def target_allowed(actor,target, *, demo_admin=False):
     return bool(target and target.tenant_id==actor.tenant_id and
-        (actor.role=='super_admin' or (target.role!='super_admin' and target.id!=actor.id and
+        (workspace_manager(actor,demo_admin=demo_admin) or (target.role!='super_admin' and target.id!=actor.id and
                                       (not actor.pod_id or target.pod_id==actor.pod_id))))
 
 
@@ -61,15 +67,16 @@ def require_manager(db, member, workspace_id, *, lock=False):
     return actual
 
 
-def view(db, member, workspace_id):
+def view(db, member, workspace_id, *, demo_admin=False):
     # Lock the workspace so a settings snapshot and its revision are consistent.
     actor=require_manager(db, member, workspace_id, lock=True)
+    manage_workspace=workspace_manager(actor,demo_admin=demo_admin)
     grants = member_grants(db, workspace_id)
     rows = db.query(models.Member, models.User.status).outerjoin(
         models.User, models.User.id == models.Member.user_id).filter(models.Member.tenant_id == workspace_id).order_by(models.Member.name, models.Member.id).all()
     employees = []
     for target, status in rows:
-        if not target_allowed(actor,target):continue
+        if not target_allowed(actor,target,demo_admin=demo_admin):continue
         bindings = grants.get(target.id, [])
         eligible = bool(target.user_id and status == 'active' and len(bindings)==1 and bindings[0][1]['user_id']==target.user_id)
         authorized=bool(eligible and bindings[0][1].get('enabled') is True)
@@ -79,17 +86,17 @@ def view(db, member, workspace_id):
                           'invited':bool(enrollment.invitation(db,target) and not bindings),
                           'can_invite':bool(target.user_id and status=='active' and not bindings and enrollment.config())})
     row = setting(db, workspace_id, ENABLE_KEY)
-    return {'enabled':bool(row and row.value=='true'),'can_enable':enable_allowed() and actor.role=='super_admin',
-            'can_manage_workspace':actor.role=='super_admin','enrollment_available':bool(enrollment.config()),
+    return {'enabled':bool(row and row.value=='true'),'can_enable':enable_allowed() and manage_workspace,
+            'can_manage_workspace':manage_workspace,'enrollment_available':bool(enrollment.config()),
             'revision':revision(db,workspace_id),'employees':employees}
 
 
-def update(db, member, workspace_id, payload):
+def update(db, member, workspace_id, payload, *, demo_admin=False):
     actor = require_manager(db, member, workspace_id, lock=True)
     if revision(db, workspace_id) != payload.expected_revision:
         raise HTTPException(409, 'Settings changed. Reload and try again.')
     if payload.action == 'workspace':
-        if actor.role!='super_admin':raise HTTPException(403,'Workspace MCP policy requires Super Admin access')
+        if not workspace_manager(actor,demo_admin=demo_admin):raise HTTPException(403,'Workspace MCP policy requires Super Admin access')
         if payload.member_id is not None:
             raise HTTPException(422, 'Unexpected employee selection')
         if payload.enabled and not enable_allowed():
@@ -101,7 +108,7 @@ def update(db, member, workspace_id, payload):
         if not payload.member_id:
             raise HTTPException(422, 'Employee selection required')
         target = db.query(models.Member).filter_by(tenant_id=workspace_id, id=payload.member_id).populate_existing().with_for_update().first()
-        if not target_allowed(actor,target):
+        if not target_allowed(actor,target,demo_admin=demo_admin):
             raise HTTPException(404, 'Employee unavailable')
         bindings = member_grants(db, workspace_id).get(target.id, [])
         eligible=bool(len(bindings)==1 and target.user_id and bindings[0][1]['user_id']==target.user_id and
@@ -139,18 +146,19 @@ def update(db, member, workspace_id, payload):
             action='grant' if payload.enabled else 'revoke'
     if changed:
         bump_revision(db, workspace_id)
-        policy_audit(db, workspace_id, actor.id, action, target.id if target else None)
+        policy_audit(db, workspace_id, actor.id, action, target.id if target else None,
+                     source='clockbook_settings_demo_admin' if demo_admin and actor.role=='super_admin' else 'clockbook_settings')
     db.commit()
-    return view(db, actor, workspace_id)
+    return view(db, actor, workspace_id,demo_admin=demo_admin)
 
 
 def register(app, get_current_member):
     @app.get('/api/integrations/mcp/policy/{workspace_id}', include_in_schema=False)
-    def get_policy(workspace_id: str, response: Response, member=Depends(get_current_member), db=Depends(get_db)):
+    def get_policy(workspace_id: str, response: Response, member=Depends(get_current_member), db=Depends(get_db), demo_admin: bool=False):
         response.headers['Cache-Control'] = 'no-store'
-        return view(db, member, workspace_id)
+        return view(db, member, workspace_id,demo_admin=demo_admin)
 
     @app.put('/api/integrations/mcp/policy/{workspace_id}', include_in_schema=False)
-    def set_policy(workspace_id: str, payload: PolicyChange, response: Response, member=Depends(get_current_member), db=Depends(get_db)):
+    def set_policy(workspace_id: str, payload: PolicyChange, response: Response, member=Depends(get_current_member), db=Depends(get_db), demo_admin: bool=False):
         response.headers['Cache-Control'] = 'no-store'
-        return update(db, member, workspace_id, payload)
+        return update(db, member, workspace_id, payload,demo_admin=demo_admin)
