@@ -54,3 +54,27 @@ export function deadlineStatus(due,today,plannedDate) {
 export function earliestDeadline(rows,getDue) {
   return rows.map(getDue).filter(Boolean).sort()[0]||'';
 }
+
+// Work Radar is a read-only grouping of the existing scheduled queue. The
+// employee's local calendar day, not the selected board week, sets urgency.
+export function groupScheduledByDeadline(tasks, today, getDue) {
+  const endOfWeek = shiftDay(mondayOf(today), 6);
+  const endOfNextWeek = shiftDay(endOfWeek, 7);
+  const buckets = [
+    {key:'overdue', label:'Overdue', items:[]},
+    {key:'today', label:'Due today', items:[]},
+    {key:'this-week', label:'Due this week', items:[]},
+    {key:'next-week', label:'Due next week', items:[]},
+    {key:'later', label:'Due later', items:[]},
+    {key:'no-deadline', label:'No deadline', items:[]},
+  ];
+  for (const task of outstandingPlannedWork(tasks)) {
+    const due = getDue(task);
+    const valid = typeof due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(due) &&
+      Number.isFinite(Date.parse(due)) && new Date(due+'T12:00:00Z').toISOString().slice(0,10) === due;
+    const index = !valid ? 5 : due < today ? 0 : due === today ? 1 :
+      due <= endOfWeek ? 2 : due <= endOfNextWeek ? 3 : 4;
+    buckets[index].items.push(task);
+  }
+  return buckets;
+}

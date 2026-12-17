@@ -146,7 +146,7 @@ export default function KarbonWorkPreview({today,query,onQueryChange,onBack,filt
     if(batchRef.current!==active)return;
     const next={...active,index:active.index+1,imported:active.imported+(imported?1:0)};
     setContext(null);setLinkRow(null);setError('');
-    if(next.index>=next.items.length){updateBatch(null);setMessage(`${next.imported} of ${next.items.length} work items added to Planner. ${next.items.length-next.imported?`${next.items.length-next.imported} skipped. `:''}Open the weekly board or Planned work to see them.`);return;}
+    if(next.index>=next.items.length){updateBatch(null);setMessage(`${next.imported} of ${next.items.length} work items added to Planner. ${next.items.length-next.imported?`${next.items.length-next.imported} skipped. `:''}Open the weekly board to see them. Scheduled imports also appear in Work Radar.`);return;}
     updateBatch(next);prepare(next);
   }
   function cancelBatch(){

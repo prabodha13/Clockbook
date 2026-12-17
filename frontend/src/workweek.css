@@ -58,3 +58,31 @@
 .ww-week-nav .ww-week-caption{flex:0 0 170px;width:170px;min-width:170px;max-width:170px;box-sizing:border-box}
 .ww-week-nav>button{flex:none;white-space:nowrap}
 @media(max-width:800px){.ww-week-nav .ww-week-caption{flex-basis:140px;width:140px;min-width:140px;max-width:140px}}
+
+/* Work Radar: deadline groups are disclosures, never scheduling destinations. */
+.ww-radar-list { display:flex; flex-direction:column; gap:8px; }
+.ww-radar-section {
+  flex:none; min-width:0; border:1px solid var(--line); border-radius:7px;
+  background:var(--surface);
+}
+.ww-radar-section > summary {
+  display:flex; align-items:center; gap:9px; min-height:38px; padding:9px 12px;
+  color:var(--ink); background:#edf0f2; border-radius:6px; cursor:pointer;
+  list-style:none; font-size:13px;
+}
+.ww-radar-section > summary::-webkit-details-marker { display:none; }
+.ww-radar-section > summary::before {
+  content:""; width:6px; height:6px; flex:none; border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor; transform:rotate(-45deg); margin-right:2px;
+}
+.ww-radar-section[open] > summary { border-radius:6px 6px 0 0; border-bottom:1px solid var(--line); }
+.ww-radar-section[open] > summary::before { transform:rotate(45deg); }
+.ww-radar-section > summary:focus-visible { outline:2px solid var(--green); outline-offset:-2px; }
+.ww-radar-section > summary strong { flex:1; min-width:0; }
+.ww-radar-section > summary small { color:inherit; white-space:nowrap; font-size:12px; }
+.ww-radar-overdue > summary { background:var(--red-soft); color:var(--red); }
+.ww-radar-today > summary { background:var(--amber-soft); color:var(--amber); }
+.ww-radar-this-week > summary { background:var(--green-soft); color:var(--green); }
+.ww-radar-items { padding:6px; min-width:0; }
+.ww-radar-items > .ww-client:last-child { margin-bottom:0; }
+.ww-radar-unavailable { color:var(--ink-soft); padding:10px; font-size:13px; }

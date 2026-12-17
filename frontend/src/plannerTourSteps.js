@@ -2,13 +2,21 @@ export function plannerTourSteps({karbonEnabled=false,studioEnabled=false,planne
   return [
     {target:'.ww-week-tabs',title:'Plan your work',body:'Use This week and Next week to organise your workload. Today returns you to the current week.'},
     ...(!plannedView?[{target:'.ww-available .ww-lane-heading',title:'Available work',body:'Unplanned tasks appear here. Drag a task or work group into a working day, or select tasks and use the Move controls.'},{target:'.ww-calendar .ww-lane-heading',title:'Your working days',body:'Move unstarted work between eligible days. Work planned for today appears in your Dashboard To-Do. Moving work does not change its deadline.'}]:[]),
-    {target:'.ww-week-tabs',title:'Planned and missed work',body:'Planned work shows outstanding dated tasks, including missed work. Reschedule outstanding tasks to an eligible day; past days cannot receive new work.'},
+    {target:'[data-tour-radar-tab]',title:'Work Radar',body:'Work Radar shows all outstanding scheduled tasks, not just this week. Its deadline groups help you see what needs attention first. We will visit it next.'},
     {target:'.ww-search',title:'Find your tasks',body:'Search by client or task name. Expand a client or work group to see its individual tasks.'},
     {target:'[data-tour-new-task]',title:'Create a task',body:'New task opens the usual task form with Plan for later selected. Leave it selected to add the task to Available work.'},
-    ...(studioEnabled?[{target:'[data-tour-studio-tab]',title:'Plan Studio',body:'Draft and refine plans from Claude or existing work. Your actual Planner is unchanged until you approve. '+(karbonEnabled?'The tour will visit Plan Studio after Karbon work.':'Next opens Plan Studio.') }]:[]),
-    ...(karbonEnabled?[{target:'[data-tour-karbon-tab]',title:'Work from Karbon',body:'Next opens Karbon work and continues this tour with the actions you are authorised to use. No work will be changed.'}]:[]),
+    ...(studioEnabled?[{target:'[data-tour-studio-tab]',title:'Plan Studio',body:'Draft and refine plans from Claude or existing work. Your actual Planner is unchanged until you approve. The tour will visit Plan Studio after Work Radar and any available Karbon section.' }]:[]),
+    ...(karbonEnabled?[{target:'[data-tour-karbon-tab]',title:'Work from Karbon',body:'After Work Radar, the tour visits your Karbon work and explains the actions you are authorised to use. No work will be changed.'}]:[]),
   ];
 }
+export function radarTourSteps(){
+  return [
+    {target:'[data-tour-radar-heading]',title:'All your scheduled work',body:'Work Radar includes every unstarted task with a planning date, even in future weeks or months. Work without a planning date is still in Available work, and ungenerated automation occurrences are not shown.'},
+    {target:'[data-tour-radar-list]',title:'Prioritise by deadline',body:'Expand Overdue, Due today, Due this week, Due next week, Due later or No deadline when they contain work. Client and linked-task groups stay together. The planned date is separate from the deadline and remains visible.'},
+    {target:'[data-tour-radar-move]',title:'Bring work forward or reschedule',body:'Select tasks to move them to today, another eligible date or Available work. These changes apply immediately without changing deadlines. To review a draft plan before applying changes, use Plan Studio if available.'},
+  ];
+}
+
 export function karbonTourSteps({allowStatus=false,allowClose=false}={}) {
   return [
     {target:'.kw-header',title:'Your assigned Karbon work',body:'Search by client or task. Sync now retrieves updated work from Karbon when you need it.'},
@@ -34,10 +42,10 @@ export function studioTourSteps(){
 
 // Only visit sections that are available to the current employee.
 export function tourPhases({karbonEnabled=false,studioEnabled=false}={}){
-  return ['planner',...(karbonEnabled?['karbon']:[]),...(studioEnabled?['studio']:[])];
+  return ['planner','radar',...(karbonEnabled?['karbon']:[]),...(studioEnabled?['studio']:[])];
 }
 export function adjacentTourPhase(phases,phase,direction){
   const i=phases.indexOf(phase);
   return i<0?null:phases[i+direction]??null;
 }
-export const tourPhaseLabel=phase=>phase==='studio'?'Plan Studio':phase==='karbon'?'Karbon work':'Planner';
+export const tourPhaseLabel=phase=>phase==='studio'?'Plan Studio':phase==='karbon'?'Karbon work':phase==='radar'?'Work Radar':'Planner';
