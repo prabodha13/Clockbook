@@ -47,9 +47,9 @@ def workspace(monkeypatch):
     register(app, main.get_current_member)
     enrollment.register(app, main.get_current_member, main._enforce_rate_limit)
     with TestClient(app) as client:
-        def call(role='owner', method='GET', body=None, workspace_id=tenant):
+        def call(role='owner', method='GET', body=None, workspace_id=tenant, demo_admin=False):
             headers={'Authorization':'Bearer '+identities[role]['token'],'X-ClockBook-Instance':'browser'}
-            return client.request(method, '/api/integrations/mcp/policy/'+workspace_id, json=body, headers=headers)
+            return client.request(method, '/api/integrations/mcp/policy/'+workspace_id, json=body, headers=headers, params={'demo_admin':str(demo_admin).lower()})
         yield tenant, other, identities, call, client
 
 
@@ -341,3 +341,64 @@ def test_enrollment_diagnostic_failure_preserves_invitation_and_requires_new_att
     assert enrollment_call(c,employee,'').json()=={'available':False}
     assert save(call,'invite',True,policy(call)['revision'],employee['member']).status_code==200
     assert enrollment_call(c,employee,'').json()['invitation_ref']!=invited['invitation_ref']
+
+
+
+def test_demo_admin_mcp_settings_follow_delegated_staff_scope(workspace,monkeypatch):
+    t,o,ids,call,c=workspace
+    configure_enrollment(monkeypatch)
+    monkeypatch.setenv('CLOCKBOOK_MCP_POLICY_ENABLE_ALLOWED','true')
+    owner,employee,admin=ids['owner'],ids['employee'],ids['admin']
+    second_owner_id='extra-super-'+t
+    # An actual Super Admin may preview the delegated view without changing
+    # their real role. Include another same-workspace Super Admin and a pod
+    # restricted admin to test the server-side projection, not CSS hiding.
+    with SessionLocal() as db:
+        db.add(models.Pod(id='pod-a-'+t,tenant_id=t,name='A'))
+        db.add(models.Pod(id='pod-b-'+t,tenant_id=t,name='B'))
+        db.flush()
+        db.get(models.Member,owner['member']).pod_id='pod-a-'+t
+        db.get(models.Member,employee['member']).pod_id='pod-a-'+t
+        db.get(models.Member,admin['member']).pod_id='pod-b-'+t
+        db.add(models.User(id=second_owner_id,email=second_owner_id+'@example.test',status='active'))
+        db.flush()
+        db.add(models.Member(id=second_owner_id,tenant_id=t,user_id=second_owner_id,name='Other super admin',role='super_admin',pod_id='pod-a-'+t))
+        db.commit()
+    def demo(**kwargs):return call(demo_admin=True,**kwargs)
+    def scoped_change(action,enabled,member_id=None):
+        return save(demo,action,enabled,policy(demo)['revision'],member_id)
+    full=policy(call)
+    assert full['can_manage_workspace'] and full['can_enable']
+    assert {x['id'] for x in full['employees']}=={owner['member'],employee['member'],admin['member'],second_owner_id}
+    p=policy(demo)
+    assert not p['can_manage_workspace'] and not p['can_enable']
+    assert [x['id'] for x in p['employees']]==[employee['member']]
+    assert scoped_change('workspace',True).status_code==403
+    assert scoped_change('workspace',False).status_code==403
+    for member_id in (owner['member'],second_owner_id,admin['member'],ids['outside']['member']):
+        for action in ('invite','employee','write'):
+            assert scoped_change(action,True,member_id).status_code==404
+    assert call(role='employee',demo_admin=True).status_code==403
+    assert call(role='admin',demo_admin=True).status_code==403
+    assert demo(workspace_id=o).status_code==403
+    assert scoped_change('invite',True,employee['member']).status_code==200
+    assert policy(demo)['employees'][0]['invited']
+    assert scoped_change('invite',False,employee['member']).status_code==200
+    with SessionLocal() as db:change(db,t,'bind',CFG.issuer,employee['subject'],employee['member'])
+    result=scoped_change('employee',True,employee['member'])
+    assert result.status_code==200
+    assert [x['id'] for x in result.json()['employees']]==[employee['member']]
+    assert not result.json()['can_manage_workspace']
+    result=scoped_change('write',True,employee['member'])
+    assert result.status_code==200 and result.json()['employees'][0]['write_allowed']
+    assert scoped_change('write',False,employee['member']).status_code==200
+    assert scoped_change('employee',False,employee['member']).status_code==200
+    with SessionLocal() as db:
+        assert db.get(models.Member,owner['member']).role=='super_admin'
+        assert db.get(models.Member,employee['member']).role=='member'
+        assert setting(db,t,ENABLE_KEY) is None
+        assert any(x.changes.get('source')=='clockbook_settings_demo_admin' for x in
+            db.query(models.AuditEvent).filter_by(tenant_id=t,entity_type='mcp_phase1').all())
+    # Full mode continues to work. The workspace-wide control is unchanged.
+    assert save(call,'workspace',True,policy(call)['revision']).status_code==200
+    assert policy(call)['enabled']
