@@ -980,7 +980,7 @@ async def operational_request_middleware(request: Request, call_next):
     response.headers["X-ClockBook-Version"] = CLOCKBOOK_VERSION
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Referrer-Policy"] = "no-referrer" if request.url.path == "/mcp-link/callback" else "same-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     _log_event("request", request_id=request_id, method=request.method, path=request.url.path, status=response.status_code, duration_ms=duration_ms)
     return response
@@ -1078,6 +1078,7 @@ PERMISSION_MANAGE_LEARNING_CATEGORIES = "manage_learning_categories"
 PERMISSION_MANAGE_DELEGATION_EXCLUSIONS = "manage_delegation_exclusions"
 PERMISSION_MANAGE_WORKSPACE_BRANDING = "manage_workspace_branding"
 PERMISSION_MANAGE_INTEGRATIONS = "manage_integrations"
+PERMISSION_MANAGE_MCP_ACCESS = "manage_mcp_access"
 PERMISSION_MANAGE_KARBON_PLANNER = "manage_karbon_planner"
 PERMISSION_MANAGE_AUDIT_RECORDING = "manage_audit_recording"
 PERMISSION_MANAGE_SUPER_ADMINS = "manage_super_admins"
@@ -1107,6 +1108,7 @@ DELEGATABLE_ADMIN_PERMISSIONS = {
     PERMISSION_MANAGE_DELEGATION_EXCLUSIONS,
     PERMISSION_MANAGE_WORKSPACE_BRANDING,
     PERMISSION_MANAGE_INTEGRATIONS,
+    PERMISSION_MANAGE_MCP_ACCESS,
     PERMISSION_MANAGE_KARBON_PLANNER,
     PERMISSION_MANAGE_AUDIT_RECORDING,
     PERMISSION_MANAGE_SUPER_ADMINS,
@@ -11500,6 +11502,8 @@ karbon_planning.register(app, sys.modules[__name__])
 # MCP policy administration only; never registers operational MCP tools.
 import mcp_phase1_admin
 mcp_phase1_admin.register(app, get_current_member)
+import mcp_enrollment
+mcp_enrollment.register(app, get_current_member, _enforce_rate_limit)
 import mcp_write_browser
 mcp_write_browser.register(app, sys.modules[__name__])
 

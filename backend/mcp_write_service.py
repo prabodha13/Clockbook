@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pydantic import ValidationError
 
 import models as m
-from mcp_phase1_policy import ENABLE_KEY, EPOCH_KEY, setting, lock_workspace, revision, member_grants
+from mcp_phase1_policy import ENABLE_KEY, EPOCH_KEY, setting, lock_workspace, revision, member_grants, write_allowed
 from mcp_write_contracts import WRITE_CONTRACTS, ProposalResult, ProposalItem, ResultItem, CreateProposal, PendingProposalItem, PendingProposal, PendingProposalsResult
 from mcp_write_actions import (Rejected, require, work_keys, read_work, live_work, build, execute, own_task, reads, move_context)
 
@@ -36,9 +36,6 @@ def now():
 def active_grant(db, member, *, key=None, issued=None, lock=False):
     require(enabled() and db.info.get('tenant_id')==member.tenant_id)
     tenant_id=member.tenant_id
-    # Explicit per-employee write opt-in in addition to existing MCP grants.
-    allowed={x.strip() for x in os.environ.get('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST','').split(',') if x.strip()}
-    require(f'{tenant_id}:{member.id}' in allowed)
     tenant = lock_workspace(db, tenant_id) if lock else db.query(m.Tenant).filter_by(id=tenant_id,status='active').populate_existing().first()
     require(tenant is not None)
     q=db.query(m.Member).filter_by(tenant_id=tenant_id,id=member.id).populate_existing()
@@ -53,7 +50,7 @@ def active_grant(db, member, *, key=None, issued=None, lock=False):
     bindings=member_grants(db,tenant_id).get(actual.id,[])
     require(len(bindings)==1)
     row,data=bindings[0]
-    require((key is None or row.key==key) and data.get('enabled') is True and data.get('user_id')==actual.user_id)
+    require((key is None or row.key==key) and data.get('enabled') is True and data.get('user_id')==actual.user_id and write_allowed(actual,data))
     epoch=setting(db,tenant_id,EPOCH_KEY)
     minimum=max(int(epoch.value) if epoch else 0,data.get('not_before') if type(data.get('not_before')) is int else now()+1)
     require(issued is None or issued>=minimum)

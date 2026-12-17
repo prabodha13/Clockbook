@@ -4,6 +4,7 @@ All mutations lock the workspace row first. OAuth subject provisioning is restri
  to the deployment operator; browser administrators can only activate existing bindings.
 """
 import json
+import os
 import time
 from collections import defaultdict
 
@@ -83,3 +84,12 @@ def policy_audit(db, tenant_id, actor_id, action, member_id=None, source='clockb
     db.add(models.AuditEvent(tenant_id=tenant_id, actor_member_id=actor_id,
         action='mcp_policy_' + action, entity_type='mcp_phase1', entity_id=member_id,
         changes={'source': source}))
+
+
+def write_allowed(member, data):
+    """An explicit browser policy overrides the legacy operator allowlist.
+    An absent flag preserves existing deployments until individually managed."""
+    if type(data.get('write_enabled')) is bool:
+        return data['write_enabled']
+    allowed={x.strip() for x in os.getenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST','').split(',') if x.strip()}
+    return f'{member.tenant_id}:{member.id}' in allowed
