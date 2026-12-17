@@ -49,7 +49,7 @@ def writes(scope,monkeypatch):
     s.call=call
     def prep(tasks,request_id=None):return call('prepare_task_creation',{'request_id':request_id or uuid.uuid4().hex,'tasks':tasks})
     s.prep=prep
-    def ordinary(**kw):return dict({'kind':'ordinary','client_id':s.client,'name':'Review new invoices','work_role':'Accounting Associate','task_type':'Bookkeeping','planned_date':s.dest},**kw)
+    def ordinary(**kw):return dict({'kind':'ordinary','client_id':s.client,'name':'Review new invoices','work_role':'Accounting Associate','task_type':'Ad hoc','planned_date':s.dest},**kw)
     s.ordinary=ordinary
     def imp(**kw):return dict({'kind':'karbon_import','client_id':s.client,'karbon_work_id':s.work_new,'expected_deadline':'2026-12-14','work_role':'Accounting Associate','task_type':'Bookkeeping','template_task_id':s.tt,'bank_account_id':s.bank,'planned_date':s.dest},**kw)
     s.imp=imp
@@ -731,3 +731,90 @@ def test_mcp_multi_template_context_and_approval_revalidation(writes):
         rule.value=json.dumps([{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.tpl}]);db.commit()
     assert s.approval(p['proposal_id']).status_code==409
     assert db_snapshot(s)==before
+
+
+def _set_template_mapping(s,rules):
+    with SessionLocal() as db:
+        rule=db.query(m.TenantSetting).filter_by(tenant_id=s.tenant,key=core._KARBON_TEMPLATE_RULES_KEY).one()
+        rule.value=json.dumps(rules);db.commit()
+
+
+def test_mcp_ordinary_mapping_cannot_be_bypassed(writes):
+    s=writes
+    # Every route to identifying bookkeeping must resolve the same saved rule.
+    for labels in (
+        {'task_type':'Bookkeeping'},
+        {'task_type':'Billable: Bookkeeping'},
+        {'task_type':'Ad hoc','task_name':'Monthly BOOKKEEPING for November'},
+        {'task_type':'Ad hoc','work_type':'Bookkeeping'},
+        {'task_type':'Ad hoc','task_name':'Book-keeping cleanup'},
+    ):
+        read=s.get('get_task_creation_context',{'client_id':s.client,**labels})
+        assert read['status']=='blocked' and read['template_policy']=='mandatory'
+        assert read['template_ids']==[s.tpl] and read['mapped_work_type']=='Bookkeeping'
+        args={**labels}
+        if 'task_name' in args:args['name']=args.pop('task_name')
+        assert s.prep([s.ordinary(**args)]).status_code==409
+    before=db_snapshot(s)
+    # A different template cannot bypass the saved lookup, even when its task name
+    # and selected billing type do not contain the work type.
+    assert s.prep([s.ordinary(template_task_id=s.wrong_tt,name='Review work')]).status_code==409
+    assert s.prep([s.ordinary(work_type='Bookkeeping',template_task_id=s.tt)]).status_code==409
+    assert db_snapshot(s)==before
+    good=s.ordinary(work_type='Bookkeeping',task_type='Bookkeeping',template_task_id=s.tt,bank_account_id=s.bank)
+    ctx=s.get('get_task_creation_context',{'client_id':s.client,'work_type':'Bookkeeping','template_task_id':s.tt})
+    assert ctx['status']=='review' and ctx['template_task']['bank_account_required']
+    p=get_ok(s.prep([good]));assert p['items'][0]['template_policy']=='mandatory'
+    assert p['items'][0]['karbon_work_id'] is None and not p['items'][0]['requires_outstanding_confirmation']
+    done=get_ok(s.approval(p['proposal_id']))
+    with SessionLocal() as db:
+        t=db.get(m.TaskInstance,done['results'][0]['task_id'])
+        assert t.source_template_task_id==s.tt and t.bank_account_id==s.bank and t.status=='todo'
+        assert t.period_required and t.tracks_number_label=='Bills'
+        assert db.query(m.KarbonPilotTaskMapping).filter_by(task_id=t.id).count()==0
+
+
+def test_mcp_ordinary_multi_template_and_changed_rule(writes):
+    s=writes
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_ids':[s.tpl,s.wrong_tpl]}])
+    ctx=s.get('get_task_creation_context',{'client_id':s.client,'work_type':'Bookkeeping'})
+    assert ctx['template_ids']==[s.tpl,s.wrong_tpl] and ctx['status']=='blocked'
+    option=s.ordinary(work_type='Bookkeeping',template_task_id=s.wrong_tt)
+    p=get_ok(s.prep([option]));assert p['items'][0]['template_task_id']==s.wrong_tt
+    before=db_snapshot(s)
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.tpl}])
+    assert s.approval(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_mcp_ordinary_suggested_allows_custom_but_not_unmapped_template(writes):
+    s=writes
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'suggested','template_id':s.tpl}])
+    ctx=s.get('get_task_creation_context',{'client_id':s.client,'task_name':'Bookkeeping cleanup'})
+    assert ctx['status']=='review' and ctx['template_policy']=='suggested'
+    assert s.prep([s.ordinary(work_type='Bookkeeping',template_task_id=s.wrong_tt)]).status_code==409
+    p=get_ok(s.prep([s.ordinary(name='Bookkeeping cleanup')]))
+    assert p['items'][0]['template_policy']=='suggested'
+    assert get_ok(s.approval(p['proposal_id']))['status']=='executed'
+    p=get_ok(s.prep([s.ordinary(name='Check client documents')]))
+    assert p['items'][0]['template_policy']=='unmapped'
+    assert get_ok(s.approval(p['proposal_id']))['status']=='executed'
+
+
+def test_mcp_ordinary_approval_rechecks_new_mandatory_rule(writes):
+    s=writes
+    _set_template_mapping(s,[])
+    p=get_ok(s.prep([s.ordinary(name='Bookkeeping cleanup')]))
+    before=db_snapshot(s)
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.tpl}])
+    assert s.approval(p['proposal_id']).status_code==409
+    assert db_snapshot(s)==before
+
+
+def test_mcp_ordinary_work_type_conflicts_not_silently_ignored(writes):
+    s=writes
+    _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_id':s.tpl},
+                             {'work_type':'Payroll','mode':'suggested','template_id':s.wrong_tpl}])
+    ctx=s.get('get_task_creation_context',{'client_id':s.client,'work_type':'Payroll','task_type':'Bookkeeping'})
+    assert ctx['status']=='blocked' and ctx['template_policy']=='blocked'
+    assert s.prep([s.ordinary(work_type='Payroll',task_type='Bookkeeping',template_task_id=s.wrong_tt)]).status_code==409
