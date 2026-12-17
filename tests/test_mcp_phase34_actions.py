@@ -276,6 +276,7 @@ def test_pending_inbox_browser_session_only(writes):
         session.last_seen_at=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(seconds=80)
         db.commit()
     assert pending(s).status_code==409
+    assert len(model_pending(s)['proposals'])==1
 
 
 def test_pending_inbox_excludes_expired_and_policy_invalidated(writes,monkeypatch):
@@ -300,9 +301,11 @@ def test_pending_inbox_excludes_inaccessible_and_tampered_preview(writes):
         db.get(m.McpActionProposal,q['proposal_id']).digest='0'*64
         db.commit()
     assert [i['proposal_id'] for i in get_ok(pending(s))['proposals']]==[p['proposal_id']]
+    result=model_pending(s);assert result['partial'] and [i['proposal_id'] for i in result['proposals']]==[p['proposal_id']]
     with SessionLocal() as db:
         db.get(m.Client,s.client).pod_id=s.other_pod;db.commit()
     assert get_ok(pending(s))=={'proposals':[]}
+    result=model_pending(s);assert result['partial'] and not result['proposals']
 
 
 def test_pending_inbox_own_member_user_and_tenant_only(writes,monkeypatch):
@@ -323,10 +326,21 @@ def test_pending_inbox_own_member_user_and_tenant_only(writes,monkeypatch):
         assert get_ok(pending(s,headers))=={'proposals':[]}
         assert s.review(p['proposal_id'],headers).status_code==409
     assert [i['proposal_id'] for i in get_ok(pending(s))['proposals']]==[p['proposal_id']]
+    # Grant activation starts at the next second. Issue fresh tokens after it.
+    s.timestamp+=1
+    async def inspect(cfg,token):
+        return s.claims(sub=token,iat=s.timestamp)
+    with TestClient(create_app(CFG,inspect_token=inspect,read_enabled=True,proposals_enabled=True)) as other_gateway:
+        for token in ('other-'+s.subject,'foreign-'+s.subject):
+            response=other_gateway.post('/internal/mcp/proposal',headers={**s.headers,'Authorization':'Bearer '+token},
+                json={'tool':'get_my_pending_proposals','arguments':{}})
+            result=get_ok(response);assert result['proposals']==[] and not result['partial']
+    assert [i['proposal_id'] for i in model_pending(s)['proposals']]==[p['proposal_id']]
     with SessionLocal() as db:
         # A row with the same member but mismatched user must never appear.
         db.get(m.McpActionProposal,p['proposal_id']).user_id=s.other_user;db.commit()
     assert get_ok(pending(s))=={'proposals':[]}
+    assert model_pending(s)['proposals']==[]
 
 
 def test_pending_inbox_revocation_and_disabled_flag(writes,monkeypatch):
@@ -484,6 +498,10 @@ def test_linked_draft_cannot_be_split_removed_or_moved_individually(writes):
     assert db_snapshot(s)==before
     changed=get_ok(edit_browser(s,r,[draft_item(0,None),draft_item(1,None)]))['proposal']
     assert all(i['planned_date'] is None for i in changed['items'])
+    result=model_pending(s)['proposals'][0]
+    assert [i['group_index'] for i in result['items']]==[0,0]
+    assert {i['task_id'] for i in result['items']}=={s.queued,s.available}
+    assert all(i['planned_date'] is None for i in result['items'])
     assert db_snapshot(s)==before
 
 
@@ -516,6 +534,7 @@ def test_browser_split_reserve_keeps_every_draft_visible(writes):
     r=get_ok(s.review(p['proposal_id']))
     child=get_ok(edit_browser(s,r,[draft_item(0,s.dest)],'split'))['split']
     assert len(get_ok(pending(s))['proposals'])==11
+    result=model_pending(s);assert len(result['proposals'])==11 and not result['partial']
     assert s.prep([s.ordinary(name='Excess')]).status_code==409
     assert get_ok(s.approval(child['proposal_id']))['status']=='executed'
     assert len(get_ok(pending(s))['proposals'])==10
@@ -632,3 +651,59 @@ def test_browser_backlog_draft_reschedules_imported_karbon_work(writes):
         parent=db.query(m.KarbonPlannerWork).filter_by(tenant_id=s.tenant,work_key=s.work_new).one()
         assert {x['task_id'] for x in parent.task_links}=={tid}
         assert db.query(m.KarbonPilotTaskMapping).filter_by(tenant_id=s.tenant,task_id=tid).count()==1
+
+
+def model_pending(s):
+    response=s.call('get_my_pending_proposals',{})
+    assert response.headers['cache-control']=='no-store'
+    return get_ok(response)
+
+
+def test_model_pending_current_drafts_and_no_mutation(writes):
+    s=writes
+    assert model_pending(s)['proposals']==[]
+    p=get_ok(s.prep([s.ordinary(),s.ordinary(name='Second draft')]))
+    k=get_ok(s.prep([s.imp()]))
+    move=get_ok(stage_browser_plan(s,[{'task_id':s.available,'expected_planned_date':None,'new_planned_date':s.dest}]))
+    later=(datetime.fromisoformat(s.dest)+timedelta(days=3)).date().isoformat()
+    review=get_ok(s.review(p['proposal_id']))
+    get_ok(edit_browser(s,review,[draft_item(0,later),draft_item(1,None)]))
+    before=db_snapshot(s)
+    with SessionLocal() as db:
+        def snapshot():
+            return sorted(json.dumps({c.key:getattr(t,c.key) for c in m.McpActionProposal.__table__.columns},sort_keys=True,default=str)
+                for t in db.query(m.McpActionProposal).filter_by(tenant_id=s.tenant,member_id=s.actor).all())
+        proposals_before=snapshot()
+    result=model_pending(s)
+    assert not result['partial']
+    rows={r['proposal_id']:r for r in result['proposals']}
+    assert set(rows)=={p['proposal_id'],k['proposal_id'],move['proposal_id']}
+    assert all(r['status']=='awaiting_confirmation' and r['created_at']<=result['as_of']<r['expires_at'] for r in rows.values())
+    assert [i['planned_date'] for i in rows[p['proposal_id']]['items']]==[later,None]
+    assert rows[k['proposal_id']]['items'][0]['karbon_work_id']==s.work_new
+    assert rows[k['proposal_id']]['items'][0]['bank_account_id']==s.bank
+    assert rows[move['proposal_id']]['items'][0]['task_id']==s.available
+    assert rows[move['proposal_id']]['items'][0]['previous_planned_date'] is None
+    for field in ('digest','request_id','grant_key','token_issued_at','user_id','member_id','tenant_id','bank_account_label'):
+        assert '"'+field+'"' not in json.dumps(result)
+    with SessionLocal() as db:assert snapshot()==proposals_before
+    assert db_snapshot(s)==before
+    get_ok(s.approval(p['proposal_id']))
+    get_ok(edit_browser(s,get_ok(s.review(move['proposal_id'])),[]))
+    with SessionLocal() as db:
+        db.get(m.McpActionProposal,k['proposal_id']).expires_at=service.now()
+        db.commit()
+    result=model_pending(s);assert not result['partial'] and result['proposals']==[]
+
+
+def test_model_pending_closed_and_authenticated(writes,monkeypatch):
+    s=writes;get_ok(s.prep([s.ordinary()]))
+    for args in ({'member_id':s.other},{'tenant_id':s.foreign},{'proposal_id':'mcp_'+'a'*32},{'confirm':True}):
+        assert s.call('get_my_pending_proposals',args).status_code==409
+    assert s.call('get_my_pending_proposals',{},headers={**s.headers,'X-MCP-Gateway':'wrong'}).status_code==401
+    assert s.call('get_my_pending_proposals',{},headers={**s.headers,'Authorization':'Bearer invalid'}).status_code==401
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST')
+    assert s.call('get_my_pending_proposals',{}).status_code==409
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor}')
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_ENABLED')
+    assert s.call('get_my_pending_proposals',{}).status_code==403

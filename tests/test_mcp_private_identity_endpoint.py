@@ -72,3 +72,26 @@ def test_all_rpc_credentials_only_private_target_and_redirect_denied(monkeypatch
     with pytest.raises(ReadUnavailable):asyncio.run(remote_read(BASE+READ,'s'*48,'employee-token','search_clients',{},transport=transport))
     with pytest.raises(ProposalUnavailable):asyncio.run(remote_proposal(BASE+PROPOSAL,'s'*48,'employee-token','execute_approved_action',{'proposal_id':'mcp_'+'a'*32},transport=transport))
     assert seen==[BASE+VERIFY,BASE+READ,BASE+PROPOSAL]*2
+
+
+def test_pending_discovery_private_read_contract(monkeypatch):
+    import json
+    monkeypatch.setenv('CLOCKBOOK_MCP_REQUIRE_PRIVATE_IDENTITY','true')
+    monkeypatch.setenv('RAILWAY_ENVIRONMENT_ID','test-env')
+    seen=[]
+    def handler(req):
+        seen.append(str(req.url))
+        assert req.headers['authorization']=='Bearer employee-token'
+        assert req.headers['x-mcp-gateway']=='s'*48
+        assert json.loads(req.content)=={'tool':'get_my_pending_proposals','arguments':{}}
+        return httpx.Response(200,json={'as_of':NOW,'partial':False,'proposals':[]})
+    transport=httpx.MockTransport(handler)
+    result=asyncio.run(remote_proposal(BASE+PROPOSAL,'s'*48,'employee-token','get_my_pending_proposals',{},transport=transport))
+    assert result.proposals==[] and not result.partial
+    with pytest.raises(ProposalUnavailable):
+        asyncio.run(remote_proposal(BASE+PROPOSAL,'s'*48,'employee-token','get_my_pending_proposals',{'member_id':'other'},transport=transport))
+    assert seen==[BASE+PROPOSAL]
+    def unsafe(req):
+        return httpx.Response(200,json={'as_of':NOW,'partial':False,'proposals':[],'digest':'0'*64})
+    with pytest.raises(ProposalUnavailable):
+        asyncio.run(remote_proposal(BASE+PROPOSAL,'s'*48,'employee-token','get_my_pending_proposals',{},transport=httpx.MockTransport(unsafe)))
