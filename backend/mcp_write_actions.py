@@ -17,7 +17,7 @@ import karbon_planning as kp
 import mcp_phase2_reads as reads
 from mcp_phase2_contracts import clean_projection, HIDDEN
 from mcp_write_contracts import (CreateProposal, PlanProposal, Ordinary, KarbonImport,
-                                  Continuation, ProposalItem, PeriodSelection)
+                                  Continuation, ProposalItem, PeriodSelection, TemplateSetup)
 
 
 class Rejected(Exception):
@@ -87,7 +87,7 @@ def work_keys(db, member, payload):
     keys = set()
     if isinstance(payload, CreateProposal):
         for item in payload.tasks:
-            if isinstance(item, KarbonImport):
+            if isinstance(item, KarbonImport) or (isinstance(item, TemplateSetup) and item.karbon_work_id):
                 reads.client(db, member, item.client_id)
                 keys.add(item.karbon_work_id)
             elif isinstance(item, Continuation):
@@ -232,7 +232,42 @@ class Prepared:
         return [item.model_dump(mode='json') for item in self.items]
 
 
+def setup_policy(core, db, member, item, works):
+    kp._destination(member, calendar(item.planned_date))
+    c = reads.client(db, member, item.client_id)
+    work = None
+    if item.karbon_work_id:
+        work = works.get(item.karbon_work_id)
+        require(work and work['client_id'] == c.id and work['deadline'] == item.expected_deadline)
+        require(not item.work_type or item.work_type.strip().casefold() == work['work_type'].strip().casefold())
+        require(kp._planned(db, member, item.karbon_work_id) is None)
+        _, histories = kp._mapped(core, db, member, item.karbon_work_id, c)
+        require(not histories)
+        rule = policy_for(core, db, member, work)
+        name = safe(work['title'])
+    else:
+        rule = reads.ordinary_template_policy(db, member, work_type=item.work_type or '', task_name=item.name or '')
+        name = safe(item.name)
+    require(rule['mode'] in ('mandatory', 'suggested') and kp.mapped_template_ids(rule))
+    return c, rule, work, name
+
+
 def prepare_creation(core, db, member, payload, works, *, lock=False):
+    if isinstance(payload.tasks[0], TemplateSetup):
+        require(len(payload.tasks) == 1)
+        item = payload.tasks[0]
+        c, rule, work, name = setup_policy(core, db, member, item, works)
+        deadline = work['deadline'] if work else None
+        preview = ProposalItem(operation='configure', client_id=c.id, client_name=safe(c.name),
+            name=name, work_role='', task_type=safe(rule['work_type']), template_policy=rule['mode'],
+            planned_date=item.planned_date, karbon_work_id=work['work_id'] if work else None,
+            karbon_title=name if work else None, karbon_status=safe(work['status']) if work else None,
+            karbon_work_type=safe(work['work_type']) if work else None,
+            karbon_start_date=work['start_date'] if work else None, deadline=deadline,
+            requires_outstanding_confirmation=work is not None,
+            after_deadline=bool(item.planned_date and deadline and item.planned_date > deadline))
+        return Prepared([preview], [], [], [], [])
+
     items = [None] * len(payload.tasks)
     ordinary, imports, continuations = [], [], []
     grouped = defaultdict(list)
@@ -384,6 +419,7 @@ def build(core, db, member, payload, works, *, lock=False):
 
 def execute(core,db,member,prepared,verified):
     """The caller holds approval, workspace, browser and work locks. No commit here."""
+    require(not any(item.operation == 'configure' for item in prepared.items))
     actor=reads.employee(member)
     result={}
     for i,p,dest in prepared.ordinary:

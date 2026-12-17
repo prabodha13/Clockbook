@@ -1,7 +1,7 @@
 """Normal ClockBook browser-only review and confirmation; never registered as MCP tools."""
 import os
 from fastapi import Depends, HTTPException, Response
-from mcp_write_contracts import ProposalId, BrowserApproval, BrowserDraftEdit, PlanProposal
+from mcp_write_contracts import ProposalId, BrowserApproval, BrowserDraftEdit, PlanProposal, SetupReference, SetupComplete, SetupBank
 
 
 def proposal_access_available(db,member):
@@ -89,3 +89,28 @@ def register(app,core):
             except Exception:
                 db.rollback()
             raise unavailable() from None
+
+    def setup_action(db,member,identifier,payload,action):
+        try:
+            return action(core,db,member,identifier,payload)
+        except Exception:
+            db.rollback()
+            raise HTTPException(409,'Template setup unavailable or changed. Refresh Plan Studio and check the selected template, tasks and bank accounts.') from None
+
+    @app.post('/api/mcp/proposals/{proposal_id}/setup/context',include_in_schema=False)
+    def template_context(proposal_id:ProposalId,payload:SetupReference,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        from mcp_template_setup import context
+        response.headers['Cache-Control']='no-store'
+        return setup_action(db,member,proposal_id,payload,context)
+
+    @app.post('/api/mcp/proposals/{proposal_id}/setup/complete',include_in_schema=False)
+    def template_complete(proposal_id:ProposalId,payload:SetupComplete,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        from mcp_template_setup import complete
+        response.headers['Cache-Control']='no-store'
+        return setup_action(db,member,proposal_id,payload,complete)
+
+    @app.post('/api/mcp/proposals/{proposal_id}/setup/bank-account',include_in_schema=False)
+    def template_bank(proposal_id:ProposalId,payload:SetupBank,response:Response,member=Depends(core.get_current_member),db=Depends(core.get_db)):
+        from mcp_template_setup import add_bank
+        response.headers['Cache-Control']='no-store'
+        return setup_action(db,member,proposal_id,payload,add_bank)

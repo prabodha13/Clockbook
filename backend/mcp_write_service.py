@@ -126,6 +126,8 @@ def output(db,member,row):
     status='executed' if row.state=='executed' else ('expired' if now()>=row.expires_at else 'awaiting_confirmation')
     instructions={'executed':'This proposal has been executed.','expired':'This proposal expired. Prepare a new proposal.',
                   'awaiting_confirmation':'Review and approve this proposal in ClockBook Planner.'}
+    if status=='awaiting_confirmation' and any(i.operation=='configure' for i in items):
+        instructions[status]='Complete template setup in ClockBook Plan Studio before approving.'
     # Expired pending proposals do not need to disclose historical labels.
     return ProposalResult(proposal_id=row.id,status=status,expires_at=row.expires_at,
                          items=[] if status=='expired' else items,results=results,instruction=instructions[status]).model_dump(mode='json')
@@ -191,6 +193,21 @@ def prepare(core,db,member,tool,args,grant_key,issued,expires,*,browser=False):
                 require(not any(item.get('task_id') in task_ids for item in prior.preview))
     prepared=build(core,db,member,payload,works)
     preview=prepared.projection()
+    if tool=='prepare_task_creation':
+        # Do not duplicate a linked work request with an unresolved/configured
+        # proposal or duplicate an unresolved ordinary request.
+        for prior in pending:
+            if prior.user_id!=member.user_id or prior.grant_key!=grant_key or prior.policy_revision!=rev:
+                continue
+            for old in prior.preview:
+                for new in preview:
+                    if 'configure' not in (old['operation'],new['operation']):
+                        continue
+                    same_link=bool(new.get('karbon_work_id') and new['karbon_work_id']==old.get('karbon_work_id'))
+                    same_ordinary=(not new.get('karbon_work_id') and not old.get('karbon_work_id') and
+                        new.get('client_id')==old.get('client_id') and new.get('planned_date')==old.get('planned_date') and
+                        all((new.get(k) or '').strip().casefold()==(old.get(k) or '').strip().casefold() for k in ('name','task_type')))
+                    require(not (same_link or same_ordinary))
     created=now()
     require(created<expires)
     # A draft is not an OAuth credential or approval. The short-lived token
@@ -438,7 +455,7 @@ def approve(core,db,member,identifier,approval):
         response=output(db,member,row)
         audit(db,member,'mcp_proposal_approve','replayed',row.id);db.commit()
         return response
-    require(now()<row.expires_at)
+    require(now()<row.expires_at and not any(i.get('operation')=='configure' for i in row.preview))
     # Charge approval requests before acquiring locks or preparing a mutation.
     core._enforce_rate_limit(db,f'mcp-approval-member:{member.tenant_id}:{member.id}',10,60)
     core._enforce_rate_limit(db,f'mcp-approval-tenant:{member.tenant_id}',30,60)
@@ -465,6 +482,7 @@ def approve(core,db,member,identifier,approval):
         user=db.query(m.User).filter_by(id=member.user_id,status='active').populate_existing().first()
         require(user and all(email and email.strip().casefold()==verified[key][0]['_verified_email'] for email in (member.email,user.email)))
     prepared=build(core,db,member,payload,works,lock=True)
+    require(not any(i.operation=='configure' for i in prepared.items))
     require(canonical(prepared.projection())==canonical(row.preview))
     require(not any(i.requires_outstanding_confirmation for i in prepared.items) or approval.confirm_outstanding is True)
     require(not any(i.after_deadline for i in prepared.items) or approval.confirm_late is True)

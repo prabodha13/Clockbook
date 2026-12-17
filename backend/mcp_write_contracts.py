@@ -71,12 +71,35 @@ class Continuation(Closed):
     planned_date: Day | None = None
 
 
-CreateItem = Annotated[Ordinary | KarbonImport | Continuation, Field(discriminator='kind')]
+class TemplateSetup(Closed):
+    """An unresolved, non-executable work request; browser setup required."""
+    kind: Literal['template_setup']
+    client_id: Id
+    work_type: Choice | None = None
+    name: Name | None = None
+    planned_date: Day | None = None
+    karbon_work_id: Id | None = None
+    expected_deadline: Day | None = None
+
+    @model_validator(mode='after')
+    def source(self):
+        if not self.karbon_work_id and (not self.work_type or not self.name or self.expected_deadline):
+            raise ValueError('Ordinary setup requires the actual work type and name')
+        return self
+
+
+CreateItem = Annotated[Ordinary | KarbonImport | Continuation | TemplateSetup, Field(discriminator='kind')]
 
 
 class CreateProposal(Closed):
     request_id: RequestId
     tasks: list[CreateItem] = Field(min_length=1, max_length=10)
+
+    @model_validator(mode='after')
+    def setup_is_single(self):
+        if any(isinstance(t, TemplateSetup) for t in self.tasks) and len(self.tasks) != 1:
+            raise ValueError('Prepare each unresolved work item as its own proposal')
+        return self
 
 
 class Move(Closed):
@@ -101,7 +124,7 @@ class ReceiptRequest(Closed):
 
 
 class ProposalItem(Closed):
-    operation: Literal['create','import','continue','move']
+    operation: Literal['create','import','continue','move','configure']
     client_id: Id
     client_name: Text
     name: Text
@@ -142,7 +165,7 @@ class ProposalResult(Closed):
     expires_at: int
     items: list[ProposalItem] = Field(max_length=10)
     results: list[ResultItem] = Field(default_factory=list, max_length=10)
-    instruction: Literal['Review and approve this proposal in ClockBook Planner.','This proposal has been executed.','This proposal expired. Prepare a new proposal.']
+    instruction: Literal['Review and approve this proposal in ClockBook Planner.','Complete template setup in ClockBook Plan Studio before approving.','This proposal has been executed.','This proposal expired. Prepare a new proposal.']
 
 
 # A zero-argument, employee-bound read. This is not the browser approval
@@ -152,7 +175,7 @@ class PendingProposalsRequest(Closed):
 
 
 class PendingProposalItem(Closed):
-    operation: Literal['create','import','continue','move']
+    operation: Literal['create','import','continue','move','configure']
     client_id: Id
     client_name: Text
     name: Text
@@ -220,6 +243,29 @@ class BrowserDraftEdit(Closed):
         return self
 
 
+# Browser-only contracts, never exposed as model tools.
+class SetupReference(Closed):
+    digest: Digest
+
+
+class SetupTask(Closed):
+    template_task_id: Id
+    work_role: Choice
+    task_type: Choice
+    bank_account_id: Id | None = None
+    period: PeriodSelection | None = None
+
+
+class SetupComplete(SetupReference):
+    template_id: Id
+    tasks: list[SetupTask] = Field(min_length=1, max_length=10)
+
+
+class SetupBank(SetupReference):
+    name: Annotated[str, Field(min_length=1, max_length=120), AfterValidator(clean_projection)]
+    confirm: Literal[True]
+
+
 WRITE_CONTRACTS = {
     'prepare_task_creation': (CreateProposal, ProposalResult),
     'prepare_work_plan': (PlanProposal, ProposalResult),
@@ -227,8 +273,8 @@ WRITE_CONTRACTS = {
     'get_my_pending_proposals': (PendingProposalsRequest, PendingProposalsResult),
 }
 WRITE_DESCRIPTIONS = {
-    'prepare_task_creation': 'First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. Read get_task_creation_context for every new task, including ordinary requests: pass the real work_type, task_type and task_name. For ordinary creations pass the same work_type in the proposal. Existing saved Karbon work type mappings are enforced for both ordinary work and Karbon imports. Mandatory work must use actual task IDs from an allowed template (including required bank accounts); choose one template per work item and ask the employee if the choice is unclear. Do not create a generic placeholder, rename the work or change the task type to evade a mandatory mapping. Suggested allows custom work or one mapped template. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
+    'prepare_task_creation': 'First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. Read get_task_creation_context for every new task, including ordinary requests: pass the real work_type, task_type and task_name. For ordinary creations pass the same work_type in the proposal. Existing saved Karbon work type mappings are enforced for both ordinary work and Karbon imports. Mandatory work must use actual task IDs from an allowed template (including required bank accounts); choose one template per work item. When the employee specifies the template, tasks and existing bank accounts, prepare the configured ordinary or karbon_import tasks directly. If required selections are missing or unclear, prepare a single template_setup item with actual client_id, work_type, name and planned_date (and karbon_work_id and expected_deadline for linked work). This is a non-executable draft; the employee completes setup in Plan Studio. Never invent selections, create bank accounts, or rename work/change task type to evade a mapping. Suggested allows custom work or one mapped template. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
     'prepare_work_plan': 'First call get_my_pending_proposals to check current drafts rather than relying on previous conversation. Prepare up to ten changes to the planned dates of your existing eligible queued tasks. Include all queued tasks in a linked work group. No changes are made until you approve in ClockBook. Reuse the request_id on retry.',
-    'get_my_pending_proposals': 'Read your current unexpired pending drafts in ClockBook Plan Studio, including employee-edited dates, original task and Karbon work IDs, linked group indices and expiry times (Unix seconds). Use this before planning to avoid duplicates; do not assume past proposals are still pending. Drafts are not applied work. If partial is true, do not assume unseen drafts are absent. This does not create, edit, approve or execute work.',
+    'get_my_pending_proposals': 'Read your current unexpired pending drafts in ClockBook Plan Studio, including employee-edited dates, original task and Karbon work IDs, linked group indices and expiry times (Unix seconds). Use this before planning to avoid duplicates; do not assume past proposals are still pending. Drafts are not applied work. Operation configure means template setup is still required in Plan Studio, not a created task. If partial is true, do not assume unseen drafts are absent. This does not create, edit, approve or execute work.',
     'execute_approved_action': 'Check the result of a proposal after the employee has reviewed and approved it in ClockBook Planner. Approval executes the action inside ClockBook; this tool cannot grant approval or execute an unapproved proposal.',
 }
