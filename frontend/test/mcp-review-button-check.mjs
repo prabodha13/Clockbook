@@ -69,7 +69,7 @@ assert.match(css,/\.mcp-client-body \.mcp-draft-row,\.mcp-client-body \.mcp-avai
 assert.match(css,/\.mcp-client-body \.mcp-grip\{height:20px\}/);
 console.log('PASS: consistent linked work disclosures, heading-aligned controls and collapsed past days');
 
-assert.match(review,/\[weekends,setWeekends\]=useState\(false\)/);
+assert.match(review,/\[weekends,setWeekends\]=useState\(savedNavigation\.studioWeekends\)/);
 assert.match(review,/checked=\{weekends\} onChange=\{e=>setWeekends\(e.target.checked\)\}\/> Show weekends/);
 assert.match(review,/reviewCalendar\(week,following,weekends\)/);
 assert.match(review,/\{renderDay\(null\)\}\{days.map\(renderDay\)\}/);
