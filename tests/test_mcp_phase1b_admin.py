@@ -201,7 +201,9 @@ def test_browser_enrollment_and_delegated_permission(workspace,monkeypatch):
     assert as_admin('invite',True,ids['admin']['member']).status_code==404
     assert as_admin('invite',True,ids['outside']['member']).status_code==404
     assert as_admin('invite',True).status_code==200
-    assert enrollment_call(c,employee,'').json()=={'available':True}
+    status=enrollment_call(c,employee,'').json()
+    assert status['available'] is True and len(status['invitation_ref'])==64
+    assert status==enrollment_call(c,employee,'').json()
     started=enrollment_call(c,employee,'/start')
     assert started.status_code==200, started.text
     url=urlsplit(started.json()['url']);q=parse_qs(url.query)
@@ -209,7 +211,9 @@ def test_browser_enrollment_and_delegated_permission(workspace,monkeypatch):
     # Nobody else can use the employee's attempt.
     payload={'state':q['state'][0],'code':'code-from-provider'}
     assert enrollment_call(c,ids['admin'],'/complete',payload).status_code==409
-    assert enrollment_call(c,employee,'/complete',dict(payload,state='x'*32)).status_code==409
+    bad_state=enrollment_call(c,employee,'/complete',dict(payload,state='x'*32))
+    assert bad_state.status_code==409 and '[MCP-LINK-STATE]' in bad_state.json()['detail']
+    assert 'x'*32 not in bad_state.text and 'code-from-provider' not in bad_state.text
     monkeypatch.setattr(enrollment,'exchange',lambda cfg,code,data:employee['subject'])
     assert enrollment_call(c,employee,'/complete',payload).json()=={'linked':True}
     assert enrollment_call(c,employee,'/complete',payload).status_code==409
@@ -257,7 +261,7 @@ def test_enrollment_pod_scope_and_cancel(workspace,monkeypatch):
     assert enrollment_call(c,ids['employee'],'/complete',{'state':state,'code':'irrelevant'}).status_code==409
 
 
-def test_enrollment_exchange_requires_verified_matching_identity(monkeypatch):
+def test_enrollment_exchange_requires_verified_matching_identity(monkeypatch,caplog):
     import base64
     from types import SimpleNamespace
     cfg=(CFG.issuer,'clockbook-enrollment','https://clockbook.example/mcp-link/callback')
@@ -282,12 +286,20 @@ def test_enrollment_exchange_requires_verified_matching_identity(monkeypatch):
             return SimpleNamespace(status_code=200,content=b'{}',json=lambda:info)
     monkeypatch.setattr(enrollment.httpx,'Client',FakeHTTP)
     assert enrollment.exchange(cfg,'code',data)=='immutable-subject'
-    for key,wrong in [('email_verified',False),('email','other@example.test'),('nonce','wrong'),('aud','other'),('iss','https://other.example'),('auth_time',n-900),('exp',n-1)]:
+    for key,wrong,reason in [('email_verified',False,'EMAIL-VERIFIED'),('email','other@example.test','EMAIL-MATCH'),
+        ('nonce','wrong','NONCE'),('aud','other','AUDIENCE'),('iss','https://other.example','ISSUER'),
+        ('auth_time',n-900,'AUTH-TIME'),('exp',n-1,'TOKEN-TIME')]:
         before=claims[key];claims[key]=wrong
-        with pytest.raises(Exception):enrollment.exchange(cfg,'code',data)
+        with pytest.raises(enrollment.HTTPException) as error:enrollment.exchange(cfg,'private-auth-code',data)
+        assert error.value.status_code==409 and f'[MCP-LINK-{reason}]' in error.value.detail
         claims[key]=before
-    info['sub']='another'
-    with pytest.raises(Exception):enrollment.exchange(cfg,'code',data)
+    for key,wrong,reason in [('sub','another','USERINFO-SUBJECT'),('email_verified',False,'USERINFO-VERIFIED'),
+                            ('email','other@example.test','USERINFO-EMAIL')]:
+        before=info[key];info[key]=wrong
+        with pytest.raises(enrollment.HTTPException) as error:enrollment.exchange(cfg,'private-auth-code',data)
+        assert error.value.status_code==409 and f'[MCP-LINK-{reason}]' in error.value.detail
+        info[key]=before
+    assert all(secret not in caplog.text for secret in ['secret-verifier','private-auth-code','immutable-subject','employee@example.test','other@example.test','expected-nonce'])
 
 
 def test_enrollment_subject_cannot_move_between_workspaces(workspace,monkeypatch):
@@ -304,3 +316,28 @@ def test_enrollment_subject_cannot_move_between_workspaces(workspace,monkeypatch
     with SessionLocal() as db:
         assert not grant_rows(db,t)
         assert len(grant_rows(db,o))==1
+
+
+def test_enrollment_diagnostic_failure_preserves_invitation_and_requires_new_attempt(workspace,monkeypatch,caplog):
+    from urllib.parse import parse_qs,urlsplit
+    t,o,ids,call,c=workspace
+    configure_enrollment(monkeypatch)
+    employee=ids['employee']
+    assert save(call,'invite',True,policy(call)['revision'],employee['member']).status_code==200
+    invited=enrollment_call(c,employee,'').json()
+    start=enrollment_call(c,employee,'/start')
+    state=parse_qs(urlsplit(start.json()['url']).query)['state'][0]
+    def rejected(*args):raise enrollment.unavailable('EMAIL-VERIFIED')
+    monkeypatch.setattr(enrollment,'exchange',rejected)
+    payload={'state':state,'code':'private-provider-code'}
+    result=enrollment_call(c,employee,'/complete',payload)
+    assert result.status_code==409 and '[MCP-LINK-EMAIL-VERIFIED]' in result.json()['detail']
+    assert 'private-provider-code' not in result.text+caplog.text and state not in result.text+caplog.text
+    assert result.headers['cache-control']=='no-store'
+    assert enrollment_call(c,employee,'').json()==invited
+    assert '[MCP-LINK-ATTEMPT]' in enrollment_call(c,employee,'/complete',payload).json()['detail']
+    with SessionLocal() as db:assert not grant_rows(db,t)
+    assert save(call,'invite',False,policy(call)['revision'],employee['member']).status_code==200
+    assert enrollment_call(c,employee,'').json()=={'available':False}
+    assert save(call,'invite',True,policy(call)['revision'],employee['member']).status_code==200
+    assert enrollment_call(c,employee,'').json()['invitation_ref']!=invited['invitation_ref']
