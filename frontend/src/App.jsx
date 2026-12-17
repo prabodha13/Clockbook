@@ -16,7 +16,7 @@ import {
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
 } from "lucide-react";
 import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
-import McpSettings from "./McpSettings.jsx";
+import McpSettings, {McpEnrollmentButton} from "./McpSettings.jsx";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
@@ -1151,6 +1151,7 @@ const ACCESS_PERMISSION = {
   MANAGE_DELEGATION_EXCLUSIONS: "manage_delegation_exclusions",
   MANAGE_WORKSPACE_BRANDING: "manage_workspace_branding",
   MANAGE_INTEGRATIONS: "manage_integrations",
+  MANAGE_MCP_ACCESS: "manage_mcp_access",
   MANAGE_KARBON_PLANNER: "manage_karbon_planner",
   MANAGE_AUDIT_RECORDING: "manage_audit_recording",
   MANAGE_SUPER_ADMINS: "manage_super_admins",
@@ -1302,6 +1303,7 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
         <button className="cb-btn cb-btn-sm" data-tour="global-meeting" onClick={onQuickMeeting} title="Create a Google Meet now (Ctrl+Shift+M)">
           <Video size={13} />Meeting
         </button>
+        <McpEnrollmentButton workspaceId={activeWorkspaceId} memberId={currentUser.id}/>
         {onStartTour && (
           <button className="cb-btn cb-btn-sm" onClick={onStartTour} title="Replay the ClockBook guided tour">
             <HelpCircle size={13} />Tour
@@ -4880,6 +4882,7 @@ function SettingsView({
   const canManageDelegationExclusions = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_DELEGATION_EXCLUSIONS);
   const canManageBranding = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING);
   const canManageIntegrations = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_INTEGRATIONS);
+  const canManageMcpAccess = (realIsSuperAdmin && viewMode === "super_admin") || (!realIsSuperAdmin && currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_MCP_ACCESS));
   const canManageKarbonPlanner = isSuperAdmin || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_KARBON_PLANNER));
   const canManageAuditRecording = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_AUDIT_RECORDING);
 
@@ -5367,6 +5370,7 @@ function SettingsView({
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Workspace</div>
                   {checkbox(ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING, "Manage workspace branding", "Change the workspace logo and branding settings.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_INTEGRATIONS, "Manage integrations", "Connect, replace, test or disconnect Karbon and Calamari credentials.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_MCP_ACCESS, "Manage MCP access", "Invite staff to verify their identities, authorise or revoke MCP access and manage task proposal access within your permitted staff scope.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_KARBON_PLANNER, "Manage Karbon Work in Planner", "Manage Karbon Planner access and write settings. Pod-restricted Admins can manage authorised employees in their own pod only. Does not grant credential, mapping or native Automations control.", true)}
                   {checkbox(ACCESS_PERMISSION.PERSPECTIVES, "Manage Daily Perspectives", "Manage the workspace perspective library.", true)}
                   {checkbox(ACCESS_PERMISSION.BIRTHDAY_WISHES, "Manage Birthday Wishes", "Manage the workspace birthday wish library.", true)}
@@ -5709,7 +5713,7 @@ function SettingsView({
         </div>
       )}
 
-      {realIsSuperAdmin && viewMode === "super_admin" && activeWorkspaceId && (
+      {canManageMcpAccess && activeWorkspaceId && (
         <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
           <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">MCP integration</div></div></div>
           <div style={SETTINGS_BODY_STYLE}><McpSettings key={`mcp-settings:${activeWorkspaceId}`} workspaceId={activeWorkspaceId}/></div>
