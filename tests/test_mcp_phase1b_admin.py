@@ -11,6 +11,7 @@ import models
 import main
 from database import SessionLocal
 from mcp_phase1_admin import register
+import mcp_enrollment as enrollment
 from mcp_phase1_grants import change
 from mcp_phase1_identity import Config, resolve_identity, subject_key, SCOPE
 from mcp_phase1_policy import ENABLE_KEY, EPOCH_KEY, grant_rows, revision, setting
@@ -44,6 +45,7 @@ def workspace(monkeypatch):
         db.commit()
     app = FastAPI()
     register(app, main.get_current_member)
+    enrollment.register(app, main.get_current_member, main._enforce_rate_limit)
     with TestClient(app) as client:
         def call(role='owner', method='GET', body=None, workspace_id=tenant):
             headers={'Authorization':'Bearer '+identities[role]['token'],'X-ClockBook-Instance':'browser'}
@@ -66,7 +68,7 @@ def test_initial_policy_and_access_controls(workspace):
     p=policy(call)
     assert not p['enabled'] and not p['can_enable'] and p['revision']==0
     assert {e['id'] for e in p['employees']}=={ids[k]['member'] for k in ('owner','admin','employee')}
-    assert all(set(e)=={'id','name','authorized','identity_ready','can_revoke'} and not e['authorized'] for e in p['employees'])
+    assert all(set(e)=={'id','name','authorized','identity_ready','can_revoke','write_allowed','invited','can_invite'} and not e['authorized'] for e in p['employees'])
     assert call(role='admin').status_code==403
     assert call(role='employee').status_code==403
     assert call(role='outside').status_code==403
@@ -163,3 +165,142 @@ def test_inactive_identity_and_demoted_owner(workspace):
         db.get(models.Member,ids['owner']['member']).role='admin'; db.commit()
     assert call().status_code==403
     assert save(call,'workspace',False,1).status_code==403
+
+
+def configure_enrollment(monkeypatch):
+    monkeypatch.setenv('CLOCKBOOK_MCP_ENROLLMENT_ENABLED','true')
+    monkeypatch.setenv('CLOCKBOOK_MCP_ISSUER',CFG.issuer)
+    monkeypatch.setenv('CLOCKBOOK_MCP_ENROLLMENT_CLIENT','clockbook-enrollment')
+    monkeypatch.setenv('CLOCKBOOK_MCP_ENROLLMENT_REDIRECT_URI','https://clockbook.example/mcp-link/callback')
+
+
+def enrollment_call(client,identity,path,body=None,instance='browser'):
+    return client.request('GET' if path=='' else 'POST','/api/integrations/mcp/enrollment'+path,
+        headers={'Authorization':'Bearer '+identity['token'],'X-ClockBook-Instance':instance},json=body)
+
+
+def test_browser_enrollment_and_delegated_permission(workspace,monkeypatch):
+    from urllib.parse import parse_qs,urlsplit
+    t,o,ids,call,c=workspace
+    configure_enrollment(monkeypatch)
+    monkeypatch.setenv('CLOCKBOOK_MCP_POLICY_ENABLE_ALLOWED','true')
+    employee=ids['employee']
+    assert enrollment_call(c,employee,'').json()=={'available':False}
+    assert enrollment_call(c,employee,'/start').status_code==409
+    assert call(role='admin').status_code==403
+    with SessionLocal() as db:
+        db.get(models.Member,ids['admin']['member']).additional_permissions=['manage_mcp_access'];db.commit()
+    delegated=call(role='admin').json()
+    assert [e['id'] for e in delegated['employees']]==[employee['member']]
+    assert not delegated['can_manage_workspace']
+    def as_admin(action,enabled,member=employee['member']):
+        current=call(role='admin').json()
+        return call(role='admin',method='PUT',body=dict(action=action,enabled=enabled,expected_revision=current['revision'],member_id=member))
+    assert as_admin('workspace',True,None).status_code==403
+    assert as_admin('invite',True,ids['owner']['member']).status_code==404
+    assert as_admin('invite',True,ids['admin']['member']).status_code==404
+    assert as_admin('invite',True,ids['outside']['member']).status_code==404
+    assert as_admin('invite',True).status_code==200
+    assert enrollment_call(c,employee,'').json()=={'available':True}
+    started=enrollment_call(c,employee,'/start')
+    assert started.status_code==200, started.text
+    url=urlsplit(started.json()['url']);q=parse_qs(url.query)
+    assert url.scheme=='https' and q['code_challenge_method']==['S256'] and q['nonce'] and q['state']
+    # Nobody else can use the employee's attempt.
+    payload={'state':q['state'][0],'code':'code-from-provider'}
+    assert enrollment_call(c,ids['admin'],'/complete',payload).status_code==409
+    assert enrollment_call(c,employee,'/complete',dict(payload,state='x'*32)).status_code==409
+    monkeypatch.setattr(enrollment,'exchange',lambda cfg,code,data:employee['subject'])
+    assert enrollment_call(c,employee,'/complete',payload).json()=={'linked':True}
+    assert enrollment_call(c,employee,'/complete',payload).status_code==409
+    assert enrollment_call(c,employee,'').json()=={'available':False}
+    p=policy(call)
+    row=next(e for e in p['employees'] if e['id']==employee['member'])
+    assert row['identity_ready'] and not row['authorized'] and not row['write_allowed']
+    assert as_admin('write',True).status_code==409
+    assert as_admin('employee',True).status_code==200
+    assert as_admin('write',True).status_code==200
+    from mcp_phase1_policy import write_allowed,member_grants
+    with SessionLocal() as db:
+        m=db.get(models.Member,employee['member'])
+        data=member_grants(db,t)[m.id][0][1]
+        assert data['enabled'] is True and write_allowed(m,data)
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',t+':'+employee['member'])
+    assert as_admin('write',False).status_code==200
+    with SessionLocal() as db:
+        m=db.get(models.Member,employee['member']);data=member_grants(db,t)[m.id][0][1]
+        assert not write_allowed(m,data)
+    assert as_admin('employee',False).status_code==200
+    assert call(role='employee').status_code==403
+    page=c.get('/mcp-link/callback?code=not-a-real-token&state=x')
+    assert page.status_code==200 and page.headers['cache-control']=='no-store'
+    assert 'not-a-real-token' not in page.text and "frame-ancestors 'none'" in page.headers['content-security-policy']
+
+
+def test_enrollment_pod_scope_and_cancel(workspace,monkeypatch):
+    from urllib.parse import parse_qs,urlsplit
+    t,o,ids,call,c=workspace
+    configure_enrollment(monkeypatch)
+    with SessionLocal() as db:
+        db.add(models.Pod(id='p'+t,tenant_id=t,name='Pod'))
+        db.flush()
+        a=db.get(models.Member,ids['admin']['member']);a.pod_id='p'+t;a.additional_permissions=['manage_mcp_access']
+        db.commit()
+    delegated=call(role='admin').json()
+    assert delegated['employees']==[]
+    assert call(role='admin',method='PUT',body=dict(action='invite',enabled=True,expected_revision=delegated['revision'],member_id=ids['employee']['member'])).status_code==404
+    assert save(call,'invite',True,policy(call)['revision'],ids['employee']['member']).status_code==200
+    started=enrollment_call(c,ids['employee'],'/start');assert started.status_code==200
+    state=parse_qs(urlsplit(started.json()['url']).query)['state'][0]
+    assert save(call,'invite',False,policy(call)['revision'],ids['employee']['member']).status_code==200
+    monkeypatch.setattr(enrollment,'exchange',lambda *args:pytest.fail('Cancelled link must not reach provider'))
+    assert enrollment_call(c,ids['employee'],'/complete',{'state':state,'code':'irrelevant'}).status_code==409
+
+
+def test_enrollment_exchange_requires_verified_matching_identity(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    cfg=(CFG.issuer,'clockbook-enrollment','https://clockbook.example/mcp-link/callback')
+    data={'nonce':'expected-nonce','email':'employee@example.test','verifier':'secret-verifier'}
+    n=int(time.time())
+    claims=dict(iss=cfg[0],aud=cfg[1],azp=cfg[1],nonce=data['nonce'],iat=n,exp=n+300,auth_time=n,
+                email=data['email'],email_verified=True,sub='immutable-subject')
+    info=dict(sub=claims['sub'],email=claims['email'],email_verified=True)
+    def enc(value):
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
+    class FakeHTTP:
+        def __init__(self,**kw):assert kw['follow_redirects'] is False and kw['trust_env'] is False
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def post(self,url,data):
+            assert url==cfg[0]+'/protocol/openid-connect/token'
+            assert data['code_verifier']=='secret-verifier' and data['redirect_uri']==cfg[2]
+            body={'id_token':enc({'alg':'RS256'})+'.'+enc(claims)+'.signature','access_token':'access','token_type':'Bearer'}
+            return SimpleNamespace(status_code=200,content=b'{}',json=lambda:body)
+        def get(self,url,headers):
+            assert url==cfg[0]+'/protocol/openid-connect/userinfo' and headers=={'Authorization':'Bearer access'}
+            return SimpleNamespace(status_code=200,content=b'{}',json=lambda:info)
+    monkeypatch.setattr(enrollment.httpx,'Client',FakeHTTP)
+    assert enrollment.exchange(cfg,'code',data)=='immutable-subject'
+    for key,wrong in [('email_verified',False),('email','other@example.test'),('nonce','wrong'),('aud','other'),('iss','https://other.example'),('auth_time',n-900),('exp',n-1)]:
+        before=claims[key];claims[key]=wrong
+        with pytest.raises(Exception):enrollment.exchange(cfg,'code',data)
+        claims[key]=before
+    info['sub']='another'
+    with pytest.raises(Exception):enrollment.exchange(cfg,'code',data)
+
+
+def test_enrollment_subject_cannot_move_between_workspaces(workspace,monkeypatch):
+    from urllib.parse import parse_qs,urlsplit
+    t,o,ids,call,c=workspace
+    configure_enrollment(monkeypatch)
+    with SessionLocal() as db:
+        change(db,o,'bind',CFG.issuer,ids['outside']['subject'],ids['outside']['member'])
+    assert save(call,'invite',True,policy(call)['revision'],ids['employee']['member']).status_code==200
+    started=enrollment_call(c,ids['employee'],'/start');assert started.status_code==200
+    state=parse_qs(urlsplit(started.json()['url']).query)['state'][0]
+    monkeypatch.setattr(enrollment,'exchange',lambda *args:ids['outside']['subject'])
+    assert enrollment_call(c,ids['employee'],'/complete',{'state':state,'code':'code'}).status_code==409
+    with SessionLocal() as db:
+        assert not grant_rows(db,t)
+        assert len(grant_rows(db,o))==1

@@ -912,3 +912,24 @@ def test_template_setup_scope_multiple_mappings_and_drag(writes):
     assert ready['items'][0]['planned_date'] is None and ready['items'][0]['template_task_id']==s.wrong_tt
     get_ok(edit_browser(s,ready,[]))
     assert model_pending(s)['proposals']==[]
+
+
+def test_explicit_browser_write_policy_overrides_legacy_allowlist(writes,monkeypatch):
+    from mcp_phase1_policy import member_grants
+    s=writes
+    def override(value):
+        with SessionLocal() as db:
+            row,data=member_grants(db,s.tenant)[s.actor][0]
+            data['write_enabled']=value
+            row.value=json.dumps(data)
+            db.commit()
+    monkeypatch.delenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST')
+    override(True)
+    assert get_ok(s.browser.get('/api/mcp/proposals/available',headers=s.browser_headers))=={'available':True}
+    p=get_ok(s.prep([s.ordinary()]))
+    monkeypatch.setenv('CLOCKBOOK_MCP_PHASE34_WRITE_ALLOWLIST',f'{s.tenant}:{s.actor}')
+    override(False)
+    assert get_ok(s.browser.get('/api/mcp/proposals/available',headers=s.browser_headers))=={'available':False}
+    assert s.prep([s.ordinary()]).status_code==409
+    assert s.review(p['proposal_id']).status_code==409
+    assert s.browser.post('/api/mcp/proposals/'+p['proposal_id']+'/approve',headers=s.browser_headers,json={'digest':'a'*64,'confirm':True}).status_code==409
