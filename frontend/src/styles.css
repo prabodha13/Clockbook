@@ -62,11 +62,21 @@ html, body, #root {
 .cb-nav-item.active { background: var(--green-soft); color: var(--green); border-left-color: var(--green); }
 .cb-nav-item:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
 .cb-sidebar-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-faint); line-height: 1.5; flex-shrink: 0; }
-.cb-sidebar-collapsed { width: 64px; padding: 20px 8px; }
+.cb-sidebar-collapsed { width: 64px; padding: 20px 8px; background: var(--green); border-right-color: #1D4E38; }
 .cb-sidebar-collapsed .cb-brand { flex-direction: column; gap: 10px; padding: 4px 0 16px; }
 .cb-sidebar-collapsed .cb-sidebar-toggle { margin-left: 0; width: 32px; height: 32px; }
 .cb-sidebar-collapsed .cb-nav-item { justify-content: center; gap: 0; padding: 9px 0; min-height: 36px; border-right: 2px solid transparent; }
 .cb-sidebar-collapsed .cb-nav-item svg { width: 19px; height: 19px; }
+.cb-sidebar-collapsed .cb-brand-mark { background: var(--surface); color: var(--green); }
+.cb-sidebar-collapsed .cb-sidebar-toggle { color: #FFFFFF; background: #326E52; border-color: #628E75; }
+.cb-sidebar-collapsed .cb-sidebar-toggle:hover { background: #40795C; border-color: #ACCCB6; }
+.cb-sidebar-collapsed .cb-nav-item { color: #E4EEE7; }
+.cb-sidebar-collapsed .cb-nav-item:hover { background: #326E52; color: #FFFFFF; }
+.cb-sidebar-collapsed .cb-nav-item.active { background: var(--green-soft); color: var(--green); border-left-color: #ACCCB6; }
+.cb-sidebar-collapsed .cb-sidebar-toggle:focus-visible,
+.cb-sidebar-collapsed .cb-nav-item:focus-visible { outline-color: #FFFFFF; }
+.cb-sidebar-collapsed .cb-nav-item.active:focus-visible { outline-color: var(--green); }
+
 .cb-sidebar-tooltip {
   position: fixed; z-index: 35; transform: translateY(-50%); pointer-events: none;
   font: 500 12px/1.4 'Inter', -apple-system, sans-serif; color: #fff; background: #245C43;
@@ -141,13 +151,22 @@ html, body, #root {
    established gutters, type and controls; cap long lists and charts on ultra-wide
    monitors instead of stretching them indefinitely. Form-led views stay bounded. */
 @media (min-width: 761px) {
-  .cb-content:is([data-view="dashboard"], [data-view="planner"], [data-view="clients"], [data-view="export"], [data-view="reconcile"], [data-view="reports"], [data-view="staff"]) {
+  .cb-content:is([data-view="dashboard"], [data-view="planner"], [data-view="clients"], [data-view="export"], [data-view="reconcile"], [data-view="reports"], [data-view="staff"], [data-view="templates"], [data-view="learning"]) {
     max-width: 2400px;
   }
   .cb-content:is([data-view="workweek"], [data-view="calendar"]) { max-width: none; }
   .cb-content[data-view="insights"] { max-width: 1952px; }
 }
 .cb-insights-content { width: 100%; max-width: 1900px; margin: 0 auto; }
+/* Lists and reports may fill the workspace, but keep editable fields readable. */
+.cb-content[data-view="templates"] .cb-tmpl-task-row,
+.cb-content[data-view="templates"] form.cb-tmpl-card { max-width: 1508px; }
+.cb-learning-library-filters { display: grid; grid-template-columns: minmax(240px,1.5fr) minmax(190px,.8fr); gap: 10px; align-items: end; max-width: 1000px; }
+.cb-learning-report-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); gap: 9px; align-items: end; max-width: 1350px; }
+@media (max-width: 760px) {
+  .cb-learning-library-filters { grid-template-columns: minmax(0,1fr); }
+}
+
 .cb-content::-webkit-scrollbar { display: none; }
 
 .cb-notice {

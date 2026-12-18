@@ -4724,7 +4724,7 @@ function LearningDevelopmentView({ currentUser, members, categories }) {
 
       {mode === "library" && <>
         <div style={{ border: "1px solid var(--line)", borderRadius: 10, background: "var(--paper)", padding: 14, marginBottom: 16 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "minmax(240px,1.5fr) minmax(190px,.8fr)", gap: 10, alignItems: "end" }}>
+          <div className="cb-learning-library-filters">
             <div><div className="cb-label">Keyword search</div><div style={{ position: "relative" }}><Search size={15} style={{ position: "absolute", left: 11, top: 11, color: "var(--ink-faint)" }} /><input spellCheck={false} lang="en" className="cb-input" style={{ paddingLeft: 34 }} value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="Search topic or what was learned..." /></div></div>
             <div><div className="cb-label">Major Category</div><select className="cb-select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categories.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
           </div>
@@ -4756,7 +4756,7 @@ function LearningDevelopmentView({ currentUser, members, categories }) {
 
       {mode === "management" && isManager && <>
         <div style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 14, background: "var(--paper)", marginBottom: 14 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(5,minmax(140px,1fr))", gap: 9, alignItems: "end" }}>
+          <div className="cb-learning-report-filters">
             <div><div className="cb-label">From</div><input className="cb-input" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} /></div>
             <div><div className="cb-label">To</div><input className="cb-input" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} /></div>
             <div><div className="cb-label">Person</div><SearchableSelect options={managerMembers} value={personId} onChange={setPersonId} placeholder="All people" getLabel={(m) => m.name} allowClear clearLabel="All people" /></div>
