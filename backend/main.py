@@ -1085,6 +1085,7 @@ PERMISSION_MANAGE_DELEGATION_EXCLUSIONS = "manage_delegation_exclusions"
 PERMISSION_MANAGE_WORKSPACE_BRANDING = "manage_workspace_branding"
 PERMISSION_MANAGE_INTEGRATIONS = "manage_integrations"
 PERMISSION_MANAGE_MCP_ACCESS = "manage_mcp_access"
+PERMISSION_MANAGE_RECOVERY_NOTIFICATIONS = "manage_recovery_notifications"
 PERMISSION_MANAGE_KARBON_PLANNER = "manage_karbon_planner"
 PERMISSION_MANAGE_AUDIT_RECORDING = "manage_audit_recording"
 PERMISSION_MANAGE_SUPER_ADMINS = "manage_super_admins"
@@ -1115,6 +1116,7 @@ DELEGATABLE_ADMIN_PERMISSIONS = {
     PERMISSION_MANAGE_WORKSPACE_BRANDING,
     PERMISSION_MANAGE_INTEGRATIONS,
     PERMISSION_MANAGE_MCP_ACCESS,
+    PERMISSION_MANAGE_RECOVERY_NOTIFICATIONS,
     PERMISSION_MANAGE_KARBON_PLANNER,
     PERMISSION_MANAGE_AUDIT_RECORDING,
     PERMISSION_MANAGE_SUPER_ADMINS,
@@ -3316,6 +3318,71 @@ def update_notification_channel(member_id: str, payload: schemas.NotificationCha
     db.commit()
     db.refresh(current_member)
     return current_member
+
+
+RECOVERY_NOTIFICATION_KEY = "recovery_notification_repeat_minutes"
+RECOVERY_NOTIFICATION_DEFAULT = 1
+RECOVERY_NOTIFICATION_CHOICES = (0, 1, 2, 5, 10)
+
+
+def _recovery_notification_row(db, member, *, lock=False):
+    # The runtime policy never accepts a client-supplied tenant identifier.
+    if _current_tenant_id(db) != member.tenant_id:
+        raise HTTPException(403, "Workspace mismatch")
+    query = db.query(models.TenantSetting).filter_by(tenant_id=member.tenant_id, key=RECOVERY_NOTIFICATION_KEY)
+    return (query.populate_existing().with_for_update() if lock else query).first()
+
+
+def _recovery_notification_value(setting):
+    try:
+        minutes = int(setting.value) if setting else RECOVERY_NOTIFICATION_DEFAULT
+    except (ValueError, TypeError):
+        minutes = RECOVERY_NOTIFICATION_DEFAULT
+    return minutes if minutes in RECOVERY_NOTIFICATION_CHOICES else RECOVERY_NOTIFICATION_DEFAULT
+
+
+@app.get("/api/recovery-notifications/policy")
+def get_recovery_notification_policy(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    # All authenticated staff need only the effective frequency to deliver their own reminders.
+    return {"repeat_minutes": _recovery_notification_value(_recovery_notification_row(db, current_member))}
+
+
+@app.get("/api/recovery-notifications/settings")
+def get_recovery_notification_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_RECOVERY_NOTIFICATIONS,
+                                        "You do not have permission to manage recovery notifications")
+    row = _recovery_notification_row(db, current_member)
+    return {"repeat_minutes": _recovery_notification_value(row), "version": row.version if row else 0}
+
+
+@app.put("/api/recovery-notifications/settings")
+def update_recovery_notification_settings(payload: schemas.RecoveryNotificationSettingsUpdate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    _require_delegated_admin_permission(current_member, PERMISSION_MANAGE_RECOVERY_NOTIFICATIONS,
+                                        "You do not have permission to manage recovery notifications")
+    row = _recovery_notification_row(db, current_member, lock=True)
+    if payload.expected_version != (row.version if row else 0):
+        raise HTTPException(409, "Settings changed. Reload them before saving.")
+    previous = _recovery_notification_value(row)
+    if previous == payload.repeat_minutes:
+        return {"repeat_minutes": previous, "version": row.version if row else 0}
+    try:
+        if row is None:
+            row = models.TenantSetting(tenant_id=current_member.tenant_id, key=RECOVERY_NOTIFICATION_KEY,
+                                       value=str(payload.repeat_minutes))
+            db.add(row)
+        else:
+            row.value = str(payload.repeat_minutes)
+        db.flush()
+        db.add(models.AuditEvent(tenant_id=current_member.tenant_id, actor_member_id=current_member.id,
+                                 action="recovery_notification_settings_changed", entity_type="TenantSetting",
+                                 entity_id=row.id, changes={"previous_repeat_minutes": previous,
+                                                            "repeat_minutes": payload.repeat_minutes}))
+        db.commit()
+        db.refresh(row)
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, "Settings changed. Reload them before saving.")
+    return {"repeat_minutes": payload.repeat_minutes, "version": row.version}
 
 
 @app.post("/api/notifications/relay")

@@ -84,6 +84,17 @@ class NotificationChannelUpdate(BaseModel):
     channel: Literal["browser", "slack"]
 
 
+class RecoveryNotificationSettingsUpdate(BaseModel):
+    repeat_minutes: int = Field(ge=0, le=10, strict=True)
+    expected_version: int = Field(ge=0, strict=True)
+
+    @model_validator(mode="after")
+    def supported_repeat_frequency(self):
+        if self.repeat_minutes not in (0, 1, 2, 5, 10):
+            raise ValueError("Choose no repeat, 1, 2, 5 or 10 minutes")
+        return self
+
+
 class PodCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
