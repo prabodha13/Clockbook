@@ -15,9 +15,11 @@ const dateLabel=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZ
 export function PlannerWeekNavigation({week,today,onNavigate}){
   const current=mondayOf(today),next=shiftDay(current,7),last=shiftDay(week,6);
   const range=week.slice(0,7)===last.slice(0,7)?Number(week.slice(-2))+'–'+dateLabel(last,{day:'numeric',month:'short',year:'numeric'}):dateLabel(week,{day:'numeric',month:'short',...(week.slice(0,4)!==last.slice(0,4)?{year:'numeric'}:{})})+' – '+dateLabel(last,{day:'numeric',month:'short',year:'numeric'});
+  const relativeRange=week.slice(0,7)===last.slice(0,7)?Number(week.slice(-2))+'–'+dateLabel(last,{day:'numeric',month:'short'}):dateLabel(week,{day:'numeric',month:'short'})+' – '+dateLabel(last,{day:'numeric',month:'short'});
+  const display=week===current?'This week · '+relativeRange:week===next?'Next week · '+relativeRange:range;
   return <div className="ww-week-nav" aria-label="Week date navigation">
     <button type="button" className="cb-btn ww-date-arrow" aria-label="Previous week" onClick={()=>onNavigate(shiftDay(week,-7))}><ChevronLeft size={16}/></button>
-    <PlannerDropdown className="ww-date-dropdown" label={<span className="ww-date-text" title={range}>{range}</span>}>{close=><><button type="button" className="ww-menu-choice" onClick={()=>{onNavigate(current);close();}}>This week{week===current&&<span>✓</span>}</button><button type="button" className="ww-menu-choice" onClick={()=>{onNavigate(next);close();}}>Next week{week===next&&<span>✓</span>}</button></>}</PlannerDropdown>
+    <PlannerDropdown className="ww-date-dropdown" label={<span className="ww-date-text" title={range}>{display}</span>}>{close=><><button type="button" className="ww-menu-choice" onClick={()=>{onNavigate(current);close();}}>This week{week===current&&<span>✓</span>}</button><button type="button" className="ww-menu-choice" onClick={()=>{onNavigate(next);close();}}>Next week{week===next&&<span>✓</span>}</button></>}</PlannerDropdown>
     <button type="button" className="cb-btn ww-date-arrow" aria-label="Next week" onClick={()=>onNavigate(shiftDay(week,7))}><ChevronRight size={16}/></button>
     <button type="button" className="cb-btn" onClick={()=>onNavigate(current)}><Calendar size={14}/>Today</button>
   </div>;

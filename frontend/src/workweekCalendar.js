@@ -56,3 +56,31 @@ export function taskColour(task){
   if(/internal|non.billable|admin/.test(s))return 'admin';
   return 'other';
 }
+
+// Duration is UI-only; storage and API contracts continue using integer minutes.
+export const durationParts=value=>Number.isInteger(value)&&value>0?{hours:String(Math.floor(value/60)),minutes:String(value%60)}:{hours:'',minutes:''};
+export function durationFromParts(parts){
+  if(!parts||parts.hours===''&&parts.minutes==='')return null;
+  const h=parts.hours===''?0:Number(parts.hours),m=parts.minutes===''?0:Number(parts.minutes);
+  if(!Number.isInteger(h)||!Number.isInteger(m)||h<0||h>24||m<0||m>59||h*60+m<1||h*60+m>1440)return NaN;
+  return h*60+m;
+}
+export function localMinuteOfDay(now,zone){
+  try{
+    const parts=new Intl.DateTimeFormat('en-GB',{timeZone:zone||'UTC',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now));
+    return Number(parts.find(p=>p.type==='hour').value)*60+Number(parts.find(p=>p.type==='minute').value);
+  }catch{return null;}
+}
+export function recordedLabel(seconds){
+  if(!Number.isFinite(seconds)||seconds<0)return '—';
+  const minutes=Math.floor(seconds/60);
+  return Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'m';
+}
+
+// Calendar busy entries stay distinct from task records and never enter task IDs.
+export function meetingConflict(events,start,minutes){
+  if(!Number.isInteger(start)||start<0||start>=1440)return false;
+  const end=Math.min(1440,start+(Number.isInteger(minutes)&&minutes>0?minutes:30));
+  return (events||[]).some(e=>Number.isInteger(e.start_minute)&&Number.isInteger(e.end_minute)&&e.start_minute<end&&e.end_minute>start);
+}
+export const MEETING_CONFLICT_MESSAGE='This planned time overlaps Google Calendar busy time. Continue anyway?';

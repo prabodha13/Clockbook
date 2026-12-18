@@ -1,13 +1,14 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Lock,Plus,GripVertical,Play,Bell} from 'lucide-react';
-import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset} from './workweekCalendar.js';
+import {Lock,Plus,GripVertical,Bell,CalendarDays,CalendarClock,AlertCircle} from 'lucide-react';
+import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,meetingConflict} from './workweekCalendar.js';
 import {createDragScroller} from './mcpDragScroll.js';
+import PlannerDurationFields from './PlannerDurationFields.jsx';
 
 const labelDate=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZone:'UTC'}).format(new Date(day+'T12:00:00Z'));
 
 // The calendar uses the same queued tasks, scope, drag selection, audit and
 // move endpoint as the original board. No parallel task records or timers.
-export default function WorkweekCalendar({days,columns,today,busy,groupingReady,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,onStartTask=null,canSetReminder=false}){
+export default function WorkweekCalendar({days,columns,today,busy,groupingReady,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
   const calendar=useRef(null),scroller=useRef(null),resizeCleanup=useRef(null),viewAnchor=useRef(null);
   const [target,setTarget]=useState(''),[editor,setEditor]=useState(null),[resize,setResize]=useState(null);
   const [fittedHourHeight,setFittedHourHeight]=useState(null);
@@ -31,7 +32,8 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
     window.addEventListener('resize',measure);
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
   },[days.length]);
-  const all=days.flatMap(day=>columns[day]||[]);
+  const busyRows=day=>(calendarEvents[day]||[]).filter(e=>!e.all_day).map((e,i)=>({id:'calendar:'+day+':'+i,calendarEvent:e,planned_start_minute:e.start_minute,estimated_minutes:e.end_minute-e.start_minute}));
+  const all=days.flatMap(day=>[...(columns[day]||[]),...busyRows(day)]);
   const [start,end]=visibleTimeRange(all,fullDay);
   const slots=Array.from({length:Math.ceil((end-start)/30)},(_,i)=>start+i*30);
   const hours=Array.from({length:Math.ceil((end-start)/60)},(_,i)=>start+i*60);
@@ -66,17 +68,17 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
   });
   function openEditor(task,day){
     if(busy||day<today)return;
-    setEditor({task,day,time:hasPlannedStart(task)?clockLabel(task.planned_start_minute):'',minutes:estimate(task)||'',remind:task.planned_reminder_enabled===true,error:''});
+    setEditor({task,day,time:hasPlannedStart(task)?clockLabel(task.planned_start_minute):'',duration:durationParts(estimate(task)),remind:task.planned_reminder_enabled===true,error:''});
   }
   async function saveEditor(e){
     e.preventDefault();if(busy||!editor)return;
-    const minute=parseClock(editor.time),minutes=editor.minutes===''?null:Number(editor.minutes);
+    const minute=parseClock(editor.time),minutes=durationFromParts(editor.duration);
     if((editor.time&&minute===null)||(minutes!==null&&(!Number.isInteger(minutes)||minutes<1||minutes>1440))||(minute!==null&&minutes!==null&&minute+minutes>1440)){
       setEditor(v=>({...v,error:'Enter a valid time and estimate within the same day.'}));return;
     }
     const ok=await onMove([editor.task.id],editor.day,{planned_start_minute:minute,estimated_minutes:minutes,...(canSetReminder?{planned_reminder_enabled:minute!==null&&editor.remind}:{})});
     if(ok)setEditor(null);
-    else setEditor(v=>v?{...v,error:"Could not save. Check the date and time, or refresh Planner and try again."}:v);
+    else setEditor(v=>v?{...v,error:"No changes saved. Check the date and time, or try again."}:v);
   }
   function resizeStart(e,t,day){
     if(busy||day<today||e.button!==0)return;
@@ -94,36 +96,49 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
   function taskProps(t,day){
     return {draggable:!busy&&day>=today,onDragStart:e=>beginDrag(e,selected.includes(t.id)?selected:[t.id]),onDragEnd:()=>{endDrag();setTarget('');}};
   }
-  function check(t){return <input type="checkbox" aria-label={'Select '+t.name} checked={selected.includes(t.id)} onClick={e=>e.stopPropagation()} onChange={()=>toggle([t.id])} disabled={busy}/>;}
+  function check(t){return <input type="checkbox" aria-label={'Select '+t.name} checked={selected.includes(t.id)} onClick={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()} onChange={()=>toggle([t.id])} disabled={busy}/>;}
   function source(t){const p=workIndex.get(t.id);return p?.karbonWorkKey?'Karbon':t.source_template_name||p?.name||'ClockBook';}
-  const editorCanStart=!!editor&&!!onStartTask&&editor.day===today;
-  const editorDirty=!!editor&&(parseClock(editor.time)!==(hasPlannedStart(editor.task)?editor.task.planned_start_minute:null)||(editor.minutes===''?null:Number(editor.minutes))!==(estimate(editor.task)||null)||(canSetReminder&&editor.remind!==(editor.task.planned_reminder_enabled===true)));
+  function focusProps(t,day){
+    return {onClick:()=>{if(!busy&&day>=today)onFocusTask(t.id);},onDoubleClick:()=>openEditor(t,day)};
+  }
+  function editKey(e,t,day){if(e.key==='Enter'){e.preventDefault();if(!busy&&day>=today){onFocusTask(t.id);openEditor(t,day);}}}
+  const editorConflict=!!editor&&meetingConflict(calendarEvents[editor.day],parseClock(editor.time),durationFromParts(editor.duration));
   const editorModal=editor&&<div className="cb-overlay ww-slot-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setEditor(null);}}>
     <div className="cb-modal ww-slot-editor" role="dialog" aria-modal="true" aria-labelledby="ww-slot-title">
       <div className="cb-modal-head"><div><div className="cb-modal-title" id="ww-slot-title">Planned task</div><div className="ww-planned-date-label">{labelDate(editor.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div></div><button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setEditor(null)} aria-label="Close">×</button></div>
       <form onSubmit={saveEditor}><div className="cb-modal-body"><div className="ww-slot-editor-task"><strong>{editor.task.client_name}</strong><div>{editor.task.name}</div><small>{editor.task.role} · {editor.task.task_type}</small></div>
-        <div className="ww-slot-fields"><div className="cb-field"><label className="cb-label" htmlFor="ww-planned-time">Start time (optional)</label><input id="ww-planned-time" className="cb-input" type="time" value={editor.time} onChange={e=>setEditor(v=>({...v,time:e.target.value,remind:e.target.value?v.remind:false,error:''}))}/></div><div className="cb-field"><label className="cb-label" htmlFor="ww-duration">Estimate (minutes)</label><input id="ww-duration" className="cb-input" type="number" min="1" max="1440" step="1" placeholder="Optional" value={editor.minutes} onChange={e=>setEditor(v=>({...v,minutes:e.target.value,error:''}))}/></div></div>
+        <div className="ww-slot-fields"><div className="cb-field"><label className="cb-label" htmlFor="ww-planned-time">Start time (optional)</label><input id="ww-planned-time" className="cb-input" type="time" value={editor.time} onChange={e=>setEditor(v=>({...v,time:e.target.value,remind:e.target.value?v.remind:false,error:''}))}/></div><PlannerDurationFields id="ww-duration" value={editor.duration} onChange={duration=>setEditor(v=>({...v,duration,error:''}))} disabled={busy}/></div>
         {canSetReminder&&<label className="ww-remind-option"><input type="checkbox" checked={editor.remind&&parseClock(editor.time)!==null} disabled={parseClock(editor.time)===null||busy} onChange={e=>setEditor(v=>({...v,remind:e.target.checked,error:''}))}/><span><strong>Remind me at the scheduled start time</strong><small>{parseClock(editor.time)===null?'Choose a start time to enable a reminder.':'Uses your existing ClockBook notification settings.'}</small></span></label>}
-        <div className="cb-hint">{editorCanStart?(editorDirty?'Save changes before starting this task.':'Start whenever you are ready. Planned time is not recorded time.'):editor.day>today?'Move the task to today to start it earlier.':'Planned time is separate from recorded time.'}</div>{editor.error&&<div role="alert" className="cb-error">{editor.error}</div>}
-      </div><div className="cb-modal-foot"><button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className={'cb-btn '+(!editorCanStart||editorDirty?'cb-btn-primary':'')} type="submit" disabled={busy}>Save changes</button>{editorCanStart&&<button type="button" className="cb-btn cb-btn-primary" disabled={busy||editorDirty} onClick={()=>{const task=editor.task;setEditor(null);onStartTask(task);}}><Play size={14}/> Start task</button>}</div></form>
+        {editorConflict&&<div className="ww-calendar-conflict"><AlertCircle size={15}/> This time overlaps a Google Calendar event.</div>}<div className="cb-hint">Planned time is separate from recorded time.</div>{editor.error&&<div role="alert" className="cb-error">{editor.error}</div>}
+      </div><div className="cb-modal-foot"><button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className="cb-btn cb-btn-primary" type="submit" disabled={busy}>Save changes</button></div></form>
     </div></div>;
   return <><div className="ww-time-calendar" aria-label="Weekly planning calendar">
     <div ref={calendar} className="ww-time-scroll"><div className="ww-time-grid" style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
       <div className="ww-time-head ww-time-axis-head">Time</div>
-      {days.map(day=>{const rows=columns[day]||[];return <div key={'h'+day} className={'ww-time-head '+(day===ownToday?'ww-time-today':'')}><div className="ww-time-day-title"><strong>{labelDate(day,{weekday:'long'})}</strong></div><small>{labelDate(day,{day:'numeric',month:'short'})}{day===today?' · Today':''}</small><div className="ww-time-total">{day<today?'Past day':estimateLabel(plannedMinutes(rows))+' estimated'} <span>· {rows.length} task{rows.length===1?'':'s'}</span></div></div>})}
+      {days.map(day=>{
+        const totals=dailySummary?.[day],recorded=totals?.recorded_seconds,planned=totals?.estimated_minutes;
+        const status=summaryError?'Recorded hours may be out of date':summaryLoading?'Loading recorded hours':'Recorded time attributed to the employee’s local work date';
+        return <div key={'h'+day} className={'ww-time-head '+(day===ownToday?'ww-time-today':'')} title={status}>
+          <div className="ww-time-day-title"><strong>{labelDate(day,{weekday:'long'})}</strong><small>{labelDate(day,{day:'numeric',month:'short'})}{day===today?' · Today':''}</small></div>
+          <div className="ww-time-recorded">{summaryLoading?<span className="cb-skeleton-bar ww-time-summary-skeleton"/>:<strong>{recordedLabel(recorded)}</strong>}<small>recorded{summaryError?(dailySummary?' · stale':' · unavailable'):''}</small></div>
+          <div className="ww-time-estimated"><small>{Number.isFinite(planned)?estimateLabel(planned)+' planned':'— planned'}</small><div className="ww-time-progress" aria-label={planned>0?'Recorded versus planned estimate':'No scheduled estimate'}><span style={{width:planned>0&&Number.isFinite(recorded)?Math.min(100,recorded/(planned*60)*100)+'%':'0%'}}/></div></div>
+        </div>;
+      })}
       <div className="ww-time-no-label">No time</div>
-      {days.map(day=>{const rows=(columns[day]||[]).filter(t=>!hasPlannedStart(t));return <div key={'u'+day} data-mcp-day={day+':none'} className={'ww-time-untimed '+(target===day+':none'?'ww-time-target':'')} {...dayDrop(day)}>{groupingReady?rows.map(t=><div key={t.id} className={'ww-time-mini ww-kind-'+taskColour(t)+(selected.includes(t.id)?' ww-time-selected':'')} {...taskProps(t,day)}>{check(t)}<button type="button" title={t.client_name+' · '+t.name} onClick={()=>openEditor(t,day)} disabled={busy||day<today}><strong>{t.client_name}</strong><span>{t.name}</span></button></div>):rows.length>0?<div className="cb-skeleton-bar" style={{margin:5,height:18,width:'80%'}}/>:null}{day>=today&&onNewTask&&<button type="button" className="ww-time-add-day" disabled={busy} onClick={()=>onNewTask(day,null)} aria-label={'Create date-only task for '+day}><Plus size={12}/><span>Add task</span></button>}</div>})}
+      {days.map(day=>{const rows=(columns[day]||[]).filter(t=>!hasPlannedStart(t));return <div key={'u'+day} data-mcp-day={day+':none'} className={'ww-time-untimed '+(target===day+':none'?'ww-time-target':'')} {...dayDrop(day)}>{(calendarEvents[day]||[]).filter(e=>e.all_day).map(e=><div key={'cal:'+e.id} className="ww-time-calendar-all-day" title={e.title+' · All day (Google Calendar)'}><CalendarDays size={13}/><span>{e.title}</span></div>)}{groupingReady?rows.map(t=><div key={t.id} className={'ww-time-mini ww-kind-'+taskColour(t)+(selected.includes(t.id)?' ww-time-selected':'')+(focusedTaskId===t.id?' ww-time-focused':'')} {...taskProps(t,day)} {...focusProps(t,day)}>{check(t)}<button type="button" aria-pressed={focusedTaskId===t.id} title={t.client_name+' · '+t.name+' · Double-click to edit'} onKeyDown={e=>editKey(e,t,day)} disabled={busy||day<today}><strong>{t.client_name}</strong><span>{t.name}</span></button></div>):rows.length>0?<div className="cb-skeleton-bar" style={{margin:5,height:18,width:'80%'}}/>:null}{day>=today&&onNewTask&&<button type="button" className="ww-time-add-day" disabled={busy} onClick={()=>onNewTask(day,null)} aria-label={'Create date-only task for '+day}><Plus size={12}/><span>Add task</span></button>}</div>})}
       <div className="ww-time-axis">{hours.map(h=><span key={h} style={{top:px(h-start)}}>{clockLabel(h)}</span>)}</div>
-      {days.map(day=>{const rows=columns[day]||[],past=day<today;const timed=layoutSlots(rows);return <div key={'b'+day} className={'ww-time-day '+(past?'ww-time-past':'')} data-date={day} onDragOver={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(day+':'+minute);}} onDrop={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);dayDrop(day,minute).onDrop(e);}}>
+      {days.map(day=>{const rows=columns[day]||[],past=day<today;const timed=layoutSlots([...rows,...busyRows(day)]);return <div key={'b'+day} className={'ww-time-day '+(past?'ww-time-past':'')} data-date={day} onDragOver={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(day+':'+minute);}} onDrop={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);dayDrop(day,minute).onDrop(e);}}>
         {slots.map((minute,i)=><button type="button" key={minute} data-mcp-day={day+':'+minute} className={'ww-time-slot '+(i%2===1?'ww-time-hour':'')+(target===day+':'+minute?' ww-time-target':'')} style={{top:px(minute-start),height:px(Math.min(30,end-minute))}} disabled={past||busy} onClick={()=>onNewTask?.(day,minute)} {...dayDrop(day,minute)} aria-label={'Create task '+day+' at '+clockLabel(minute)}><span><Plus size={12}/> Add task</span></button>)}
         {past&&<div className="ww-time-locked"><Lock size={13}/> Past day</div>}
-        {!groupingReady&&timed.map(({task,start:at,end:finish,column,columns:count})=><div key={'loading:'+task.id} role="status" aria-label="Loading planned work" className="ww-time-card ww-kind-other" style={{top:px(at-start)+2,height:Math.max(16,px(finish-at)-3),left:'calc('+100*column/count+'% + 2px)',width:'calc('+100/count+'% - 4px)'}}><div className="cb-skeleton-bar" style={{height:10,width:'75%'}}/></div>)}
-        {groupingReady&&timed.map(({task:t,start:at,end:finish,column,columns:count})=>{const duration=resize?.id===t.id?resize.minutes:estimate(t);const blockEnd=resize?.id===t.id?at+resize.minutes:finish;const compact=blockEnd-at<=60;const late=dueFor(t)&&dueFor(t)<day;return <div key={t.id} className={'ww-time-card ww-kind-'+taskColour(t)+(compact?' ww-time-compact':'')+(blockEnd-at<=30?' ww-time-short':'')+(selected.includes(t.id)?' ww-time-selected':'')} data-task={t.id} style={{top:px(at-start)+2,height:Math.max(16,px(blockEnd-at)-3),left:'calc('+100*column/count+'% + 2px)',width:'calc('+100/count+'% - 4px)'}} {...taskProps(t,day)}>
-          <div className="ww-time-card-head">{check(t)}<span title={t.client_name}>{t.client_name}</span>{t.planned_reminder_enabled&&<Bell size={11} aria-label="Reminder enabled"/>}<GripVertical size={12}/></div><button type="button" className="ww-time-card-open" disabled={busy||past} onClick={()=>openEditor(t,day)} title={t.client_name+' · '+t.name+' · '+(t.task_type||'Other')+' · '+clockLabel(at)+(duration?' – '+clockLabel(at+duration):' (no estimate)')}><strong>{t.name}</strong><small>{clockLabel(at)}{duration?'–'+clockLabel(at+duration):' · No estimate'}</small><small className="ww-time-source">{source(t)}{late?' · Planned late':''}</small></button>
-          {!past&&!busy&&<div role="presentation" className="ww-time-resize" title="Drag to change the estimate; or click the task to edit" onPointerDown={e=>resizeStart(e,t,day)} onDragStart={e=>e.preventDefault()}/>}
+        {timed.filter(({task})=>task.calendarEvent).map(({task,start:at,end:finish,column,columns:count})=><div key={task.id} className="ww-time-calendar-event" aria-label={'Google Calendar busy: '+task.calendarEvent.title+' '+clockLabel(at)+'–'+clockLabel(finish)} style={{top:px(at-start)+1,height:Math.max(14,px(finish-at)-2),left:'calc('+100*column/count+'% + 2px)',width:'calc('+100/count+'% - 4px)'}}><strong><CalendarClock size={12}/> {task.calendarEvent.title}</strong><small>{clockLabel(at)}–{clockLabel(finish)}</small></div>)}
+        {day===today&&Number.isInteger(localMinute)&&localMinute>=start&&localMinute<end&&<div className="ww-time-now" style={{top:px(localMinute-start)}}><span>{clockLabel(localMinute)}</span></div>}
+        {!groupingReady&&timed.filter(({task})=>!task.calendarEvent).map(({task,start:at,end:finish,column,columns:count})=><div key={'loading:'+task.id} role="status" aria-label="Loading planned work" className="ww-time-card ww-kind-other" style={{top:px(at-start)+2,height:Math.max(16,px(finish-at)-3),left:'calc('+100*column/count+'% + 2px)',width:'calc('+100/count+'% - 4px)'}}><div className="cb-skeleton-bar" style={{height:10,width:'75%'}}/></div>)}
+        {groupingReady&&timed.filter(({task})=>!task.calendarEvent).map(({task:t,start:at,end:finish,column,columns:count})=>{const duration=resize?.id===t.id?resize.minutes:estimate(t);const blockEnd=resize?.id===t.id?at+resize.minutes:finish;const compact=blockEnd-at<=60;const late=dueFor(t)&&dueFor(t)<day;const conflict=meetingConflict(calendarEvents[day],at,duration);return <div key={t.id} className={'ww-time-card ww-kind-'+taskColour(t)+(compact?' ww-time-compact':'')+(blockEnd-at<=30?' ww-time-short':'')+(selected.includes(t.id)?' ww-time-selected':'')+(focusedTaskId===t.id?' ww-time-focused':'')+(conflict?' ww-time-conflicting':'')} data-task={t.id} style={{top:px(at-start)+2,height:Math.max(16,px(blockEnd-at)-3),left:'calc('+100*column/count+'% + 2px)',width:'calc('+100/count+'% - 4px)'}} {...taskProps(t,day)} {...focusProps(t,day)}>
+          <div className="ww-time-card-head">{check(t)}<span title={t.client_name}>{t.client_name}</span>{t.planned_reminder_enabled&&<Bell size={11} aria-label="Reminder enabled"/>}{conflict&&<AlertCircle size={11} aria-label="Calendar overlap"/>}<GripVertical size={12}/></div><button type="button" className="ww-time-card-open" disabled={busy||past} aria-pressed={focusedTaskId===t.id} onKeyDown={e=>editKey(e,t,day)} title={t.client_name+' · '+t.name+' · '+(t.task_type||'Other')+' · '+clockLabel(at)+(duration?' – '+clockLabel(at+duration):' (no estimate)')+(conflict?' · Google Calendar overlap':'')+' · Double-click to edit'}><strong>{t.name}</strong><small>{clockLabel(at)}{duration?'–'+clockLabel(at+duration):' · No estimate'}</small><small className="ww-time-source">{source(t)}{late?' · Planned late':''}</small></button>
+          {!past&&!busy&&<div role="presentation" className="ww-time-resize" title="Drag to change the estimate; or double-click the task to edit" onPointerDown={e=>resizeStart(e,t,day)} onClick={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()} onDragStart={e=>e.preventDefault()}/>}
         </div>})}
       </div>})}
     </div></div>
-    <div className="ww-time-legend">{TASK_COLOURS.map(([k,title])=><span key={k} className={'ww-kind-'+k}><i/>{title}</span>)}</div>
+    <div className="ww-time-legend">{TASK_COLOURS.map(([k,title])=><span key={k} className={'ww-kind-'+k}><i/>{title}</span>)}<span className="ww-time-calendar-status"><CalendarClock size={12}/>{calendarStatus==='ready'?'Google Calendar busy':calendarStatus==='loading'?'Loading calendar…':calendarStatus==='error'?'Calendar unavailable; shown times may be out of date':calendarStatus==='own-only'?'Calendar only shown for My work':'Google Calendar not connected'}</span></div>
   </div>{editorModal}</>;
 }
