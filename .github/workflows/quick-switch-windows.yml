@@ -1,6 +1,12 @@
 name: Build ClockBook Quick Switch Windows installer
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'frontend/public/favicon.ico'
+      - '.github/workflows/quick-switch-windows.yml'
 permissions:
   contents: read
 jobs:
@@ -15,20 +21,44 @@ jobs:
         run: node --test frontend/test/quick-switch.test.mjs
       - name: Test loopback pairing and origin restrictions
         run: dotnet run --project desktop/BridgeChecks/BridgeChecks.csproj
-      - name: Publish Windows companion
-        run: dotnet publish desktop/ClockBookQuickSwitch/ClockBookQuickSwitch.csproj -c Release -r win-x64 --self-contained true -o desktop/publish
-      - name: Build per-user installer
+      - name: Test signed update manifest validation
+        run: dotnet run --project desktop/UpdateChecks/UpdateChecks.csproj
+      - name: Build per-user installer (sign only when enabled on main)
         shell: pwsh
-        run: |
-          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $compiler)) {
-            choco install innosetup --yes --no-progress
-          }
-          & $compiler desktop/installer/ClockBookQuickSwitch.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-FileHash desktop/out/ClockBookQuickSwitchSetup.exe -Algorithm SHA256 | Format-List | Out-File desktop/out/SHA256.txt
+        env:
+          PUBLISH_SIGNED: ${{ github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1' && '1' || '0' }}
+          SIGNING_PFX: ${{ github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1' && secrets.CLOCKBOOK_QUICK_SWITCH_SIGNING_PFX_BASE64 || '' }}
+          SIGNING_PASSWORD: ${{ github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1' && secrets.CLOCKBOOK_QUICK_SWITCH_SIGNING_PFX_PASSWORD || '' }}
+          UPDATE_PUBLIC_KEY: ${{ vars.CLOCKBOOK_QUICK_SWITCH_UPDATE_PUBLIC_KEY }}
+        run: ./desktop/installer/build-release.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: ClockBookQuickSwitch-Windows-x64
           path: desktop/out/*
           if-no-files-found: error
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClockBookQuickSwitch-Windows-x64
+          path: release
+      - name: Publish verified desktop release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "1.1.$env:GITHUB_RUN_NUMBER"
+          $tag = "quick-switch-v$version"
+          if (!(Test-Path release/quick-switch-update.json)) { throw "Missing signed manifest" }
+          $sig = Get-AuthenticodeSignature release/ClockBookQuickSwitchSetup.exe
+          if ($sig.Status -ne "Valid") { throw "Installer signature invalid" }
+          gh release create $tag release/ClockBookQuickSwitchSetup.exe release/quick-switch-update.json release/SHA256.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "ClockBook Quick Switch $version" --notes "Verified Windows companion update." --draft
+          if ($LASTEXITCODE -ne 0) { throw "Release creation failed; existing releases are never overwritten" }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --draft=false
+          if ($LASTEXITCODE -ne 0) { throw "Release is not published" }
