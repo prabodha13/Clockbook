@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI, Depends, HTTPException, Header, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse, JSONResponse
+import quick_switch_updates
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import inspect, text, or_, func
@@ -11907,11 +11908,24 @@ import mcp_write_browser
 mcp_write_browser.register(app, sys.modules[__name__])
 
 @app.api_route("/api/quick-switch/installer", methods=["GET", "HEAD"], include_in_schema=False)
-def quick_switch_installer():
+def quick_switch_installer(request: Request, version: str | None = None):
+    if os.environ.get("CLOCKBOOK_QUICK_SWITCH_DISABLED") == "1":
+        raise HTTPException(404, "Installer not published")
+    if quick_switch_updates.configured():
+        return quick_switch_updates.installer_response(version, request.method == "HEAD")
+    if version is not None:
+        raise HTTPException(404, "Desktop release unavailable")
     path = os.path.join("dist", "quick-switch", "ClockBookQuickSwitchSetup.exe")
     if os.environ.get("CLOCKBOOK_QUICK_SWITCH_DISABLED") == "1" or not os.path.isfile(path):
         raise HTTPException(404, "Installer not published")
     return FileResponse(path, filename="ClockBookQuickSwitchSetup.exe", media_type="application/octet-stream")
+
+
+@app.get("/api/quick-switch/update", include_in_schema=False)
+def quick_switch_update_manifest():
+    if os.environ.get("CLOCKBOOK_QUICK_SWITCH_DISABLED") == "1" or not quick_switch_updates.configured():
+        raise HTTPException(404, "Desktop updates unavailable")
+    return quick_switch_updates.manifest_response()
 
 
 if os.path.isdir("dist"):
