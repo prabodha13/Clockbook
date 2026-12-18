@@ -180,3 +180,12 @@ assert.match(app,/<PlannerEstimatedEnd start=\{parseClock\(plannedTime\)\} durat
 assert.match(css,/\.ww-time-short \.ww-time-card-head \.ww-time-range\{display:inline-block\}/);
 assert.match(css,/\.ww-drag-preview\{[^}]*pointer-events:none/);
 console.log('PASS: accurate planned range/end labels, no-estimate and date-only group previews, compact-card time visibility and read-only computed end');
+
+assert.match(calendar,/async function returnEditorToAvailable\(\)/);
+assert.match(calendar,/queuedTasks\.find\(t=>t\.id===editor\.task\.id\)/);
+assert.match(calendar,/onMove\(\[task\.id\],'available'\)/);
+assert.match(calendar,/!editor\.fromAvailable&&<button[^>]*ww-return-available[^>]*onClick=\{returnEditorToAvailable\}>Move to Available work/);
+assert.match(weekSource,/const canDropLane=.*ids\.every\(id=>own\.some\(t=>t\.id===id\)\)/);
+assert.match(weekSource,/dragOver===AVAILABLE\?"Drop to Available work":"Available work"/);
+assert.match(weekSource,/if\(day===AVAILABLE\)setFocusedTaskId/);
+console.log('PASS: explicit queued-only return action, shared drop guard, and collapsed sidebar return feedback');
