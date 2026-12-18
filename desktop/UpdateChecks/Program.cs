@@ -21,3 +21,14 @@ Check(UpdateManifest.Verify(Envelope("1.1.2",size:UpdateManifest.MaxBytes+1),key
 Check(UpdateManifest.Verify(Envelope("1.1.2",hash:"bad"),key,installed)==null,"reject invalid hash");
 Check(UpdateManifest.Verify(Envelope("1.1.2.4"),key,installed)==null,"reject nonstandard version");
 Check(UpdateManifest.Verify(new byte[8193],key,installed)==null,"reject oversized manifest");
+
+var target = new TaskRow("a","Client","Task","paused",10,false,"");
+var running = new TaskRow("b","Client","Other","running",20,false,"");
+var intent = new RefreshIntent(target,running,false);
+Check(intent.Matches(target,running with {elapsed=25}),"background refresh accepts unchanged chosen action");
+Check(!intent.Matches(target with {status="running"},running),"reject changed action");
+Check(!intent.Matches(target with {blocked=true},running),"reject newly blocked action");
+Check(!intent.Matches(target with {id="c"},running),"reject changed selection");
+Check(!intent.Matches(target,running with {id="c"}),"reject changed running task");
+Check(!intent.Matches(target,null),"reject ended running task");
+Check(!intent.Matches(null,running),"reject removed task");

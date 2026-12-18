@@ -59,9 +59,24 @@ using (var client=await Open(origin))
     byte[] buffer=new byte[256];
     var received=await client.ReceiveAsync(buffer.AsMemory(),new CancellationTokenSource(3_000).Token);
     Require(Encoding.UTF8.GetString(buffer,0,received.Count).Contains("\"type\":\"test\""),"browser receives message");
+    bridge.SetLocked(true);
+    Require(bridge.Connected,"normal lock retains already paired socket");
+    Require(!await bridge.Send(new {v=1,type="act"}),"no task actions sent during lock");
+    Require(await bridge.ClearSnapshot(),"snapshot clear can be sent during lock");
+    received=await client.ReceiveAsync(buffer.AsMemory(),new CancellationTokenSource(3_000).Token);
+    Require(Encoding.UTF8.GetString(buffer,0,received.Count).Contains("\"type\":\"clear\""),"browser receives snapshot clear during lock");
+    bridge.SetLocked(false);
+    Require(await bridge.Send(new {v=1,type="read"}),"unlock allows fresh read on same connection");
+    received=await client.ReceiveAsync(buffer.AsMemory(),new CancellationTokenSource(3_000).Token);
+    Require(Encoding.UTF8.GetString(buffer,0,received.Count).Contains("\"type\":\"read\""),"browser receives fresh read after unlock");
     client.Abort();
 }
 await WaitDisconnected(bridge);
 Require(!bridge.Connected,"browser socket close disconnects companion");
 Require(await Rejected(async () => {using var client=await Open(origin);await Pair(client,code);}),"used code cannot reconnect");
+string unused = bridge.NewCode();
+bridge.SetLocked(true);
+Require(await Rejected(async () => {using var client=await Open(origin);}),"new pairing blocked while locked");
+bridge.SetLocked(false);
+Require(await Rejected(async () => {using var client=await Open(origin);await Pair(client,unused);}),"unused pre-lock pairing code revoked");
 Console.WriteLine("Bridge checks passed.");

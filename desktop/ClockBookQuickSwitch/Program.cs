@@ -18,11 +18,6 @@ internal static class Program
     }
 }
 
-internal sealed record TaskRow(string id, string client, string name, string status, long elapsed, bool blocked, string reason)
-{
-    public string Action => blocked ? "Open ClockBook" : status == "running" ? "Pause" : status == "paused" ? "Resume" : "Start";
-    public override string ToString() => $"{name} | {client} • {Action}";
-}
 internal sealed record Preferences(int X = -1, int Y = -1, uint Modifiers = 3, int Key = 32, int Width = 520, int Height = 590);
 
 internal sealed class Companion : Form
@@ -44,7 +39,7 @@ internal sealed class Companion : Form
     readonly ListBox results = new() { Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.White, ForeColor = Ink, Font = new Font("Segoe UI", 10), Margin = System.Windows.Forms.Padding.Empty };
     readonly Label message = new() { Dock = DockStyle.Fill, ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Margin = System.Windows.Forms.Padding.Empty };
     readonly Button action = new() { Text = "Select a task", Dock = DockStyle.Fill, Enabled = false };
-    readonly Label help = new() { Text = "↑ ↓  Navigate     Enter  Confirm     Esc  Close", Dock = DockStyle.Fill, ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft, Margin = System.Windows.Forms.Padding.Empty };
+    readonly Label help = new() { Text = "↑ ↓  Navigate     Enter  Confirm     Esc  Hide", Dock = DockStyle.Fill, ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft, Margin = System.Windows.Forms.Padding.Empty };
     readonly Font rowDetailFont = new("Segoe UI", 9);
     string serviceMessage = "";
     int uiDpi = 96;
@@ -55,11 +50,13 @@ internal sealed class Companion : Form
     readonly string prefPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClockBookQuickSwitch", "preferences.json");
     Preferences prefs;
     TaskRow? running;
-    DateTime snapshotAt, deadline, lastRead;
+    DateTime snapshotAt, deadline, lastRead, confirmedUntil;
+    RefreshIntent? queued;
+    bool awaitingRefresh, hideRegistered, sessionLocked, awaitingQuery, updatingRows;
     string? pending, previousTaskId;
     bool pendingAction, dirty, registered, bridgeReady, exited, startup = true;
     IntPtr previousWindow;
-    const int HotkeyId = 77;
+    const int HotkeyId = 77, HideHotkeyId = 78;
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -88,13 +85,14 @@ internal sealed class Companion : Form
         Controls.Add(layout);
         search.AccessibleName = "Search client or task"; results.AccessibleName = "Eligible tasks";
         search.TabIndex=0; results.TabIndex=1; action.TabIndex=2; currently.TabIndex=3; pause.TabIndex=0; title.TabIndex=4;
-        results.DrawItem += DrawRow; results.SelectedIndexChanged += (_, _) => UpdateButtons();
+        results.DrawItem += DrawRow; results.SelectedIndexChanged += (_, _) => { if (!updatingRows) UpdateButtons(); };
         results.DoubleClick += (_, _) => Act(results.SelectedItem as TaskRow);
-        action.Click += (_, _) => Act(results.SelectedItem as TaskRow); pause.Click += (_, _) => Act(running);
-        search.TextChanged += (_, _) => { dirty = true; UpdateButtons(); };
+        action.Click += (_, _) => Act(results.SelectedItem as TaskRow); pause.Click += (_, _) => Act(running,true);
+        search.TextChanged += (_, _) => { dirty = true; awaitingQuery = true; queued = null; UpdateButtons(); };
         var menu = new ContextMenuStrip();
         menu.Items.Add("Pair browser", null, (_, _) => Pair());
         menu.Items.Add("Quick Switch", null, (_, _) => ShowWindow());
+        var hideItem = menu.Items.Add("Hide Quick Switch", null, (_, _) => HideWindow());
         menu.Items.Add("Change shortcut", null, (_, _) => Configure());
         menu.Items.Add("Disconnect", null, (_, _) => bridge.Disconnect());
         menu.Items.Add("Check for updates", null, (_, _) => { nextUpdate = DateTime.UtcNow; CheckUpdate(true); });
@@ -102,7 +100,7 @@ internal sealed class Companion : Form
         tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "ClockBook Quick Switch", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => ShowWindow();
         bridge.Message += raw => Ui(() => Receive(raw));
-        bridge.Disconnected += () => Ui(() => { bool uncertain = pendingAction; Clear(); if (Visible && !message.Text.StartsWith("Timer update not confirmed", StringComparison.Ordinal)) SetMessage(uncertain ? "Timer update not confirmed. Check ClockBook before retrying." : "Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray."); });
+        bridge.Disconnected += () => Ui(() => { bool uncertain = pendingAction, confirmed = awaitingRefresh; Clear(); if (Visible && !message.Text.StartsWith("Timer update", StringComparison.Ordinal)) SetMessage(confirmed ? "Timer update confirmed. Current timer unavailable; check ClockBook." : uncertain ? "Timer update not confirmed. Check ClockBook before retrying." : "Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray."); });
         SystemEvents.SessionSwitch += SessionChanged;
         SystemEvents.PowerModeChanged += PowerChanged;
         timer.Tick += (_, _) => Tick(); timer.Start();
@@ -111,6 +109,11 @@ internal sealed class Companion : Form
         DpiChanged += (_, e) => { if (!IsDisposed) BeginInvoke(() => ApplyDpiLayout(e.DeviceDpiNew, Screen.FromHandle(Handle).WorkingArea)); };
         registered = RegisterHotKey(Handle, HotkeyId, prefs.Modifiers | 0x4000, (uint)prefs.Key);
         if (!registered) tray.ShowBalloonTip(5000, "ClockBook Quick Switch", "Shortcut unavailable. Choose another shortcut from the tray.", ToolTipIcon.Warning);
+        hideRegistered = RegisterHotKey(Handle, HideHotkeyId, 3 | 0x4000, (uint)Keys.X);
+        if (hideRegistered) {
+            hideItem.Text = "Hide Quick Switch (Ctrl + Alt + X)";
+            help.Text = "↑ ↓  Navigate     Enter  Confirm     Ctrl+Alt+X  Hide";
+        }
         StartBridge();
     }
     static void StyleButton(Button button, bool primary)
@@ -174,9 +177,39 @@ internal sealed class Companion : Form
         catch { Ui(() => tray.ShowBalloonTip(5000,"ClockBook Quick Switch","Local connection unavailable. Close other companion instances.",ToolTipIcon.Warning)); }
     }
     void Ui(Action work) { if (!IsDisposed && IsHandleCreated) try { BeginInvoke(work); } catch (InvalidOperationException) {} }
-    void SessionChanged(object? s, SessionSwitchEventArgs e) { if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.SessionLogoff) Ui(() => { bridge.Disconnect(); HideWindow(true); }); }
+    void SessionChanged(object? s, SessionSwitchEventArgs e)
+    {
+        if (e.Reason == SessionSwitchReason.SessionLock)
+        {
+            bridge.SetLocked(true);
+            Ui(() =>
+            {
+                sessionLocked = true;
+                bool uncertain = pendingAction;
+                if (uncertain) bridge.Disconnect();
+                if (Visible) HideWindow(true);
+                else { Clear(); _ = bridge.ClearSnapshot(); }
+                foreach (Form dialog in Application.OpenForms.Cast<Form>().Where(f=>f!=this).ToArray()) dialog.Close();
+            });
+        }
+        else if (e.Reason == SessionSwitchReason.SessionUnlock)
+            Ui(() => { bridge.SetLocked(false); sessionLocked = false; });
+        else if (e.Reason == SessionSwitchReason.SessionLogoff)
+        {
+            bridge.SetLocked(true);
+            Ui(() => { sessionLocked = true; bridge.Disconnect(); HideWindow(true); });
+        }
+    }
     void PowerChanged(object? s, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) Ui(() => { bridge.Disconnect(); HideWindow(true); }); }
-    protected override void WndProc(ref Message m) { if (m.Msg == 0x0312 && m.WParam.ToInt32() == HotkeyId) { if (Visible) HideWindow(); else ShowWindow(); } base.WndProc(ref m); }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0312 && !dialogOpen)
+        {
+            if (m.WParam.ToInt32() == HotkeyId) { if (Visible) HideWindow(); else ShowWindow(); }
+            else if (m.WParam.ToInt32() == HideHotkeyId && Visible) HideWindow();
+        }
+        base.WndProc(ref m);
+    }
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
         if (key == Keys.Escape) { HideWindow(); return true; }
@@ -190,6 +223,7 @@ internal sealed class Companion : Form
     }
     void ShowWindow()
     {
+        if (sessionLocked) return;
         if (Visible) { Activate(); return; }
         previousWindow = GetForegroundWindow();
         Clear(); search.Text = "";
@@ -205,7 +239,7 @@ internal sealed class Companion : Form
     {
         if (pendingAction && !force) { SetMessage("Waiting for ClockBook to confirm the timer update…"); return; }
         if (!Visible) return;
-        Save(); Hide(); search.Text = ""; Clear(); _ = bridge.Send(new {v=1,type="clear",id=Guid.NewGuid().ToString("N")});
+        Save(); Hide(); search.Text = ""; Clear(); _ = bridge.ClearSnapshot();
         if (!force && previousWindow != IntPtr.Zero && IsWindow(previousWindow)) SetForegroundWindow(previousWindow);
     }
     Form NewDialog(string titleText, int width, int height)
@@ -250,9 +284,12 @@ internal sealed class Companion : Form
     }
     void Pair()
     {
+        if (sessionLocked) return;
         if (!bridgeReady) { MessageBox.Show("The local companion connection is unavailable."); return; }
         HideWindow(true);
-        string code = bridge.NewCode(); pairingUntil = DateTime.UtcNow.AddMinutes(2);
+        string code;
+        try { code = bridge.NewCode(); } catch (InvalidOperationException) { return; }
+        pairingUntil = DateTime.UtcNow.AddMinutes(2);
         using var dialog = NewDialog("Connect to ClockBook",460,250);
         var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
         panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
@@ -305,60 +342,134 @@ internal sealed class Companion : Form
     void UpdateSelectionMessage()
     {
         bool normal = serviceMessage == "Search results" || serviceMessage == "Recent tasks and work planned for today";
-        message.Text = normal && results.SelectedItem is TaskRow {blocked:true} row ? row.reason : serviceMessage;
+        string next = normal && results.SelectedItem is TaskRow {blocked:true} row ? row.reason :
+            normal && DateTime.UtcNow < confirmedUntil ? "Timer updated. Current timer shown above." : serviceMessage;
+        if (message.Text != next) message.Text = next;
     }
-    void Clear() { pending = null; pendingAction = false; running = null; previousTaskId = null; results.Items.Clear(); tracking.Text = "No timer available"; dirty = false; UpdateButtons(); }
-    void UpdateButtons() { bool available = !pendingAction && pending == null && !dirty && bridge.Connected && (DateTime.UtcNow-snapshotAt).TotalSeconds < 9; pause.Enabled = available && running != null; action.Enabled = available && results.SelectedItem is TaskRow row && !row.blocked; pause.Visible = running != null;
-        pause.BackColor = pause.Enabled ? Color.White : Soft;
-        action.BackColor = action.Enabled ? Green : Line; action.ForeColor = action.Enabled ? Color.White : Muted;
-        action.Text = results.SelectedItem is TaskRow t ? (t.blocked ? "Action unavailable" : t.Action) : "Select a task";
-        UpdateSelectionMessage(); }
+    void Clear()
+    {
+        pending = null; pendingAction = false; queued = null; awaitingRefresh = false; awaitingQuery = false;
+        snapshotAt = default; confirmedUntil = default;
+        running = null; previousTaskId = null; results.Items.Clear(); tracking.Text = "No timer available"; dirty = false; UpdateButtons();
+    }
+    // A passive read must not change the appearance of the action buttons.
+    // Actual writes, outdated searches and expired snapshots are still blocked.
+    bool CanChoose => !sessionLocked && !pendingAction && queued == null && !awaitingRefresh && !awaitingQuery && !dirty &&
+        bridge.Connected && (DateTime.UtcNow-snapshotAt).TotalSeconds < 9;
+    void UpdateButtons()
+    {
+        bool available = CanChoose;
+        bool canPause = available && running != null;
+        bool canAct = available && results.SelectedItem is TaskRow {blocked:false};
+        if (pause.Enabled != canPause) pause.Enabled = canPause;
+        if (action.Enabled != canAct) action.Enabled = canAct;
+        if (pause.Visible != (running != null)) pause.Visible = running != null;
+        Color pauseColor = canPause ? Color.White : Soft, actionColor = canAct ? Green : Line, textColor = canAct ? Color.White : Muted;
+        if (pause.BackColor != pauseColor) pause.BackColor = pauseColor;
+        if (action.BackColor != actionColor) action.BackColor = actionColor;
+        if (action.ForeColor != textColor) action.ForeColor = textColor;
+        string label = results.SelectedItem is TaskRow t ? (t.blocked ? "Action unavailable" : t.Action) : "Select a task";
+        if (action.Text != label) action.Text = label;
+        UpdateSelectionMessage();
+    }
     async void RequestRead(bool refresh)
     {
-        if (!Visible || pending != null || !bridge.Connected) return;
-        dirty = false; pending = Guid.NewGuid().ToString("N"); pendingAction = false; deadline = DateTime.UtcNow.AddSeconds(9); lastRead = DateTime.UtcNow;
+        if (sessionLocked || !Visible || pending != null || !bridge.Connected) return;
+        dirty = false; string id = Guid.NewGuid().ToString("N"); pending = id; pendingAction = false;
+        deadline = DateTime.UtcNow.AddSeconds(9); lastRead = DateTime.UtcNow;
         UpdateButtons();
-        if (!await bridge.Send(new {v=1,type="read",id=pending,query=search.Text,refresh})) { Clear(); SetMessage("ClockBook is unavailable."); }
+        if (!await bridge.Send(new {v=1,type="read",id,query=search.Text,refresh}) && pending == id) { Clear(); SetMessage("ClockBook is unavailable."); }
     }
-    async void Act(TaskRow? row)
+    async void Act(TaskRow? row, bool pauseButton = false)
     {
-        if (row == null || row.blocked || pending != null || dirty || !bridge.Connected || (DateTime.UtcNow-snapshotAt).TotalSeconds >= 9) return;
-        pending = Guid.NewGuid().ToString("N"); pendingAction = true; deadline = DateTime.UtcNow.AddSeconds(22); UpdateButtons(); SetMessage("Confirming timer update…");
-        if (!await bridge.Send(new {v=1,type="act",id=pending,task=row.id})) { Clear(); SetMessage("Timer update not confirmed. Check ClockBook."); }
+        if (row == null || row.blocked || !CanChoose) return;
+        if (pending != null)
+        {
+            queued = new RefreshIntent(row,running,pauseButton);
+            SetMessage("Refreshing task before confirming…"); UpdateButtons();
+            return;
+        }
+        string id = Guid.NewGuid().ToString("N"); pending = id; pendingAction = true; deadline = DateTime.UtcNow.AddSeconds(22);
+        confirmedUntil = default; UpdateButtons(); SetMessage("Confirming timer update…");
+        if (!await bridge.Send(new {v=1,type="act",id,task=row.id}) && pending == id) { Clear(); SetMessage("Timer update not confirmed. Check ClockBook."); }
     }
     void Receive(string raw)
     {
-        if (!Visible || pending == null) return;
+        if (sessionLocked || !Visible || pending == null) return;
         try
         {
             using var parsed = JsonDocument.Parse(raw); var m = parsed.RootElement;
             if (m.GetProperty("v").GetInt32() != 1 || m.GetProperty("id").GetString() != pending) return;
             string? type = m.GetProperty("type").GetString(); bool wasAction = pendingAction; pending = null; pendingAction = false;
-            if (type == "success" && wasAction) { HideWindow(); return; }
+            if (type == "success" && wasAction)
+            {
+                // Success acknowledges the write. Do not guess the resulting timer:
+                // keep the window open and obtain a new authoritative snapshot.
+                queued = null; snapshotAt = default; awaitingRefresh = true;
+                running = null; SetMessage("Timer updated. Refreshing current timer…");
+                UpdateTracking(); UpdateButtons(); RequestRead(true); return;
+            }
             if (type == "error") {
-                Clear(); SetMessage(m.GetProperty("message").GetString()?[..Math.Min(200,m.GetProperty("message").GetString()!.Length)] ?? "ClockBook is unavailable.");
+                bool confirmed = awaitingRefresh;
+                Clear(); SetMessage(confirmed ? "Timer update confirmed. Current timer unavailable; check ClockBook." :
+                    m.GetProperty("message").GetString()?[..Math.Min(200,m.GetProperty("message").GetString()!.Length)] ?? "ClockBook is unavailable.");
                 lastRead = DateTime.UtcNow; return;
             }
             if (type != "snapshot" || wasAction) { bridge.Disconnect(); return; }
             var newRows = m.GetProperty("rows").Deserialize<TaskRow[]>() ?? [];
             if (newRows.Length > 30 || newRows.Any(t => t.status is not ("todo" or "paused" or "running"))) { bridge.Disconnect(); return; }
+            if (dirty) { queued = null; RequestRead(false); return; }
+            var intent = queued; queued = null;
+            string? oldPrevious = previousTaskId;
             previousTaskId = m.GetProperty("previous").GetString();
             string? selected = (results.SelectedItem as TaskRow)?.id ?? previousTaskId;
             running = m.GetProperty("running").Deserialize<TaskRow>();
             snapshotAt = DateTime.UtcNow;
-            results.BeginUpdate(); results.Items.Clear(); foreach (var row in newRows) results.Items.Add(row); results.EndUpdate();
-            if (results.Items.Count > 0) { var index = Array.FindIndex(newRows, x => x.id == selected); results.SelectedIndex = index >= 0 ? index : Math.Max(0,Array.FindIndex(newRows, x=>!x.blocked)); }
+            bool justConfirmed = awaitingRefresh; awaitingRefresh = false; awaitingQuery = false;
+            if (justConfirmed) confirmedUntil = DateTime.UtcNow.AddSeconds(5);
+            // Do not clear/reselect identical rows every few seconds. Preserve scroll
+            // and selection when a real change requires a redraw.
+            bool changed = !results.Items.Cast<TaskRow>().SequenceEqual(newRows);
+            if (changed)
+            {
+                int scroll = results.TopIndex;
+                updatingRows = true; results.BeginUpdate();
+                try
+                {
+                    results.Items.Clear(); foreach (var row in newRows) results.Items.Add(row);
+                    if (results.Items.Count > 0) {
+                        var index = Array.FindIndex(newRows, x => x.id == selected);
+                        results.SelectedIndex = index >= 0 ? index : Math.Max(0,Array.FindIndex(newRows, x=>!x.blocked));
+                        if (index >= 0) results.TopIndex = Math.Clamp(scroll,0,results.Items.Count-1);
+                    }
+                }
+                finally { results.EndUpdate(); updatingRows = false; }
+            }
+            else if (oldPrevious != previousTaskId) results.Invalidate();
             SetMessage(newRows.Length == 0 ? "No matching eligible tasks." : string.IsNullOrWhiteSpace(search.Text) ? "Recent tasks and work planned for today" : "Search results");
             UpdateTracking(); UpdateButtons();
+            if (intent != null)
+            {
+                var target = intent.PauseButton ? running : results.SelectedItem as TaskRow;
+                if (intent.Matches(target,running)) Act(target,intent.PauseButton);
+                else SetMessage("Task changed while refreshing. Select it again.");
+            }
         }
         catch { bridge.Disconnect(); }
     }
-    void UpdateTracking() {
-        if (running == null) { tracking.Text = "No timer running"; return; }
-        long seconds = running.elapsed + Math.Max(0,(long)(DateTime.UtcNow-snapshotAt).TotalSeconds);
-        tracking.Text = $"NOW TRACKING   {seconds/3600:00}:{seconds/60%60:00}:{seconds%60:00}\r\n{running.name}\r\n{running.client}";
+    void UpdateTracking()
+    {
+        string next;
+        if (awaitingRefresh) next = "Refreshing current timer…";
+        else if (!bridge.Connected) next = "No timer available";
+        else if (running == null) next = "No timer running";
+        else {
+            long seconds = running.elapsed + Math.Max(0,(long)(DateTime.UtcNow-snapshotAt).TotalSeconds);
+            next = $"NOW TRACKING   {seconds/3600:00}:{seconds/60%60:00}:{seconds%60:00}\r\n{running.name}\r\n{running.client}";
+        }
+        if (tracking.Text != next) tracking.Text = next;
     }
-    bool UpdateIdle => !Visible && !bridge.Connected && !dialogOpen && !pendingAction && !exited && DateTime.UtcNow >= pairingUntil;
+    bool UpdateIdle => !sessionLocked && !Visible && !bridge.Connected && !dialogOpen && !pendingAction && !exited && DateTime.UtcNow >= pairingUntil;
     async void CheckUpdate(bool manual = false)
     {
         if (updateBusy || DateTime.UtcNow < nextUpdate) return;
@@ -388,8 +499,9 @@ internal sealed class Companion : Form
     }
     void Tick()
     {
+        if (sessionLocked) return;
         if (!Visible) { CheckUpdate(); return; }
-        if (pending != null && DateTime.UtcNow > deadline) { bool uncertain = pendingAction; Clear(); bridge.Disconnect(); SetMessage(uncertain ? "Timer update not confirmed. Check ClockBook before retrying." : "ClockBook is unavailable. Pair again from the tray."); return; }
+        if (pending != null && DateTime.UtcNow > deadline) { bool uncertain = pendingAction, confirmed = awaitingRefresh; Clear(); bridge.Disconnect(); SetMessage(confirmed ? "Timer update confirmed. Current timer unavailable; check ClockBook." : uncertain ? "Timer update not confirmed. Check ClockBook before retrying." : "ClockBook is unavailable. Pair again from the tray."); return; }
         if (pending == null && bridge.Connected && (dirty || (DateTime.UtcNow-lastRead).TotalSeconds >= 4)) RequestRead(false);
         UpdateTracking(); UpdateButtons();
     }
@@ -417,6 +529,6 @@ internal sealed class Companion : Form
     {
         if (!exited && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HideWindow(); return; }
         Save(); timer.Stop(); SystemEvents.SessionSwitch -= SessionChanged; SystemEvents.PowerModeChanged -= PowerChanged;
-        if (registered) UnregisterHotKey(Handle,HotkeyId); tray.Visible = false; tray.Dispose(); bridge.Dispose(); appIcon?.Dispose(); rowDetailFont.Dispose(); base.OnFormClosing(e);
+        if (registered) UnregisterHotKey(Handle,HotkeyId); if (hideRegistered) UnregisterHotKey(Handle,HideHotkeyId); tray.Visible = false; tray.Dispose(); bridge.Dispose(); appIcon?.Dispose(); rowDetailFont.Dispose(); base.OnFormClosing(e);
     }
 }
