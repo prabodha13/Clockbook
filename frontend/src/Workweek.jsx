@@ -1,6 +1,6 @@
 import {readNavigation, saveNavigation, allowedPlannerTab} from './navigationMemory.js';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Calendar, ChevronLeft, ChevronRight, GripVertical, Search, Lock, Maximize2, Plus, CircleHelp, ChevronDown, LayoutGrid, PanelLeftClose, PanelLeftOpen, Play} from 'lucide-react';
+import {Calendar, GripVertical, Search, Lock, Maximize2, Plus, CircleHelp, LayoutGrid, PanelLeftClose, PanelLeftOpen, Play} from 'lucide-react';
 import {api, getToken} from './api.js';
 import {userLocalClock} from './DashboardEnhancements.jsx';
 import {groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, readQueueExpansion, saveQueueExpansion} from './dashboardTodoGroups.js';
@@ -11,20 +11,13 @@ import WorkweekCalendar from './WorkweekCalendar.jsx';
 import './workweekCalendar.css';
 import KarbonWorkPreview from './KarbonWorkPreview.jsx';
 import PlannerTour from './PlannerTour.jsx';
+import PlannerDropdown,{PlannerWeekNavigation} from './PlannerDropdown.jsx';
 import McpProposalReview, {McpProposalNav} from './McpProposalReview.jsx';
 
 const AVAILABLE='available';
 const dateLabel=(day, opts={day:'numeric',month:'short'})=>new Intl.DateTimeFormat('en-GB',{...opts,timeZone:'UTC'}).format(new Date(`${day}T12:00:00Z`));
 function PlannerSkeleton({rows=1}) {
   return <div role="status" aria-label="Loading Planner work" aria-busy="true" className="cb-skeleton-list" style={{borderTop:0}}>{Array.from({length:rows},(_,i)=><div className="ww-client" key={i} aria-hidden="true" style={{padding:'12px 10px',display:'flex',alignItems:'center',gap:8}}><div className="cb-skeleton-bar" style={{width:12,height:12,flexShrink:0}}/><div className="cb-skeleton-main"><div className="cb-skeleton-bar" style={{width:'85%',height:13}}/><div className="cb-skeleton-bar" style={{width:'45%',height:10}}/></div></div>)}</div>;
-}
-// The trigger stays mounted at a fixed width as the selected view changes.
-function PlannerDropdown({label,children,className='',disabled=false,tour=false}){
-  const [open,setOpen]=useState(false);const ref=useRef(null),trigger=useRef(null);
-  useEffect(()=>{if(!open)return;const outside=e=>{if(!ref.current?.contains(e.target))setOpen(false);};const key=e=>{if(e.key==='Escape'){setOpen(false);trigger.current?.focus();}};document.addEventListener('pointerdown',outside);document.addEventListener('keydown',key);return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',key);};},[open]);
-  useEffect(()=>{if(disabled)setOpen(false);},[disabled]);
-  const close=()=>{setOpen(false);trigger.current?.focus({preventScroll:true});};
-  return <div className={'ww-dropdown '+className} ref={ref} {...(tour?{'data-tour-calendar-switch':''}:{})}><button ref={trigger} type="button" className="cb-btn ww-dropdown-trigger" aria-expanded={open} disabled={disabled} onClick={()=>setOpen(v=>!v)}>{label}<ChevronDown size={13}/></button>{open&&<div className="ww-dropdown-menu">{children(close)}</div>}</div>;
 }
 export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefreshTasks,onTaskUpdate,periodLabel=()=>"",timeLabel=()=>"",trackedSeconds=()=>0,karbonEnabled=false,mcpProposalsAvailable=false,onKarbonUnavailable=()=>{},clients=[],onKarbonImported=()=>{},onKarbonRefreshTasks=()=>{},renderKarbonTaskForm=null,onNewTask=null,pageScope="",onStartTask=null}) {
   const [savedNavigation]=useState(()=>readNavigation(pageScope));
@@ -84,7 +77,7 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   const groupingReady=loadedOwner===member.id;
   useEffect(()=>{if(karbonView)return;let active=true;const token=getToken();api.getPlanner().then(d=>{if(active&&token===getToken()){setWork(d?.work_items||[]);setLoadedOwner(member.id);setWorkFailedOwner(null);}}).catch(()=>{if(active&&token===getToken()){setWork([]);setLoadedOwner(member.id);setWorkFailedOwner(member.id);}});return()=>{active=false;};},[member.id,idsKey,karbonView]);
   const index=useMemo(()=>indexQueuedPlannerWork(work,JSON.parse(idsKey),[member.id]),[work,idsKey,member.id]);
-  const currentMonday=mondayOf(today); const nextMonday=shiftDay(currentMonday,7);
+  const currentMonday=mondayOf(today);
   const weekLabel=relativeWeekLabel(week,today);
   const destinations=planningDestinations(plannedView?currentMonday:week,today);
   const days=weekDays(week); const filtered=own.filter(t=>matchesDashboardSearch(t,query,index.get(t.id)));
@@ -174,7 +167,6 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
     setExpandedLane(null);setSelection([]);setDestination('');setCustomDay('');setDetailId(null);setError('');
     setKarbonView(section==='karbon');setProposalView(section==='studio');setPlannedView(section==='radar');
   }
-  const weekRange=days[0].slice(0,7)===days[6].slice(0,7)?`${Number(days[0].slice(-2))}–${dateLabel(days[6],{day:'numeric',month:'short',year:'numeric'})}`:`${dateLabel(days[0],{day:'numeric',month:'short',...(days[0].slice(0,4)!==days[6].slice(0,4)?{year:'numeric'}:{})})} – ${dateLabel(days[6],{day:'numeric',month:'short',year:'numeric'})}`;
   // One stable navigation header for all Planner views. The dedicated views
   // keep their own filters, but never replace or resize these navigation tabs.
   const commonHead=<header className="ww-compact-head">
@@ -185,16 +177,11 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
     </nav>
     <div className="pt-head-actions"><button data-tour-launch type="button" className="cb-btn cb-btn-sm pt-launch" onClick={()=>{setBacklogCollapsed(false);setTourActive(true);}}><CircleHelp size={15}/>Take a tour</button>{onNewTask&&<button data-tour-new-task type="button" className="cb-btn cb-btn-primary" onClick={()=>onNewTask()}><Plus size={15}/>New task</button>}</div>
   </header>;
-  if(studioActive)return <div className="cb-page ww-page ww-unified-planner">{tour}{commonHead}<div className="ww-dedicated-content kw-dedicated-page mcp-dedicated-page"><McpProposalReview pageScope={pageScope} key={currentUser.id} today={today} tasks={tasks} workIndex={index} groupingReady={groupingReady} ownerId={currentUser.id} onApplied={onRefreshTasks} onBack={()=>setProposalView(false)}/></div></div>;
+  if(studioActive)return <div className="cb-page ww-page ww-unified-planner">{tour}{commonHead}<div className="ww-dedicated-content kw-dedicated-page mcp-dedicated-page"><McpProposalReview pageScope={pageScope} key={currentUser.id} today={today} tasks={tasks} workIndex={index} groupingReady={groupingReady} ownerId={currentUser.id} onApplied={onRefreshTasks}/></div></div>;
   if(karbonActive)return <div className="cb-page ww-page ww-unified-planner">{tour}{commonHead}<div className="ww-dedicated-content kw-dedicated-page"><KarbonWorkPreview onTourInfo={tourActive?setTourKarbonInfo:undefined} today={today} query={karbonQuery} onQueryChange={setKarbonQuery} onBack={()=>setKarbonView(false)} filters={karbonFilters} setFilters={setKarbonFilters} closedGroups={karbonClosedGroups} setClosedGroups={setKarbonClosedGroups} clients={clients} onImported={onKarbonImported} onRefreshTasks={onKarbonRefreshTasks} renderTaskForm={renderKarbonTaskForm} onUnavailable={()=>{setTourActive(false);setKarbonView(false);onKarbonUnavailable();}}/></div></div>;
   return <div className="cb-page ww-page ww-unified-planner">{tour}{commonHead}
   <div className="ww-toolbar ww-compact-toolbar">
-    <div className="ww-week-nav" aria-label="Week date navigation">
-      <button type="button" className="cb-btn ww-date-arrow" aria-label="Previous week" onClick={()=>navigateWeek(shiftDay(week,-7))}><ChevronLeft size={16}/></button>
-      <PlannerDropdown className="ww-date-dropdown" label={<span className="ww-date-text" title={weekRange}>{weekRange}</span>}>{close=><><button type="button" className="ww-menu-choice" onClick={()=>{navigateWeek(currentMonday);close();}}>This week{week===currentMonday&&<span>✓</span>}</button><button type="button" className="ww-menu-choice" onClick={()=>{navigateWeek(nextMonday);close();}}>Next week{week===nextMonday&&<span>✓</span>}</button></>}</PlannerDropdown>
-      <button type="button" className="cb-btn ww-date-arrow" aria-label="Next week" onClick={()=>navigateWeek(shiftDay(week,7))}><ChevronRight size={16}/></button>
-      <button type="button" className="cb-btn" onClick={()=>navigateWeek(today)}><Calendar size={14}/>Today</button>
-    </div>
+    <PlannerWeekNavigation week={week} today={today} onNavigate={navigateWeek}/>
     <div className="ww-compact-tools"><div className="ww-search"><Search size={15}/><input aria-label="Search work" placeholder="Search client or task" value={query} onChange={e=>setQuery(e.target.value)}/></div>{isAdmin&&eligible.length>0&&<select className="ww-input ww-owner-select" aria-label="Employee" value={member.id} disabled={busy} onChange={e=>changeOwner(e.target.value)}><option value={currentUser.id}>My work</option>{eligible.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>}
       <PlannerDropdown className="ww-layout-dropdown" tour label={<>{calendarView?<Calendar size={15}/>:<LayoutGrid size={15}/>}<span>{calendarView?'Calendar':'Board'}</span></>}>{close=><><small className="ww-menu-heading">Layout</small>{[[true,'Calendar'],[false,'Board']].map(([value,name])=><button key={name} type="button" className="ww-menu-choice" aria-pressed={calendarView===value} onClick={()=>{setCalendarView(value);if(plannedView)selectSection('week');close();}}>{name}{calendarView===value&&<span>✓</span>}</button>)}<div className="ww-menu-divider"/><small className="ww-menu-heading">Display</small><label className="ww-menu-check"><input type="checkbox" checked={showWeekend} disabled={forcedWeekend} onChange={e=>setWeekends(e.target.checked)}/>Show weekends</label><label className="ww-menu-check"><input type="checkbox" checked={fullDay} onChange={e=>setFullDay(e.target.checked)} disabled={!calendarView}/>Full day (24 hours)</label></>}</PlannerDropdown>
     </div>
@@ -206,7 +193,7 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
       <summary><strong>{bucket.label}</strong><small>{bucket.items.length} {bucket.items.length===1?'task':'tasks'}</small></summary>
       <div className="ww-radar-items">{groups(bucket.items,`radar:${bucket.key}`)}</div>
     </details>)}
-    </div></section>:<div className={"ww-layout"+(backlogCollapsed?" ww-layout-collapsed":"")}><aside className="ww-backlog">{backlogCollapsed?<div className={"ww-collapsed-backlog "+(dragOver===AVAILABLE?"ww-drop":"")} {...dropProps(AVAILABLE)}><button type="button" className="cb-btn" title="Expand available work" aria-label="Expand available work" onClick={()=>setBacklogCollapsed(false)}><PanelLeftOpen size={16}/></button><span>{available.length}</span><span className="ww-vertical-label">Available work</span>{missed.length>0&&<span className="ww-risk" title="Missed planned work">{missed.length}</span>}</div>:<>{lane(null,'Available work',available)}{missed.length>0&&<section className="ww-lane"><div className="ww-lane-head"><strong className="ww-risk">Missed planned work</strong><small>{missed.length}</small><button type="button" className="ww-expand" aria-label="Expand missed planned work" onClick={()=>openLane("missed")}><Maximize2 size={15}/></button></div><div className="ww-lane-body">{groups(missed,"missed")}</div></section>}</>}</aside>{calendarView?<WorkweekCalendar days={boardDays} columns={columns} today={today} busy={busy} groupingReady={groupingReady} selected={selected} toggle={toggle} onNewTask={onNewTask? (day,minute)=>onNewTask({day,minute,ownerId:member.id}):null} onMove={move} onExpand={openLane} beginDrag={startDrag} endDrag={endDrag} dragIds={dragIds} dueFor={dueFor} workIndex={index} member={member} fullDay={fullDay} canSetReminder={member.id===currentUser.id} onStartTask={member.id===currentUser.id?onStartTask:null}/>:<div className="ww-calendar" style={{"--ww-days":boardDays.length}}>{boardDays.map(d=>lane(d,dateLabel(d,{weekday:'long'}),columns[d]||[]))}</div>}</div>}
+    </div></section>:<div className={"ww-layout"+(backlogCollapsed?" ww-layout-collapsed":"")}><aside className="ww-backlog">{backlogCollapsed?<div className={"ww-collapsed-backlog "+(dragOver===AVAILABLE?"ww-drop":"")} {...dropProps(AVAILABLE)}><button type="button" className="cb-btn" title="Expand available work" aria-label="Expand available work" onClick={()=>setBacklogCollapsed(false)}><PanelLeftOpen size={16}/></button><span>{available.length}</span><span className="ww-vertical-label">Available work</span>{missed.length>0&&<span className="ww-risk" title="Missed planned work">{missed.length}</span>}</div>:<>{lane(null,'Available work',available)}{missed.length>0&&<section className="ww-lane"><div className="ww-lane-head"><strong className="ww-risk">Missed planned work</strong><small>{missed.length}</small><button type="button" className="ww-expand" aria-label="Expand missed planned work" onClick={()=>openLane("missed")}><Maximize2 size={15}/></button></div><div className="ww-lane-body">{groups(missed,"missed")}</div></section>}</>}</aside>{calendarView?<WorkweekCalendar days={boardDays} columns={columns} today={today} busy={busy} groupingReady={groupingReady} selected={selected} toggle={toggle} onNewTask={onNewTask? (day,minute)=>onNewTask({day,minute,ownerId:member.id}):null} onMove={move} beginDrag={startDrag} endDrag={endDrag} dragIds={dragIds} dueFor={dueFor} workIndex={index} member={member} fullDay={fullDay} canSetReminder={member.id===currentUser.id} onStartTask={member.id===currentUser.id?onStartTask:null}/>:<div className="ww-calendar" style={{"--ww-days":boardDays.length}}>{boardDays.map(d=>lane(d,dateLabel(d,{weekday:'long'}),columns[d]||[]))}</div>}</div>}
   <dialog ref={dialogRef} className="ww-expanded-dialog" aria-labelledby="ww-expanded-title" onCancel={e=>{e.preventDefault();closeLane();}}>
     {modalOpen&&<><header className="ww-expanded-header"><div><h2 id="ww-expanded-title">{expandedLane===AVAILABLE?'Available work':expandedLane==='missed'?'Missed planned work':dateLabel(expandedLane,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</h2><small>{modalRows.length} tasks · Sorted by earliest deadline</small></div><button type="button" className="cb-btn" onClick={closeLane} disabled={busy}>Close</button></header>
     <div className="ww-expanded-search ww-search"><Search size={15}/><input aria-label="Search expanded work" placeholder="Search client or task" value={query} onChange={e=>setQuery(e.target.value)}/></div>

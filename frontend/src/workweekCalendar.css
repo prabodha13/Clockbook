@@ -1,7 +1,8 @@
 /* Optional time planning, using ClockBook's existing toolbar and available work. */
 .ww-view-switch{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-left:auto}
 .ww-view-switch .ww-weekends{margin-left:8px;margin-right:0;white-space:nowrap}
-.ww-time-calendar{--ww-cal-book:#e2efe1;--ww-cal-book-accent:#487a49;--ww-cal-year:#ece6f4;--ww-cal-year-accent:#7764a3;--ww-cal-tax:#f8efd9;--ww-cal-tax-accent:#a77728;--ww-cal-pay:#f4e4e1;--ww-cal-pay-accent:#a35d58;--ww-cal-admin:#e3edf1;--ww-cal-admin-accent:#537e90;--ww-cal-other:#edf0ec;--ww-cal-other-accent:#758277;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;background:var(--surface,#fff);border:1px solid var(--line,#dbe2dd);border-radius:8px;align-self:stretch}
+.ww-time-calendar{--ww-cal-book:#e2efe1;--ww-cal-book-accent:#487a49;--ww-cal-year:#ece6f4;--ww-cal-year-accent:#7764a3;--ww-cal-tax:#f8efd9;--ww-cal-tax-accent:#a77728;--ww-cal-pay:#f4e4e1;--ww-cal-pay-accent:#a35d58;--ww-cal-admin:#e3edf1;--ww-cal-admin-accent:#537e90;--ww-cal-other:#edf0ec;--ww-cal-other-accent:#758277;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--surface,#fff);border:1px solid var(--line,#dbe2dd);border-radius:8px;align-self:stretch}
+.ww-time-scroll{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable}
 .ww-time-grid{display:grid;grid-template-columns:52px repeat(var(--ww-time-days),minmax(135px,1fr));min-width:0;align-content:start}
 .ww-time-head{min-width:0;min-height:66px;background:#f0f2f0;border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:9px 8px;position:sticky;top:0;z-index:6}
 .ww-time-today{background:#245740;color:#fff}
@@ -52,7 +53,7 @@
 .ww-time-resize:hover{background:var(--ww-slot-accent);opacity:.6}
 .ww-time-compact{padding:2px 4px}.ww-time-compact .ww-time-card-open{padding:1px 0;font-size:11px;line-height:1.1}.ww-time-compact .ww-time-card-open strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ww-time-compact .ww-time-source{display:none}
 .ww-time-short{flex-direction:row;align-items:center;gap:3px;padding:1px 3px}.ww-time-short .ww-time-card-head{flex:none}.ww-time-short .ww-time-card-head span,.ww-time-short .ww-time-card-head svg,.ww-time-short .ww-time-card-open small{display:none}.ww-time-short .ww-time-card-open{flex:1;overflow:hidden}
-.ww-time-legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 12px;border-top:1px solid var(--line);font-size:11px;color:var(--ink-soft);background:var(--surface);position:sticky;left:0}
+.ww-time-legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 12px;border-top:1px solid var(--line);font-size:11px;color:var(--ink-soft);background:var(--surface);flex:none}
 .ww-time-legend span{display:inline-flex;align-items:center;gap:5px}.ww-time-legend i{width:8px;height:8px;border-radius:2px;background:var(--ww-slot-accent)}
 .ww-slot-editor{width:min(460px,calc(100vw - 28px))}
 .ww-slot-editor-task{margin-bottom:12px}.ww-slot-editor-task strong{color:var(--ink-soft)}

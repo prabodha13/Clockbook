@@ -2,6 +2,15 @@
 // minutes, independent of timezone offsets and DST timestamp arithmetic.
 export const MINUTES_PER_DAY=1440;
 export const SLOT_STEP=30;
+export const BASE_HOUR_HEIGHT=48;
+// Fit the normal 08:00–18:00 window to the available calendar body. Never
+// compress small screens or scale stored planning minutes; extended hours scroll.
+export function plannerHourHeight(viewportHeight,headerHeight,untimedHeight){
+  return Math.max(BASE_HOUR_HEIGHT,Math.floor(Math.max(0,viewportHeight-headerHeight-untimedHeight))/10);
+}
+export function slotMinuteAtOffset(offset,start,end,hourHeight){
+  return Math.max(start,Math.min(end-SLOT_STEP,start+Math.floor(offset/(hourHeight*SLOT_STEP/60))*SLOT_STEP));
+}
 export const hasPlannedStart=t=>Number.isInteger(t?.planned_start_minute)&&t.planned_start_minute>=0&&t.planned_start_minute<MINUTES_PER_DAY;
 export const estimate=t=>Number.isInteger(t?.estimated_minutes)&&t.estimated_minutes>0?t.estimated_minutes:0;
 export const clockLabel=m=>m===1440?'24:00':String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');

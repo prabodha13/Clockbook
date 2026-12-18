@@ -3,11 +3,9 @@
    not change the tab's width, height, label alignment or neighbouring tabs. */
 .mcp-proposal-count{position:absolute;top:-7px;right:-3px;display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:10px;background:#24654c;color:#fff;font-size:10px;font-weight:600;line-height:1;pointer-events:none}
 .mcp-dedicated-page{min-height:0;overflow:auto}
-.mcp-review-page{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;flex:1}
+.mcp-review-page{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;flex:1}
 .mcp-review-page > :not(.mcp-day-list){flex:none}
-.mcp-review-page .cb-page-head{flex-wrap:wrap;margin-bottom:0}
 .mcp-review-controls,.mcp-bulk-bar,.mcp-other-weeks{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.mcp-review-controls .mcp-search{margin-left:auto;min-width:180px;max-width:320px;flex:1}
 .mcp-bulk-bar{padding:10px 12px;border:1px solid var(--line,#dbe2dd);border-radius:8px;background:var(--surface,#fff);position:sticky;top:0;z-index:3;font-size:13px}
 .mcp-bulk-bar label{display:flex;align-items:center;gap:6px}.mcp-approve-all{margin-left:auto}
 /* Keep every day at its natural height. Scroll the list instead of squeezing rows
@@ -35,7 +33,7 @@
 .mcp-existing>div{padding:6px 0;display:flex;justify-content:space-between;gap:9px;border-top:1px solid var(--line,#dbe2dd)}
 .mcp-existing>div:first-of-type{margin-top:6px}.mcp-proposal-manual{font-size:13px}.mcp-proposal-manual form{display:flex;gap:7px;margin-top:8px}.mcp-proposal-manual input{max-width:320px;flex:1;min-width:0}
 .mcp-proposal-error{color:#a82020;font-size:13px;margin:0;overflow-wrap:anywhere}.mcp-proposal-success{color:#24654c;font-size:13px;font-weight:600;margin:0}
-@media(max-width:700px){.mcp-review-controls .mcp-search{margin-left:0;max-width:none}.mcp-draft-row{grid-template-columns:22px 18px minmax(0,1fr) auto;padding:9px 8px;gap:5px}.mcp-row-meta{grid-column:3/4;justify-items:start;text-align:left;grid-row:2}.mcp-remove{grid-column:4;grid-row:1}.mcp-day-head{gap:6px;padding:9px 8px}.mcp-day-head>small{white-space:normal;text-align:right}.mcp-day-toggle strong{font-size:13px}.mcp-bulk-bar{position:static}.mcp-approve-all{margin-left:0}.mcp-existing>div{flex-direction:column;gap:2px}}
+@media(max-width:700px){.mcp-draft-row{grid-template-columns:22px 18px minmax(0,1fr) auto;padding:9px 8px;gap:5px}.mcp-row-meta{grid-column:3/4;justify-items:start;text-align:left;grid-row:2}.mcp-remove{grid-column:4;grid-row:1}.mcp-day-head{gap:6px;padding:9px 8px}.mcp-day-head>small{white-space:normal;text-align:right}.mcp-day-toggle strong{font-size:13px}.mcp-bulk-bar{position:static}.mcp-approve-all{margin-left:0}.mcp-existing>div{flex-direction:column;gap:2px}}
 .mcp-following{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
 .mcp-weekend-selected{color:#8b4f0f;font-weight:600}
 .mcp-week-heading{font-size:14px;margin:4px 0 0;color:var(--ink-soft,#64746b)}
@@ -146,3 +144,7 @@
 .mcp-setup-bank-form small{display:block;margin-top:7px}
 .mcp-setup-dialog footer{border-top:1px solid #e3e6e3;border-bottom:0;display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .mcp-setup-dialog footer span{margin-right:auto;color:#666;font-size:13px}
+
+/* Use the same horizontal and vertical alignment as the weekly Planner. */
+.ww-unified-planner .ww-dedicated-content.mcp-dedicated-page{margin-top:8px;scrollbar-gutter:auto}
+.mcp-review-controls.ww-compact-toolbar{margin:0 0 2px;gap:8px 12px}

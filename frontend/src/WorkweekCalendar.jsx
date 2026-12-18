@@ -1,17 +1,30 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Lock,Maximize2,Plus,GripVertical,Play,Bell} from 'lucide-react';
-import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS} from './workweekCalendar.js';
+import {Lock,Plus,GripVertical,Play,Bell} from 'lucide-react';
+import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset} from './workweekCalendar.js';
 import {createDragScroller} from './mcpDragScroll.js';
 
-const HOUR_HEIGHT=48;
-const px=minutes=>minutes/60*HOUR_HEIGHT;
 const labelDate=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZone:'UTC'}).format(new Date(day+'T12:00:00Z'));
 
 // The calendar uses the same queued tasks, scope, drag selection, audit and
 // move endpoint as the original board. No parallel task records or timers.
-export default function WorkweekCalendar({days,columns,today,busy,groupingReady,selected,toggle,onNewTask,onMove,onExpand,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,onStartTask=null,canSetReminder=false}){
+export default function WorkweekCalendar({days,columns,today,busy,groupingReady,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,onStartTask=null,canSetReminder=false}){
   const calendar=useRef(null),scroller=useRef(null),resizeCleanup=useRef(null),viewAnchor=useRef(null);
   const [target,setTarget]=useState(''),[editor,setEditor]=useState(null),[resize,setResize]=useState(null);
+  const [fittedHourHeight,setFittedHourHeight]=useState(null);
+  const hourHeight=fittedHourHeight??BASE_HOUR_HEIGHT;
+  const px=minutes=>minutes/60*hourHeight;
+  // The legend is a non-scrolling footer, so the scroll viewport is exactly
+  // the space that can be occupied by the headings and time grid.
+  useLayoutEffect(()=>{
+    const el=calendar.current,head=el?.querySelector('.ww-time-axis-head'),untimed=el?.querySelector('.ww-time-no-label');
+    if(!el||!head||!untimed)return;
+    const measure=()=>setFittedHourHeight(plannerHourHeight(el.clientHeight,head.getBoundingClientRect().height,untimed.getBoundingClientRect().height));
+    measure();
+    const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;
+    [el,head,untimed].forEach(node=>observer?.observe(node));
+    window.addEventListener('resize',measure);
+    return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
+  },[days.length]);
   const all=days.flatMap(day=>columns[day]||[]);
   const [start,end]=visibleTimeRange(all,fullDay);
   const slots=Array.from({length:Math.ceil((end-start)/30)},(_,i)=>start+i*30);
@@ -22,12 +35,12 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
   // the scroll position. Do not reset scroll on task refresh/selection.
   useLayoutEffect(()=>{
     const el=calendar.current,key=member.id+':'+days[0]+':'+fullDay,previous=viewAnchor.current;
-    if(el){
-      if(!previous||previous.key!==key)el.scrollTop=Math.max(0,px(480-start));
-      else if(previous.start!==start)el.scrollTop=Math.max(0,el.scrollTop+px(previous.start-start));
-    }
-    viewAnchor.current={key,start};
-  },[member.id,days[0],fullDay,start]);
+    if(!el||fittedHourHeight===null)return;
+    if(!previous||previous.key!==key)el.scrollTop=Math.max(0,px(480-start));
+    else if(previous.start!==start||previous.hourHeight!==hourHeight)
+      el.scrollTop=Math.max(0,px(el.scrollTop/previous.hourHeight*60+previous.start-start));
+    viewAnchor.current={key,start,hourHeight};
+  },[member.id,days[0],fullDay,start,fittedHourHeight,hourHeight]);
   useEffect(()=>{
     const x=createDragScroller({getList:()=>calendar.current,onHover:key=>setTarget(dragIds().length?key:''),onCancel:()=>setTarget('')});
     scroller.current=x;
@@ -65,7 +78,7 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
     const initialY=e.clientY,initial=estimate(t)||30,base=t.planned_start_minute;
     let next=initial,moved=false;
     const move=ev=>{const dy=ev.clientY-initialY;if(Math.abs(dy)<4&&!moved)return;moved=true;
-      next=Math.max(1,Math.min(1440-base,Math.round((initial+dy/HOUR_HEIGHT*60)/15)*15||15));setResize({id:t.id,minutes:next});};
+      next=Math.max(1,Math.min(1440-base,Math.round((initial+dy/hourHeight*60)/15)*15||15));setResize({id:t.id,minutes:next});};
     const cleanup=()=>{window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('blur',cancel);resizeCleanup.current=null;};
     const up=()=>{cleanup();setResize(null);if(moved)onMove([t.id],day,{planned_start_minute:base,estimated_minutes:next});};
     const cancel=()=>{cleanup();setResize(null);};
@@ -88,14 +101,14 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
         <div className="cb-hint">{editorCanStart?(editorDirty?'Save changes before starting this task.':'Start whenever you are ready. Planned time is not recorded time.'):editor.day>today?'Move the task to today to start it earlier.':'Planned time is separate from recorded time.'}</div>{editor.error&&<div role="alert" className="cb-error">{editor.error}</div>}
       </div><div className="cb-modal-foot"><button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className={'cb-btn '+(!editorCanStart||editorDirty?'cb-btn-primary':'')} type="submit" disabled={busy}>Save changes</button>{editorCanStart&&<button type="button" className="cb-btn cb-btn-primary" disabled={busy||editorDirty} onClick={()=>{const task=editor.task;setEditor(null);onStartTask(task);}}><Play size={14}/> Start task</button>}</div></form>
     </div></div>;
-  return <><div ref={calendar} className="ww-time-calendar" aria-label="Weekly planning calendar">
-    <div className="ww-time-grid" style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
+  return <><div className="ww-time-calendar" aria-label="Weekly planning calendar">
+    <div ref={calendar} className="ww-time-scroll"><div className="ww-time-grid" style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
       <div className="ww-time-head ww-time-axis-head">Time</div>
-      {days.map(day=>{const rows=columns[day]||[];return <div key={'h'+day} className={'ww-time-head '+(day===ownToday?'ww-time-today':'')}><div className="ww-time-day-title"><strong>{labelDate(day,{weekday:'long'})}</strong><button type="button" className="ww-expand" aria-label={'Expand '+labelDate(day,{weekday:'long'})} title="Expand grouped tasks" onClick={()=>onExpand(day)}><Maximize2 size={13}/></button></div><small>{labelDate(day,{day:'numeric',month:'short'})}{day===today?' · Today':''}</small><div className="ww-time-total">{day<today?'Past day':estimateLabel(plannedMinutes(rows))+' estimated'} <span>· {rows.length} task{rows.length===1?'':'s'}</span></div></div>})}
+      {days.map(day=>{const rows=columns[day]||[];return <div key={'h'+day} className={'ww-time-head '+(day===ownToday?'ww-time-today':'')}><div className="ww-time-day-title"><strong>{labelDate(day,{weekday:'long'})}</strong></div><small>{labelDate(day,{day:'numeric',month:'short'})}{day===today?' · Today':''}</small><div className="ww-time-total">{day<today?'Past day':estimateLabel(plannedMinutes(rows))+' estimated'} <span>· {rows.length} task{rows.length===1?'':'s'}</span></div></div>})}
       <div className="ww-time-no-label">No time</div>
       {days.map(day=>{const rows=(columns[day]||[]).filter(t=>!hasPlannedStart(t));return <div key={'u'+day} data-mcp-day={day+':none'} className={'ww-time-untimed '+(target===day+':none'?'ww-time-target':'')} {...dayDrop(day)}>{groupingReady?rows.map(t=><div key={t.id} className={'ww-time-mini ww-kind-'+taskColour(t)+(selected.includes(t.id)?' ww-time-selected':'')} {...taskProps(t,day)}>{check(t)}<button type="button" title={t.client_name+' · '+t.name} onClick={()=>openEditor(t,day)} disabled={busy||day<today}><strong>{t.client_name}</strong><span>{t.name}</span></button></div>):rows.length>0?<div className="cb-skeleton-bar" style={{margin:5,height:18,width:'80%'}}/>:null}{day>=today&&onNewTask&&<button type="button" className="ww-time-add-day" disabled={busy} onClick={()=>onNewTask(day,null)} aria-label={'Create date-only task for '+day}><Plus size={12}/><span>Add task</span></button>}</div>})}
       <div className="ww-time-axis">{hours.map(h=><span key={h} style={{top:px(h-start)}}>{clockLabel(h)}</span>)}</div>
-      {days.map(day=>{const rows=columns[day]||[],past=day<today;const timed=layoutSlots(rows);return <div key={'b'+day} className={'ww-time-day '+(past?'ww-time-past':'')} data-date={day} onDragOver={e=>{if(past||busy||!dragIds().length)return;const minute=Math.max(start,Math.min(end-30,start+Math.floor((e.clientY-e.currentTarget.getBoundingClientRect().top)/px(30))*30));e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(day+':'+minute);}} onDrop={e=>{if(past||busy||!dragIds().length)return;const minute=Math.max(start,Math.min(end-30,start+Math.floor((e.clientY-e.currentTarget.getBoundingClientRect().top)/px(30))*30));dayDrop(day,minute).onDrop(e);}}>
+      {days.map(day=>{const rows=columns[day]||[],past=day<today;const timed=layoutSlots(rows);return <div key={'b'+day} className={'ww-time-day '+(past?'ww-time-past':'')} data-date={day} onDragOver={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(day+':'+minute);}} onDrop={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);dayDrop(day,minute).onDrop(e);}}>
         {slots.map((minute,i)=><button type="button" key={minute} data-mcp-day={day+':'+minute} className={'ww-time-slot '+(i%2===1?'ww-time-hour':'')+(target===day+':'+minute?' ww-time-target':'')} style={{top:px(minute-start),height:px(Math.min(30,end-minute))}} disabled={past||busy} onClick={()=>onNewTask?.(day,minute)} {...dayDrop(day,minute)} aria-label={'Create task '+day+' at '+clockLabel(minute)}><span><Plus size={12}/> Add task</span></button>)}
         {past&&<div className="ww-time-locked"><Lock size={13}/> Past day</div>}
         {!groupingReady&&timed.map(({task,start:at,end:finish,column,columns:count})=><div key={'loading:'+task.id} role="status" aria-label="Loading planned work" className="ww-time-card ww-kind-other" style={{top:px(at-start)+2,height:Math.max(16,px(finish-at)-3),left:'calc('+100*column/count+'% + 2px)',width:'calc('+100/count+'% - 4px)'}}><div className="cb-skeleton-bar" style={{height:10,width:'75%'}}/></div>)}
@@ -104,7 +117,7 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
           {!past&&!busy&&<div role="presentation" className="ww-time-resize" title="Drag to change the estimate; or click the task to edit" onPointerDown={e=>resizeStart(e,t,day)} onDragStart={e=>e.preventDefault()}/>}
         </div>})}
       </div>})}
-    </div>
+    </div></div>
     <div className="ww-time-legend">{TASK_COLOURS.map(([k,title])=><span key={k} className={'ww-kind-'+k}><i/>{title}</span>)}</div>
   </div>{editorModal}</>;
 }
