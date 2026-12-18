@@ -25,6 +25,8 @@ import {
 import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
 import McpSettings, {McpEnrollmentNotice} from "./McpSettings.jsx";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
+import QuickSwitchSetup, { useQuickSwitch } from "./QuickSwitch.jsx";
+import { quickSwitchRows, quickSwitchEligible } from "./quickSwitch.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
 import { userLocalClock, greetingForHour, PerspectiveCard, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
@@ -1286,7 +1288,7 @@ function WorkspaceLogo({ workspace, size = 22 }) {
   );
 }
 
-function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onComplete, onQuickMeeting, onStartTour, workspaces = [], activeWorkspaceId = "", onSwitchWorkspace, realIsSuperAdmin = false, demoViewMode = "super_admin", showDemoModeControls = true, onToggleDemoModeControls, timerActionPending = null }) {
+function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onComplete, onQuickMeeting, onStartTour, workspaces = [], activeWorkspaceId = "", onSwitchWorkspace, realIsSuperAdmin = false, demoViewMode = "super_admin", showDemoModeControls = true, onToggleDemoModeControls, timerActionPending = null, quickSwitchSetup = null }) {
   const isAdmin = isAdminRole(currentUser.role);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const workspaceMenuRef = useRef(null);
@@ -1356,6 +1358,7 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
             )}
           </div>
         )}
+        {quickSwitchSetup}
         <button className="cb-btn cb-btn-sm" data-tour="global-meeting" onClick={onQuickMeeting} title="Create a Google Meet now (Ctrl+Shift+M)">
           <Video size={13} />Meeting
         </button>
@@ -14783,19 +14786,20 @@ export default function App() {
     }
   }
 
-  async function startTask(taskId, startCount) {
+  async function startTask(taskId, startCount, quickSwitch = null) {
     if (!currentUser || timerActionPendingRef.current) return;
     const token = getToken();
     const memberId = currentUser.id;
-    if ("Notification" in window && Notification.permission === "default") {
+    if (!quickSwitch && "Notification" in window && Notification.permission === "default") {
       // Tied to this click so the browser treats it as a genuine user request, not spam
       Notification.requestPermission();
     }
-    enableIdleDetection({ allowPermissionPrompt: true });
+    if (!quickSwitch) enableIdleDetection({ allowPermissionPrompt: true });
     timerActionPendingRef.current = { taskId, action: "start" };
     setTimerActionPending(timerActionPendingRef.current);
     try {
-      const updated = await api.startTaskInteractive(taskId, startCount != null ? startCount : null);
+      const updated = quickSwitch ? await api.quickSwitchAction(quickSwitch) : await api.startTaskInteractive(taskId, startCount != null ? startCount : null);
+      if (quickSwitch && (getToken() !== token || currentUserRef.current?.id !== memberId)) return false;
       console.log("[timer-diagnostic] start response", {
         id: updated.id, status: updated.status,
         lastSegmentStart: updated.segments?.length ? updated.segments[updated.segments.length - 1].start : null,
@@ -14825,7 +14829,9 @@ export default function App() {
       if (pausedPreviousTask) {
         showToast(`Paused "${pausedPreviousTask.client_name}: ${pausedPreviousTask.name}" to start this task`);
       }
+      return updated.status === "running";
     } catch (err) {
+      if (quickSwitch) { if (getToken() === token && currentUserRef.current?.id === memberId) await reconcileTimerAfterUncertainRequest(err); return false; }
       if (err.status === 409 && err.message === "This task contains recorded time from a previous day. Please submit it before continuing your work today.") {
         if (getToken() !== token || currentUserRef.current?.id !== memberId) return;
         if (window.confirm(`${err.message}\n\nOpen the existing submission form?`)) {
@@ -14904,12 +14910,14 @@ export default function App() {
     noTrackHandledRef.current = false;
   }
 
-  async function pauseTask(taskId, endAt) {
+  async function pauseTask(taskId, endAt, quickSwitch = null) {
     if (timerActionPendingRef.current) return;
+    const token = getToken(), memberId = currentUser?.id;
     timerActionPendingRef.current = { taskId, action: "pause" };
     setTimerActionPending(timerActionPendingRef.current);
     try {
-      const updated = await api.pauseTaskInteractive(taskId, endAt);
+      const updated = quickSwitch ? await api.quickSwitchAction(quickSwitch) : await api.pauseTaskInteractive(taskId, endAt);
+      if (quickSwitch && (getToken() !== token || currentUserRef.current?.id !== memberId)) return false;
       console.log("[timer-diagnostic] pause response", {
         id: updated.id, status: updated.status,
         lastSegmentStart: updated.segments?.length ? updated.segments[updated.segments.length - 1].start : null,
@@ -14918,8 +14926,10 @@ export default function App() {
       });
       mergeTask(updated);
       startNoTrackCountdownFromClosedTask(updated);
+      return updated.status === "paused";
     } catch (err) {
-      await reconcileTimerAfterUncertainRequest(err);
+      if (!quickSwitch || (getToken() === token && currentUserRef.current?.id === memberId)) await reconcileTimerAfterUncertainRequest(err);
+      return false;
     } finally {
       if (timerActionPendingRef.current?.taskId === taskId && timerActionPendingRef.current?.action === "pause") {
         timerActionPendingRef.current = null;
@@ -15386,6 +15396,53 @@ export default function App() {
     showForgottenRecoveryPreview || forgotToTrackGapMsRef.current != null || !!sleepAlert || !!idleNoTrackAlert ||
     !!meetingAlert || !!meetingTrackPrompt || !!startCountPrompt || !!completingTask || !!timerActionPending ||
     showQuickMeeting || showAdHocMeeting || showManualHelp || showLearningDevelopmentTask || showAddMember || showManualAddMember;
+  // The native companion never receives the browser token, role or general API access.
+  const quickSwitchToken = getToken();
+  const quickSwitchPriorDay = task => {
+    const stamp = Date.now() + clockOffsetRef.current;
+    const zone = currentUser?.timezone_name;
+    const today = workDateKeyInTimeZone(stamp, zone);
+    return (task.segments || []).some(seg => {
+      const start = Date.parse(seg.start), end = seg.end ? Date.parse(seg.end) : stamp;
+      return Number.isFinite(start) && Number.isFinite(end) && Math.min(stamp, end) > start &&
+        workDateKeyInTimeZone(start, zone) < today;
+    });
+  };
+  const quickSwitch = useQuickSwitch({
+    scope: authState === "ready" && !duplicateTabBlocked && currentUser && !dataLoading && !loadError
+      ? JSON.stringify([activeWorkspaceId, currentUser.id, effectiveRole]) : "",
+    token: quickSwitchToken,
+    canConnect: () => !!quickSwitchToken && getToken() === quickSwitchToken && !duplicateTabBlocked && authState === "ready",
+    ready: () => !karbonFormBlocked && !karbonFormPreview && !sleepAlertRef.current &&
+      !idleNoTrackAlertRef.current && !timerActionPendingRef.current &&
+      forgotToTrackGapMsRef.current == null && !document.querySelector(".cb-overlay") &&
+      karbonLocalStatusRef.current?.("preflight") === "ready",
+    read: async (query, refresh, stillCurrent) => {
+      if (refresh) {
+        const fresh = await api.getTasksForTimerReconcile();
+        if (!stillCurrent()) return null;
+        setTasks(fresh);
+        return quickSwitchRows(fresh, currentUser.id, userLocalClock(new Date(), currentUser.timezone_name).dayKey,
+          query, taskClientLabel, taskDisplayHeading, matchesDashboardSearch, t => elapsedSeconds(t, Date.now() + clockOffsetRef.current), quickSwitchPriorDay);
+      }
+      return quickSwitchRows(tasksRef.current, currentUser.id, userLocalClock(new Date(), currentUser.timezone_name).dayKey,
+        query, taskClientLabel, taskDisplayHeading, matchesDashboardSearch, t => elapsedSeconds(t, Date.now() + clockOffsetRef.current), quickSwitchPriorDay);
+    },
+    act: async (row, runningId, runningSegment, stillCurrent) => {
+      const permission = await navigator.permissions?.query({name:"idle-detection"});
+      if (permission?.state !== "granted" || !stillCurrent()) return false;
+      const fresh = await api.getTasksForTimerReconcile();
+      if (!stillCurrent() || !checkPilotLocalLease(localStorage, localLeaseKeyRef.current, localTabIdRef.current, "renew")) return false;
+      const task = fresh.find(t => t.id === row.id);
+      const active = fresh.find(t => t.owner_id === currentUser.id && t.status === "running");
+      if (!quickSwitchEligible(task, currentUser.id, userLocalClock(new Date(), currentUser.timezone_name).dayKey) ||
+          task.status !== row.status || (task.status !== "running" && quickSwitchPriorDay(task)) || (task.segments?.at(-1)?.start || null) !== row.segment ||
+          (active?.id || null) !== runningId || (active?.segments?.at(-1)?.start || null) !== runningSegment || !stillCurrent()) return false;
+      setTasks(fresh);
+      const payload = {task_id: task.id, expected_status: row.status, expected_segment_start: row.segment, expected_running_id: runningId, expected_running_segment_start: runningSegment};
+      return task.status === "running" ? await pauseTask(task.id, undefined, payload) : await startTask(task.id, null, payload);
+    },
+  });
   karbonFormOpenRef.current = (metadata, workKey, taskContext) => {
     if (karbonFormBlocked || karbonFormPreview || sleepAlertRef.current || forgotToTrackGapMsRef.current != null ||
         document.querySelector(".cb-overlay")) return false;
@@ -15663,6 +15720,7 @@ export default function App() {
             showDemoModeControls={showDemoModeControls}
             onToggleDemoModeControls={toggleSuperAdminDemoControls}
             timerActionPending={timerActionPending}
+            quickSwitchSetup={<QuickSwitchSetup connection={quickSwitch} onEnableIdle={()=>enableIdleDetection({allowPermissionPrompt:true})} />}
           />
           <McpEnrollmentNotice key={`${activeWorkspaceId}:${currentUser.id}`} workspaceId={activeWorkspaceId} memberId={currentUser.id}/>
           {"Notification" in window && Notification.permission === "default" && !alertsBannerDismissed && (

@@ -281,6 +281,7 @@ export const api = {
   moveWorkweek: payload => request("/workweek", {method:"PATCH",body:JSON.stringify(payload)}),
   moveActiveWorkweekSlot: payload => request("/workweek/active-slot", {method:"PATCH",body:JSON.stringify(payload)}),
   getTasks: () => request("/tasks"),
+  quickSwitchAction: (payload) => request("/quick-switch/action", { method: "POST", body: JSON.stringify(payload) }, 8000),
   getTasksForTimerReconcile: () => request("/tasks", {}, 6000),
   createTask: (task) => request("/tasks", { method: "POST", body: JSON.stringify(task) }),
   startTask: (id, startCount, startAt) => {
