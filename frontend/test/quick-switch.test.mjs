@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {quickSwitchRows,quickSwitchEligible,parseQuickSwitchRequest} from '../src/quickSwitch.js';
+import {matchesDashboardSearch} from '../src/dashboardTodoGroups.js';
+const day = '2026-12-18';
+const t = (id, status, x={}) => ({id,status,owner_id:'me',execution_date:day,client_name:'Acme',name:id,segments:[],...x});
+const paused = t('prior','paused',{segments:[{start:'2026-12-18T09:00:00Z',end:'2026-12-18T09:05:00Z'}]});
+const running = t('running','running',{segments:[{start:'2026-12-18T09:06:00Z',end:null}]});
+const tasks = [t('planned','todo'),t('future','todo',{execution_date:'2026-12-19'}),t('other','running',{owner_id:'other'}),t('submitted','submitted'),paused,running,t('metric','todo',{tracks_number_label:'Bills'})];
+const rows = q => quickSwitchRows(tasks,'me',day,q,t=>t.client_name,t=>t.name,matchesDashboardSearch,()=>45);
+test('personal tasks only, correct recent priority and running timer',()=>{
+  const s = rows('');
+  assert.equal(s.running.id,'running');
+  assert.equal(s.previous,'prior');
+  assert.deepEqual(s.rows.map(x=>x.id),['prior','planned','metric']);
+  assert.equal(s.rows.find(x=>x.id==='metric').blocked,true);
+  assert.equal(quickSwitchEligible(tasks[2],'me',day),false);
+});
+test('uses existing dashboard search, does not return other employee or future work',()=>{
+  assert.deepEqual(rows('acme planned').rows.map(x=>x.id),['planned']);
+  assert.deepEqual(rows('future').rows,[]);
+  assert.deepEqual(rows('other').rows,[]);
+  assert.deepEqual(Object.keys(rows('planned').rows[0]).sort(),['blocked','client','elapsed','id','name','reason','segment','status']);
+});
+test('strict requests reject unsupported actions, payloads, versions and oversized input',()=>{
+  const base={v:1,id:'a'.repeat(32)};
+  assert.ok(parseQuickSwitchRequest(JSON.stringify({...base,type:'act',task:'abc'})));
+  assert.ok(parseQuickSwitchRequest(JSON.stringify({...base,type:'read',query:'abc',refresh:true})));
+  assert.ok(parseQuickSwitchRequest(JSON.stringify({...base,type:'clear'})));
+  for(const x of [{...base,type:'complete',task:'abc'},{...base,type:'act',task:'abc',endAt:'yesterday'},{...base,type:'read',query:'x'.repeat(161),refresh:true},{...base,v:2,type:'clear'},{...base,type:'act',task:'../secret'}]) assert.equal(parseQuickSwitchRequest(JSON.stringify(x)),null);
+});
+test('prior-day recorded task is blocked and never preselected', () => {
+  const s = quickSwitchRows(tasks,'me',day,'',t=>t.client_name,t=>t.name,matchesDashboardSearch,()=>45,t=>t.id==='prior');
+  assert.equal(s.previous,null);
+  assert.equal(s.rows[0].reason,'Submit previous day in ClockBook');
+  assert.equal(s.rows[0].blocked,true);
+});
