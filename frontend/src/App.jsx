@@ -20,6 +20,7 @@ import {
   CheckCircle2, Check, StickyNote, ClipboardList, LogOut, Settings, RotateCcw,
   Calendar as CalendarIcon, Video, Edit3, Ban, MoreVertical, HeartHandshake, Search, HelpCircle,
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
+  PanelLeftClose, PanelLeftOpen, Workflow, BarChart3, CalendarDays,
 } from "lucide-react";
 import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
 import McpSettings, {McpEnrollmentNotice} from "./McpSettings.jsx";
@@ -1191,15 +1192,44 @@ function reportModesForMember(member) {
   return modes;
 }
 
-function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false }) {
+function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false, pageScope = "" }) {
+  const [collapsed, setCollapsed] = useState(() => readNavigation(pageScope).sidebarCollapsed);
+  const [tooltip, setTooltip] = useState(null);
+  function toggleSidebar() {
+    const next = !collapsed;
+    setTooltip(null);
+    setCollapsed(next);
+    saveNavigation(pageScope, {sidebarCollapsed: next});
+  }
+  function showNavLabel(event, label) {
+    if (!collapsed) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mobile = window.innerWidth <= 760;
+    setTooltip({
+      label,
+      left: mobile ? Math.max(8, Math.min(rect.left, window.innerWidth - 228)) : rect.right + 8,
+      top: mobile ? rect.bottom + 8 : Math.max(18, Math.min(rect.top + rect.height / 2, window.innerHeight - 18)),
+      mobile,
+    });
+  }
+  useEffect(() => {
+    if (!tooltip) return;
+    const hide = () => setTooltip(null);
+    window.addEventListener("resize", hide);
+    window.addEventListener("scroll", hide, true);
+    return () => {
+      window.removeEventListener("resize", hide);
+      window.removeEventListener("scroll", hide, true);
+    };
+  }, [tooltip]);
   const items = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "workweek", label: "Planner", icon: CalendarIcon },
-    ...(isAdmin ? [{ id: "planner", label: "Automations", icon: CalendarIcon }] : []),
+    ...(isAdmin ? [{ id: "planner", label: "Automations", icon: Workflow }] : []),
     { id: "templates", label: "Templates", icon: ListTree },
     { id: "clients", label: "Clients", icon: Building2 },
-    { id: "calendar", label: "Calendar", icon: CalendarIcon },
-    { id: "insights", label: "Insights", icon: LayoutDashboard },
+    { id: "calendar", label: "Calendar", icon: CalendarDays },
+    { id: "insights", label: "Insights", icon: BarChart3 },
     { id: "export", label: "Export", icon: FileSpreadsheet },
     ...(karbonConnected ? [{ id: "reconcile", label: "Karbon Check", icon: CheckCircle2 }] : []),
     { id: "learning", label: "Learning & Development", icon: GraduationCap },
@@ -1208,21 +1238,37 @@ function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canV
     ...((isAdmin || alwaysShowSettings) ? [{ id: "settings", label: "Settings", icon: Settings }] : []),
   ];
   return (
-    <div className="cb-sidebar">
+    <aside className={`cb-sidebar${collapsed ? " cb-sidebar-collapsed" : ""}`} aria-label="ClockBook sidebar">
       <div className="cb-brand">
-        <div className="cb-brand-mark cb-season-brand-mark"><Clock size={15} /><SeasonalLogoHat now={now} timezoneName={timezoneName}/></div>
-        <div className="cb-brand-name cb-serif">Clockbook</div>
+        <div className="cb-brand-mark cb-season-brand-mark" aria-hidden="true"><Clock size={15} /><SeasonalLogoHat now={now} timezoneName={timezoneName}/></div>
+        {!collapsed && <div className="cb-brand-name cb-serif">Clockbook</div>}
+        <button type="button" className="cb-sidebar-toggle" onClick={toggleSidebar}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed} aria-controls="cb-primary-navigation">
+          {collapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}
+        </button>
       </div>
-      <div className="cb-nav">
+      <nav className="cb-nav" id="cb-primary-navigation" aria-label="Main navigation" onScroll={() => setTooltip(null)}>
         {items.map((it) => (
-          <button key={it.id} data-tour-nav={it.id} className={`cb-nav-item ${view === it.id ? "active" : ""}`} onClick={() => setView(it.id)}>
-            <it.icon size={16} />
-            {it.label}
+          <button type="button" key={it.id} data-tour-nav={it.id}
+            className={`cb-nav-item ${view === it.id ? "active" : ""}`}
+            aria-label={it.label} aria-current={view === it.id ? "page" : undefined}
+            onMouseEnter={e => showNavLabel(e, it.label)} onMouseLeave={() => setTooltip(null)}
+            onFocus={e => showNavLabel(e, it.label)} onBlur={() => setTooltip(null)}
+            onKeyDown={e => { if (e.key === "Escape") setTooltip(null); }}
+            onClick={() => { setTooltip(null); setView(it.id); }}>
+            <it.icon size={16} aria-hidden="true"/>
+            {!collapsed && <span className="cb-nav-label">{it.label}</span>}
           </button>
         ))}
-      </div>
-      <div className="cb-sidebar-foot" style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--ink-faint)", opacity: 0.9 }}>Time tracked here stays in your firm's own database until you export it.</div>
-    </div>
+      </nav>
+      {!collapsed && <div className="cb-sidebar-foot" style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--ink-faint)", opacity: 0.9 }}>Time tracked here stays in your firm's own database until you export it.</div>}
+      {collapsed && tooltip && createPortal(
+        <div className={`cb-sidebar-tooltip${tooltip.mobile ? " mobile" : ""}`} style={{left:tooltip.left,top:tooltip.top}} aria-hidden="true">{tooltip.label}</div>,
+        document.body
+      )}
+    </aside>
   );
 }
 
@@ -15512,7 +15558,7 @@ export default function App() {
   return (
     <div className={`cb-root${view === "planner" ? " cb-planner-root" : ""}`} spellCheck={false}>
       <div className="cb-shell">
-        <Sidebar now={now} timezoneName={currentUser.timezone_name} view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
+        <Sidebar key={pageScope} pageScope={pageScope} now={now} timezoneName={currentUser.timezone_name} view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
         <div className="cb-main">
           <TopBar
             currentUser={effectiveCurrentUser}
