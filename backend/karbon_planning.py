@@ -577,6 +577,8 @@ def import_work_records(core, payload, member, db, *, commit=True, verified=None
                     previous = task.execution_date
                     if previous and previous < today:
                         task.last_missed_plan_date = max(filter(None, (task.last_missed_plan_date, previous)))
+                    if previous != payload.execution_date or payload.execution_date is None:
+                        task.planned_start_minute = None
                     task.execution_date = payload.execution_date
                     task.plan_for_later = payload.execution_date is None
                     db.add(models.AuditEvent(actor_member_id=member.id, action='workweek_move', entity_type='TaskInstance', entity_id=task.id,

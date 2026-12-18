@@ -490,6 +490,8 @@ class TaskInstance(TenantScopedMixin, Base):
     source_template_category = Column(String, nullable=True)
     submitted_pod_id = Column(String, nullable=True)
     execution_date = Column(Date, nullable=True)  # Workweek only; independent of release/deadline.
+    planned_start_minute = Column(Integer, nullable=True)  # Local wall-clock minute, never a timer start.
+    estimated_minutes = Column(Integer, nullable=True)  # Optional planning estimate, not tracked time.
     plan_for_later = Column(Boolean, nullable=False, default=False, server_default=false())
     last_missed_plan_date = Column(Date, nullable=True)  # Latest missed commitment preserved on rescheduling.
     last_heartbeat_at = Column(DateTime, nullable=True)

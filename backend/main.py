@@ -624,6 +624,10 @@ def run_startup_migrations():
         with engine.begin() as conn:
             if "execution_date" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN execution_date DATE"))
+            if "planned_start_minute" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN planned_start_minute INTEGER"))
+            if "estimated_minutes" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN estimated_minutes INTEGER"))
             if "plan_for_later" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN plan_for_later BOOLEAN NOT NULL DEFAULT FALSE"))
             if "last_missed_plan_date" not in existing_task_columns:
@@ -5731,6 +5735,14 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
     return _move_workweek_records(payload, current_member, db, commit=True)
 
 
+def _validate_planned_slot(day, start, estimate):
+    """Planning metadata cannot create timer segments or span two calendar days."""
+    if start is not None and day is None:
+        raise HTTPException(400, "Select a planned date before choosing a start time")
+    if start is not None and estimate is not None and start + estimate > 1440:
+        raise HTTPException(400, "The estimate must fit within the planned calendar day")
+
+
 def _move_workweek_records(payload, current_member, db, *, commit, validate_only=False):
     target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
     if payload.execution_date and not (date(1900, 1, 1) <= payload.execution_date <= date(2100, 12, 31)):
@@ -5753,20 +5765,37 @@ def _move_workweek_records(payload, current_member, db, *, commit, validate_only
         if task.status != "todo" or task.submitted_at or task.submitted_by_id or any(not seg.get("end") for seg in (task.segments or [])):
             raise HTTPException(409, "Only queued tasks can be planned; refresh Planner")
         rows.append(task)
+    fields = payload.model_fields_set
+    if len(rows) != 1 and (payload.planned_start_minute is not None or "estimated_minutes" in fields):
+        raise HTTPException(400, "Schedule time and estimates for one task at a time")
+    slots = []
+    for task in rows:
+        # Legacy date-only moves preserve an estimate but never carry an old
+        # start time to another day (including when returning to Available).
+        start = (payload.planned_start_minute if "planned_start_minute" in fields else
+                 task.planned_start_minute if task.execution_date == payload.execution_date and payload.execution_date else None)
+        estimate = payload.estimated_minutes if "estimated_minutes" in fields else task.estimated_minutes
+        _validate_planned_slot(payload.execution_date, start, estimate)
+        slots.append((task, start, estimate))
     if validate_only:
         return rows
-    for task in rows:
+    for task, start, estimate in slots:
         previous = task.execution_date
+        old_start, old_estimate = task.planned_start_minute, task.estimated_minutes
         pending = payload.execution_date is None
-        if previous == payload.execution_date and task.plan_for_later == pending:
+        if previous == payload.execution_date and task.plan_for_later == pending and old_start == start and old_estimate == estimate:
             continue
         if previous and previous < today:
             task.last_missed_plan_date = max(filter(None, (task.last_missed_plan_date, previous)))
         task.execution_date = payload.execution_date
+        task.planned_start_minute = start
+        task.estimated_minutes = estimate
         task.plan_for_later = pending
         db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
             changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None,
-                     "missed_plan_date": task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None}))
+                     "missed_plan_date": task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None,
+                     "old_start_minute": old_start, "new_start_minute": start,
+                     "old_estimated_minutes": old_estimate, "new_estimated_minutes": estimate}))
     if commit:
         db.commit()
         for task in rows:
@@ -5843,13 +5872,28 @@ def _submitted_task_visible_to_admin_pod(task: models.TaskInstance, current_memb
 
 @app.post("/api/tasks", response_model=schemas.TaskOut, status_code=201)
 def create_task(payload: schemas.TaskCreate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    if payload.plan_for_later is None:
+    if payload.execution_date or payload.planned_start_minute is not None or payload.estimated_minutes is not None:
+        owner = current_member if not payload.owner_id or payload.owner_id == current_member.id else _require_member_in_scope(current_member, payload.owner_id, db)
+        day = payload.execution_date
+        today = _utc_naive_to_local(datetime.utcnow(), owner).date()
+        if day and (day < today or day.year > 2100 or day.year < 1900):
+            raise HTTPException(400, "Work can only be planned for today or a future date through 2100")
+        if day and payload.plan_for_later is True:
+            raise HTTPException(400, "Choose a planned date or Available work, not both")
+        _validate_planned_slot(day, payload.planned_start_minute, payload.estimated_minutes)
+        task = _create_task_record(payload, current_member, db, commit=False)
+        task.execution_date = day
+        task.plan_for_later = not bool(day)
+        task.planned_start_minute = payload.planned_start_minute
+        task.estimated_minutes = payload.estimated_minutes
+    elif payload.plan_for_later is None:
         return _create_task_record(payload, current_member, db, commit=True)
-    task = _create_task_record(payload, current_member, db, commit=False)
-    task.plan_for_later = payload.plan_for_later
-    if not payload.plan_for_later:
-        owner = current_member if task.owner_id == current_member.id else _require_member_in_scope(current_member, task.owner_id, db)
-        task.execution_date = _utc_naive_to_local(datetime.utcnow(), owner).date()
+    else:
+        task = _create_task_record(payload, current_member, db, commit=False)
+        task.plan_for_later = payload.plan_for_later
+        if not payload.plan_for_later:
+            owner = current_member if task.owner_id == current_member.id else _require_member_in_scope(current_member, task.owner_id, db)
+            task.execution_date = _utc_naive_to_local(datetime.utcnow(), owner).date()
     db.commit()
     db.refresh(task)
     return task
@@ -7010,6 +7054,7 @@ def reassign_task(task_id: str, payload: schemas.TaskReassign, current_member: m
         task.owner_id = target.id
         task.status = "todo"
         task.execution_date = None  # The new assignee plans their own day.
+        task.planned_start_minute = None
         task.last_heartbeat_at = None
         new_task = task
         action = "task_reassigned"
@@ -9524,6 +9569,46 @@ def _team_leave_detail(member, day, rows):
             label += f" · {halves[0]}"
         label += f" ({duration})"
     return {"label": label, "full_day": abs(total - capacity) < 0.001}
+
+
+@app.get("/api/planner/reminder-availability")
+def planner_reminder_availability(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Self-only leave guard for opt-in scheduled-task reminders.
+
+    No employee selector, absence details or provider data is returned.
+    Where leave is connected, fail closed on an unavailable or unknown result.
+    """
+    try:
+        credentials = _calamari_credentials(db)
+    except HTTPException:
+        return {"allowed": False, "leave_connected": True}
+    if not credentials:
+        # Standalone workspaces have no leave source to check.
+        return {"allowed": True, "leave_connected": False}
+    email = (current_member.email or "").strip().lower()
+    if not email:
+        return {"allowed": False, "leave_connected": True}
+    _enforce_rate_limit(db, f"planner-reminder-leave:{current_member.tenant_id}:{current_member.id}", 8, 3600)
+    work_date = datetime.now(timezone.utc).astimezone(_member_zone(current_member)).date().isoformat()
+    try:
+        rows = _calamari_post(credentials[0], credentials[1], "leave/request/v1/find-advanced", {"from": work_date, "to": work_date})
+    except HTTPException:
+        return {"allowed": False, "leave_connected": True}
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        return {"allowed": False, "leave_connected": True}
+    # Suppress on any approved leave day, including partial leave. This is
+    # deliberately conservative because work hours may vary by employee.
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if (str(row.get("employeeEmail") or "").strip().lower() == email
+                and str(row.get("status") or "").upper() in ("ACCEPTED", "APPROVED")
+                and str(row.get("absenceCategory") or "").upper() == "TIMEOFF"
+                and str(row.get("from") or "")[:10] <= work_date <= str(row.get("to") or "")[:10]):
+            return {"allowed": False, "leave_connected": True}
+    return {"allowed": True, "leave_connected": True}
 
 
 @app.get("/api/team/leave-today")
