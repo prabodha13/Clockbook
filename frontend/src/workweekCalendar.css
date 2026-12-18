@@ -17,6 +17,7 @@
 .ww-time-untimed{background:var(--paper,#f5f6f3);border-right:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-direction:column;min-height:36px;max-height:154px;overflow:auto;padding:4px;gap:3px;min-width:0}
 .ww-time-add-day{display:flex;align-items:center;justify-content:center;gap:3px;min-height:23px;border:1px dashed transparent;border-radius:4px;color:var(--ink-soft);font:inherit;font-size:11px;background:transparent;cursor:pointer}
 .ww-time-add-day:hover{border-color:var(--green);color:var(--green);background:var(--green-soft)}
+.ww-context-add{width:100%;margin:2px 0 4px;min-height:28px;border-color:var(--line);font-size:12px}
 .ww-time-mini{display:flex;align-items:flex-start;gap:4px;min-width:0;padding:4px;background:var(--ww-slot-color);border-left:3px solid var(--ww-slot-accent);border-radius:4px;cursor:grab;color:var(--ink)}
 .ww-time-mini>input,.ww-time-card-head>input{width:11px;height:11px;accent-color:#245740;flex:none;margin:2px 0 0}
 .ww-time-mini>button{border:0;background:transparent;min-width:0;color:inherit;padding:0;cursor:pointer;font:inherit;font-size:11px;text-align:left;line-height:1.25}

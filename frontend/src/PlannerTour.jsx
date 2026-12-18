@@ -3,13 +3,13 @@ import {placeTourPanel} from './plannerTourPosition.js';
 import {plannerTourSteps,radarTourSteps,karbonTourSteps,studioTourSteps,tourPhases,adjacentTourPhase,tourPhaseLabel} from './plannerTourSteps.js';
 import './plannerTour.css';
 
-export default function PlannerTour({active,karbonView,karbonEnabled,studioView,studioEnabled,plannedView,info,onViewChange,onFinish}) {
+export default function PlannerTour({active,calendarView=true,karbonView,karbonEnabled,studioView,studioEnabled,plannedView,info,onViewChange,onFinish}) {
   const [index,setIndex]=useState(0),[rect,setRect]=useState(null),[position,setPosition]=useState(null);
   const dialog=useRef(null),panel=useRef(null),wasActive=useRef(false);
   const phases=tourPhases({karbonEnabled,studioEnabled});
   const phase=studioView?'studio':karbonView?'karbon':plannedView?'radar':'planner';
   const nextPhase=adjacentTourPhase(phases,phase,1),previousPhase=adjacentTourPhase(phases,phase,-1);
-  const plannerSteps=plannerTourSteps({karbonEnabled,studioEnabled,plannedView});
+  const plannerSteps=plannerTourSteps({calendarView});
   const pending={target:'.kw-header',title:info?.error?'Karbon work unavailable':'Opening Karbon work',body:info?.error?'Karbon work could not be loaded. '+(nextPhase?'Continue to Plan Studio or go back to Planner.':'You can finish the tour or go back to Planner.'):'Your assigned work is loading. The tour will continue when the available controls are ready.'};
   const waiting=phase==='karbon'&&!info?.ready;
   const runSteps=phase==='studio'?studioTourSteps():phase==='karbon'?(waiting?[pending]:karbonTourSteps(info)):phase==='radar'?radarTourSteps():plannerSteps;
