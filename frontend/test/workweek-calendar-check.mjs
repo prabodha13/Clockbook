@@ -16,4 +16,8 @@ assert.equal(blocks[0].columns,2);assert.equal(blocks[1].columns,2);assert.notEq
 assert.equal(blocks[2].columns,1);assert.equal(blocks[2].end,750);
 assert.equal(taskColour({task_type:'Billable: Bookkeeping & VAT'}),'book');
 assert.equal(taskColour({task_type:'Billable: Payroll'}),'pay');
+assert.equal(taskColour({task_type:'CRO Compliance'}),'cro');
+assert.equal(taskColour({task_type:'Onboarding & CUCU'}),'setup');
+assert.equal(taskColour({task_type:'Billable: Review'}),'review');
+assert.equal(taskColour({task_type:'Bookkeeping',name:'Process payroll payment'}),'book');
 console.log('PASS: optional estimates, minutes, full-day ranges, overlapping task visibility and category colours');

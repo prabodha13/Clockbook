@@ -58,7 +58,7 @@ for(const step of studioTourSteps()){
   else for(const cls of step.target.split(' '))assert(review.includes(cls.slice(1)));
 }
 assert.match(week,/studioEnabled=\{mcpProposalsAvailable&&member.id===currentUser.id\}/);
-assert.match(week,/mcp-dedicated-page">\{tour\}<McpProposalReview/);
+assert.match(week,/\{tour\}\{commonHead\}<div className="ww-dedicated-content kw-dedicated-page mcp-dedicated-page"><McpProposalReview/);
 assert.match(week,/setProposalView\(next==='studio'&&mcpProposalsAvailable&&member.id===currentUser.id\)/);
 assert.match(week,/if\(karbonView\|\|proposalView\|\|plannedView\)tourView\('planner'\)/);
 assert.match(week,/setPlannedView\(next==='radar'\)/);

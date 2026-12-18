@@ -6,7 +6,8 @@ const app=source('App.jsx'), workweek=source('Workweek.jsx'), review=source('Mcp
 assert.match(app,/mcp_proposals_available: result\?\.mcp_proposals_available === true/);
 assert.match(app,/view === "workweek" && integrationStatus\.loaded && <Workweek mcpProposalsAvailable=\{integrationStatus\.mcp_proposals_available === true && effectiveCurrentUser\.id === currentUser\.id\}/);
 assert.match(workweek,/Karbon work<\/button>\}\{mcpProposalsAvailable&&member\.id===currentUser\.id&&<McpProposalNav/);
-assert.match(workweek,/if\(proposalView&&mcpProposalsAvailable&&member\.id===currentUser\.id\)return/);
+assert.match(workweek,/const studioActive=proposalView&&mcpProposalsAvailable&&member\.id===currentUser\.id/);
+assert.match(workweek,/if\(studioActive\)return[^\n]*\{commonHead\}[^\n]*<McpProposalReview/);
 assert.doesNotMatch(review,/getMcpProposalAccess\(|showModal\(|<dialog/);
 assert.match(review,/visibility:count\?"visible":"hidden"/);
 assert.match(review,/onDragStart=\{e=>startDrag\(e,row\)\}/);

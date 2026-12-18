@@ -25,7 +25,8 @@ assert.match(ui,/data-tour-radar-tab[^>]*aria-pressed=/);
 assert.match(ui,/groupPlannedDates\(w.items\)/);
 assert.match(ui,/workFailedOwner===member.id/);
 assert.match(ui,/Deadline details could not be loaded/);
-assert.match(ui,/hidden=\{plannedView\} aria-label="Week date navigation"/);
+assert.doesNotMatch(ui,/hidden=\{plannedView\} aria-label="Week date navigation"/);
+assert.match(ui,/className="ww-week-nav" aria-label="Week date navigation"/);
 // Deadline urgency is independent of the scheduled date and selected board week.
 const sample=[
   {id:'overdue',due:'2026-12-15',execution_date:'2027-01-10'},
