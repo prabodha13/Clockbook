@@ -6,7 +6,8 @@ const scope=navigationScope({id:'member1',tenant_id:'tenant1'}, 'tenant1');
 const other=navigationScope({id:'member1',tenant_id:'tenant2'}, 'tenant2');
 const otherUser=navigationScope({id:'member2',tenant_id:'tenant1'}, 'tenant1');
 assert.equal(readNavigation(scope,storage).page,'dashboard');
-saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerBacklogCollapsed:true},storage);
+assert.equal(readNavigation(scope,storage).plannerFullDay,true);
+saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerBacklogCollapsed:true,plannerFullDay:false},storage);
 saveNavigation(scope,{studioWeek:'2026-12-28',studioFollowing:true,studioWeekends:true,mappingsOpen:true},storage);
 const restored=readNavigation(scope,storage);
 assert.equal(restored.page,'workweek');
@@ -14,6 +15,7 @@ assert.equal(restored.plannerTab,'studio');
 assert.equal(restored.plannerWeek,'2026-12-21');
 assert.equal(restored.plannerWeekends,true);
 assert.equal(restored.plannerBacklogCollapsed,true);
+assert.equal(restored.plannerFullDay,false);
 assert.equal(restored.studioWeek,'2026-12-28');
 assert.equal(restored.studioFollowing,true);
 assert.equal(restored.studioWeekends,true);
@@ -32,6 +34,7 @@ for (const tab of ['studio','karbon','planned']) {
     assert.equal(readNavigation(scope,storage).studioWeek,'2026-12-28');
     assert.equal(readNavigation(scope,storage).plannerWeekends,true);
     assert.equal(readNavigation(scope,storage).mappingsOpen,true);
+    assert.equal(readNavigation(scope,storage).plannerFullDay,false);
     saveNavigation(scope,{page:'workweek'},storage);
     assert.equal(readNavigation(scope,storage).plannerTab,'week');
   }
@@ -39,6 +42,7 @@ for (const tab of ['studio','karbon','planned']) {
 // Existing browser records from before the fix must not reopen a stale tab.
 const key=[...map.keys()][0];
 map.set(key,JSON.stringify({scope,page:'dashboard',plannerTab:'studio',plannerWeek:'2026-12-21'}));
+assert.equal(readNavigation(scope,storage).plannerFullDay,true);
 assert.equal(readNavigation(scope,storage).plannerTab,'week');
 saveNavigation(scope,{page:'workweek'},storage);
 assert.equal(readNavigation(scope,storage).plannerTab,'week');
@@ -46,6 +50,7 @@ saveNavigation(scope,{page:'workweek',plannerTab:'studio'},storage);
 assert.equal(readNavigation(scope,storage).plannerTab,'studio');
 for(const s of [other,otherUser,'']) {
   assert.equal(readNavigation(s,storage).page,'dashboard');
+  assert.equal(readNavigation(s,storage).plannerFullDay,true);
   assert.equal(readNavigation(s,storage).plannerTab,'week');
 }
 for(const page of ['dashboard','workweek','templates','clients','calendar','insights','export','learning','staff']) assert.equal(allowedNavigationPage(page),true);

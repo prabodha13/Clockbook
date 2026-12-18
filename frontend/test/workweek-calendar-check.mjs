@@ -50,3 +50,14 @@ assert.doesNotMatch(studio,/> My work<\/button>|className="cb-page-title cb-seri
 assert.match(studio,/Show following week/);
 assert.match(studio,/Show weekends/);
 console.log('PASS: calendar viewport, shared studio navigation and unchanged drag scaling');
+
+// Default all-day view preserves date-only work and only one sidebar toggle.
+const weekSource=source('Workweek.jsx');
+assert.match(weekSource,/useState\(savedNavigation.plannerFullDay\)/);
+assert.match(weekSource,/plannerFullDay:fullDay/);
+assert.match(weekSource,/\{day&&<button type="button" className="ww-expand" aria-label=\{`Expand/);
+assert.match(weekSource,/aria-label="Collapse available work"/);
+assert.match(weekSource,/aria-label="Expand available work"/);
+assert.match(css,/\.ww-time-no-label,\.ww-time-untimed\{position:sticky;top:var\(--ww-time-head-height,66px\)/);
+assert.match(calendar,/el.style.setProperty\('--ww-time-head-height',headerHeight\+'px'\)/);
+console.log('PASS: default full-day preference, sticky date-only row, and one available-work collapse/restore control');
