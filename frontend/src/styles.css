@@ -207,10 +207,17 @@ html, body, #root {
 .cb-dashboard-focus .cb-dashboard-toolbar { justify-content: flex-start; }
 /* One stable, sticky control strip for both personal Dashboard views.
    The existing scroll container and global timer bar remain unchanged. */
-.cb-dashboard-sticky { position: sticky; top: -26px; z-index: 25; display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 8px 0; margin: -8px 0 12px; background: var(--paper); border-bottom: 1px solid var(--line); }
+/* Start the strip at its sticky position so changing view (and resetting
+   scroll height) cannot move it between the padded and pinned positions. */
+.cb-content[data-view="dashboard"]:has(> .cb-dashboard) { padding-top: 0; }
+.cb-dashboard-sticky { position: sticky; top: 0; z-index: 25; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; padding: 8px 0; margin: 0 0 12px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.cb-dashboard-sticky .cb-dashboard-view-controls { align-content: flex-start; }
+.cb-dashboard-sticky .cb-dashboard-view-controls .cb-tabs { min-height: 38px; align-items: center; }
+.cb-dashboard-sticky .cb-dashboard-person-picker .cb-input,
+.cb-dashboard-sticky .cb-dashboard-task-search .cb-input { height: 38px; }
 .cb-dashboard-sticky .cb-tab-plain { font-weight: 600; }
 .cb-dashboard-sticky .cb-tab-plain.active { color: var(--green); }
-.cb-dashboard-sticky .cb-dashboard-task-search { position: relative; flex: 0 1 460px; width: min(460px,100%); min-width: min(240px,100%); margin: 0 0 0 auto; }
+.cb-dashboard-sticky .cb-dashboard-task-search { position: relative; flex: 0 1 460px; width: min(460px,100%); min-width: min(240px,100%); margin: 5px 0 0 auto; }
 .cb-quick-task-input { position: relative; }
 .cb-quick-task-input > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-soft); pointer-events: none; }
 .cb-quick-task-input input::-webkit-search-cancel-button { display: none; }
@@ -227,7 +234,6 @@ html, body, #root {
 .cb-quick-task-empty { padding: 14px; font-size: 13px; color: var(--ink-soft); }
 .cb-content[data-view="dashboard"] .cb-task-row:focus { outline: 2px solid var(--green); outline-offset: -2px; background: #EAF3EC; }
 @media (max-width:760px) {
-  .cb-dashboard-sticky { top: -16px; }
   .cb-dashboard-sticky .cb-dashboard-task-search { flex: 1 1 100%; width: 100%; max-width: none; margin-left: 0; }
 }
 
