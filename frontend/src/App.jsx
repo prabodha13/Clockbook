@@ -7442,7 +7442,7 @@ function InsightsView({ members, currentUser, isAdmin, forceSelfOnly = false, po
   const selectedClientWork = clientWorkClients.find((client) => client.client_id === clientWorkClientId) || clientWorkClients[0] || null;
 
   return (
-    <div style={{ maxWidth: 1460, margin: "0 auto" }}>
+    <div className="cb-insights-content">
       <div style={{ marginBottom: 18 }}>
         <div style={{ marginBottom: 12 }}>
           <div className="cb-page-title cb-serif" style={{ fontSize: 30, lineHeight: 1.05 }}>Insights</div>
@@ -15583,7 +15583,7 @@ export default function App() {
           {"Notification" in window && Notification.permission === "default" && !alertsBannerDismissed && (
             <AlertsBanner onEnable={handleEnableAlerts} onDismiss={() => setAlertsBannerDismissed(true)} />
           )}
-          <div className="cb-content">
+          <div className="cb-content" data-view={view}>
             {view === "dashboard" && (
               <Dashboard
                 tasks={tasks} now={now} currentUser={effectiveCurrentUser} members={members} pods={pods} isAdmin={isAdmin}
