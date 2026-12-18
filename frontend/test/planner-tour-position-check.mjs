@@ -40,15 +40,15 @@ for(const karbonEnabled of [false,true])for(const studioEnabled of [false,true])
     assert.equal(adjacentTourPhase(expected,expected[i],-1),expected[i-1]??null);
   }
   const steps=plannerTourSteps(options);
-  assert.equal(steps.some(s=>s.target==='[data-tour-studio-tab]'),studioEnabled);
-  assert.equal(steps.some(s=>s.target==='[data-tour-karbon-tab]'),karbonEnabled);
+  assert.equal(steps.length,4);
+  assert.ok(!steps.some(s=>s.target==='[data-tour-new-task]'||s.target==='[data-tour-studio-tab]'||s.target==='[data-tour-karbon-tab]'));
 }
 assert.equal(tourPhaseLabel('studio'),'Plan Studio');
 assert.equal(tourPhaseLabel('radar'),'Work Radar');
 assert.equal(adjacentTourPhase(['planner'],'studio',1),null);
 assert.equal(karbonTourSteps().some(s=>s.title==='Update Karbon status'),false);
 assert.equal(karbonTourSteps({allowStatus:true,allowClose:true}).length,karbonTourSteps().length+2);
-assert.equal(studioTourSteps().length,4);
+assert.equal(studioTourSteps().length,3);
 const review=src('McpProposalReview.jsx'),week=src('Workweek.jsx'),tour=src('PlannerTour.jsx');
 assert.match(review,/data-tour-studio-tab onClick=\{onClick\}>Plan Studio/);
 assert.match(review,/data-tour-studio-heading=\{active\?'':undefined\}/);
@@ -64,9 +64,13 @@ assert.match(week,/if\(karbonView\|\|proposalView\|\|plannedView\)tourView\('pla
 assert.match(week,/setPlannedView\(next==='radar'\)/);
 assert.match(tour,/plannedView\?'radar':'planner'/);
 assert.match(tour,/phase==='radar'\?radarTourSteps\(\)/);
-assert.equal(radarTourSteps().length,3);
+assert.equal(radarTourSteps().length,2);
 for(const step of radarTourSteps()) assert(week.includes(step.target.slice(1,-1)));
-assert(plannerTourSteps().some(step=>step.target==='[data-tour-radar-tab]'));
+assert.ok(plannerTourSteps({calendarView:false}).some(step=>step.target==='.ww-calendar'));
+assert.ok(plannerTourSteps({calendarView:true}).some(step=>step.target==='.ww-time-calendar'));
+assert.equal(karbonTourSteps().length,3);
+assert.doesNotMatch(week,/data-tour-new-task/);
+assert.match(week,/Add task to Available work/);
 assert.match(tour,/index===null\?runSteps.length-1/);
 assert.doesNotMatch(tour,/api\.|stageMcpPlan|approveMcpProposal/);
 console.log('PASS: Plan Studio branding and guided tour, conditional access, forward/back navigation and no work mutations');
