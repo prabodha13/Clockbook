@@ -8,7 +8,8 @@ const other=navigationScope({id:'member1',tenant_id:'tenant2'}, 'tenant2');
 const otherUser=navigationScope({id:'member2',tenant_id:'tenant1'}, 'tenant1');
 assert.equal(readNavigation(scope,storage).page,'dashboard');
 assert.equal(readNavigation(scope,storage).plannerFullDay,true);
-saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerView:'board',plannerBacklogCollapsed:true,plannerFullDay:false},storage);
+assert.equal(readNavigation(scope,storage).sidebarCollapsed,false);
+saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerView:'board',plannerBacklogCollapsed:true,plannerFullDay:false,sidebarCollapsed:true},storage);
 saveNavigation(scope,{studioWeek:'2026-12-28',studioFollowing:true,studioWeekends:true,mappingsOpen:true},storage);
 const restored=readNavigation(scope,storage);
 assert.equal(restored.page,'workweek');
@@ -16,6 +17,7 @@ assert.equal(restored.plannerTab,'studio');
 assert.equal(restored.plannerWeek,'2026-12-21');
 assert.equal(restored.plannerWeekends,true);
 assert.equal(restored.plannerView,'board');
+assert.equal(restored.sidebarCollapsed,true);
 assert.equal(restored.plannerBacklogCollapsed,true);
 assert.equal(restored.plannerFullDay,false);
 assert.equal(restored.studioWeek,'2026-12-28');
@@ -40,6 +42,7 @@ for (const tab of ['week','studio','karbon','planned']) {
     assert.equal(readNavigation(scope,storage).studioWeek,'2026-12-28');
     assert.equal(readNavigation(scope,storage).plannerWeekends,true);
     assert.equal(readNavigation(scope,storage).plannerView,'board');
+    assert.equal(readNavigation(scope,storage).sidebarCollapsed,true);
     assert.equal(readNavigation(scope,storage).plannerBacklogCollapsed,true);
     assert.equal(readNavigation(scope,storage).mappingsOpen,true);
     assert.equal(readNavigation(scope,storage).plannerFullDay,false);
@@ -64,6 +67,7 @@ for(const s of [other,otherUser,'']) {
   assert.equal(readNavigation(s,storage).page,'dashboard');
   assert.equal(readNavigation(s,storage).plannerFullDay,true);
   assert.equal(readNavigation(s,storage).plannerTab,'week');
+  assert.equal(readNavigation(s,storage).sidebarCollapsed,false);
 }
 for(const page of ['dashboard','workweek','templates','clients','calendar','insights','export','learning','staff']) assert.equal(allowedNavigationPage(page),true);
 for(const page of ['planner','reports','settings','reconcile','invalid']) assert.equal(allowedNavigationPage(page),false);
