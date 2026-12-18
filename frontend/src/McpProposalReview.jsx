@@ -16,7 +16,7 @@ const expiryLabel=value=>new Date(value*1000).toLocaleString([], {month:'short',
 function periodLabel(p){return p?[p.type,p.year,p.number!=null?`Period ${p.number}`:null,p.start,p.end].filter(x=>x!=null).join(' / '):'Not selected';}
 
 // Access is already prefetched by the app. Only the count refreshes asynchronously.
-export function McpProposalNav({onClick}){
+export function McpProposalNav({onClick,active=false,disabled=false}){
   const [count,setCount]=useState(0);
   useEffect(()=>{
     let live=true,loading=false;
@@ -27,7 +27,7 @@ export function McpProposalNav({onClick}){
     document.addEventListener('visibilitychange',refresh);window.addEventListener('focus',refresh);
     return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('focus',refresh);};
   },[]);
-  return <button type="button" className="cb-btn mcp-proposal-nav" aria-label={count?`Plan Studio, ${count} pending draft item${count===1?'':'s'}`:'Plan Studio'} title={count?`${count} pending draft item${count===1?'':'s'}`:undefined} data-tour-studio-tab onClick={onClick}>Plan Studio<span className="mcp-proposal-count" style={{visibility:count?"visible":"hidden"}} aria-hidden={!count}>{count||0}</span></button>;
+  return <button type="button" className="cb-btn mcp-proposal-nav" aria-pressed={active} disabled={disabled} aria-label={count?`Plan Studio, ${count} pending draft item${count===1?'':'s'}`:'Plan Studio'} title={count?`${count} pending draft item${count===1?'':'s'}`:undefined} data-tour-studio-tab onClick={onClick}>Plan Studio<span className="mcp-proposal-count" style={{visibility:count?"visible":"hidden"}} aria-hidden={!count}>{count||0}</span></button>;
 }
 
 function Detail({item}){

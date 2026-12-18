@@ -6,7 +6,7 @@ export function reminderClock(now,zone){
 export const reminderKey=t=>t.id+':'+t.execution_date+':'+t.planned_start_minute;
 export function duePlannerTask(tasks,owner,clock,now,decisions={}){
   return tasks.filter(t=>{
-    if(t.owner_id!==owner||t.status!=='todo'||t.submitted_at||(t.segments||[]).length||t.execution_date!==clock.day||!hasPlannedStart(t))return false;
+    if(t.planned_reminder_enabled!==true||t.owner_id!==owner||t.status!=='todo'||t.submitted_at||(t.segments||[]).length||t.execution_date!==clock.day||!hasPlannedStart(t))return false;
     const decision=decisions[reminderKey(t)];
     if(decision==='dismissed')return false;
     if(typeof decision==='number')return now>=decision && now<decision+600000;

@@ -31,12 +31,19 @@ export function layoutSlots(rows){
   if(cluster.length)flush();
   return result;
 }
+export const TASK_COLOURS=[['book','Bookkeeping & VAT'],['pay','Payroll'],['year','Year-end & compliance'],['tax','Tax'],['cro','CRO & company secretarial'],['review','Review'],['setup','Onboarding & clean-up'],['admin','Internal admin'],['other','Other work']];
 export function taskColour(task){
   const s=String(task?.task_type||'').toLowerCase();
+  // Classification is visual only and comes from the configured task type,
+  // never from words in the task title.
   if(/book.?keep|accounts payable|receivab|creditor|\bvat\b/.test(s))return 'book';
   if(/payroll/.test(s))return 'pay';
-  if(/year.end|accounts production|compliance/.test(s))return 'year';
+  if(/clean.?up|catch.?up|onboard|cucu/.test(s))return 'setup';
+  if(/\bcro\b|company secretarial|secretarial/.test(s))return 'cro';
+  if(/year.end|accounts production/.test(s))return 'year';
   if(/tax|cgt|ct1|form 11/.test(s))return 'tax';
+  if(/compliance/.test(s))return 'year';
+  if(/review/.test(s))return 'review';
   if(/internal|non.billable|admin/.test(s))return 'admin';
   return 'other';
 }

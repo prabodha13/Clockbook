@@ -39,6 +39,7 @@ export function sanitizeNavigation(value) {
     plannerWeek: safeDay(v.plannerWeek),
     plannerWeekends: v.plannerWeekends === true,
     plannerView: v.plannerView === "board" ? "board" : "calendar",
+    plannerBacklogCollapsed: v.plannerBacklogCollapsed === true,
     studioWeek: safeDay(v.studioWeek),
     studioWeekends: v.studioWeekends === true,
     studioFollowing: v.studioFollowing === true,

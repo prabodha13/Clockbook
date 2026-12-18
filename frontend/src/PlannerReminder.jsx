@@ -4,37 +4,29 @@ import {api,getToken} from './api.js';
 import {clockLabel,estimateLabel} from './workweekCalendar.js';
 import {reminderClock,reminderKey,duePlannerTask,readReminderDecisions} from './plannerReminders.js';
 
-function readEnabled(key){try{return !!key&&localStorage.getItem(key)==='1';}catch{return false;}}
 function readDecisions(key,day){try{return readReminderDecisions(localStorage,key,day);}catch{return {};}}
-export function usePlannerReminderPreference(user,workspace){
-  const key=user?.id&&workspace?'clockbook.planning-reminders.v1:'+workspace+':'+user.id:'';
-  const [pref,setPref]=useState({key:'',enabled:false});
-  const enabled=pref.key===key?pref.enabled:readEnabled(key);
-  function setEnabled(value){if(!key)return;try{localStorage.setItem(key,value?'1':'0');}catch{}setPref({key,enabled:!!value});}
-  return {enabled,setEnabled};
-}
 
 // No background timer creation. This component only offers a user action
 // while an authorised, active ClockBook window is open.
-export default function PlannerReminder({user,workspace,tasks,now,enabled,blocked,onStart,runningTask}){
+export default function PlannerReminder({user,workspace,tasks,now,blocked,onStart,runningTask}){
   const key='clockbook.planning-reminder-decisions.v1:'+workspace+':'+user.id;
   const clock=useMemo(()=>{try{return reminderClock(now,user.timezone_name);}catch{return null;}},[Math.floor(now/60000),user.timezone_name]);
   const [saved,setSaved]=useState(()=>({day:clock?.day,items:readDecisions(key,clock?.day)}));
   const [availability,setAvailability]=useState(null),[snooze,setSnooze]=useState(10);
   const notified=useRef(new Set()),notification=useRef(null);
   const decisions=saved.day===clock?.day?saved.items:readDecisions(key,clock?.day);
-  const due=enabled&&!blocked&&clock?duePlannerTask(tasks,user.id,clock,now,decisions):null;
+  const due=!blocked&&clock?duePlannerTask(tasks,user.id,clock,now,decisions):null;
   const dueKey=due?reminderKey(due):'';
   const signal=dueKey+':'+(decisions[dueKey]||'initial');
   const checked=availability?.day===clock?.day&&availability?.until>now;
   useEffect(()=>{
-    if(!dueKey||checked||!enabled||blocked||!clock)return;
+    if(!dueKey||checked||blocked||!clock)return;
     let active=true;const token=getToken(),day=clock.day;
     api.getPlannerReminderAvailability().then(res=>{
       if(active&&token===getToken())setAvailability({day,allowed:res?.allowed===true,until:Date.now()+900000});
     }).catch(()=>{if(active&&token===getToken())setAvailability({day,allowed:false,until:Date.now()+300000});});
     return()=>{active=false;};
-  },[dueKey,checked,enabled,blocked,clock?.day]);
+  },[dueKey,checked,blocked,clock?.day]);
   const visible=!!due&&checked&&availability?.allowed===true;
   useEffect(()=>{
     if(!visible||notified.current.has(signal))return;
