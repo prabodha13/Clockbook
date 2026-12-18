@@ -18,7 +18,7 @@ import models as m
 import planner
 import karbon_planning
 import main as core  # import helpers only; never run core.app or its lifespan
-from mcp_phase2_contracts import CONTRACTS, display, HIDDEN
+from mcp_phase2_contracts import CONTRACTS, display, HIDDEN, TASK_CLASSIFICATION_GUIDANCE
 
 
 class Unavailable(Exception):
@@ -486,7 +486,22 @@ def context(db,member,p):
     role_rows=scoped(db,member,m.Role).order_by(m.Role.name,m.Role.id).limit(101).all()
     type_rows=scoped(db,member,m.TaskTypeOption).order_by(m.TaskTypeOption.name,m.TaskTypeOption.id).limit(101).all()
     selected_row=scoped(db,member,m.TaskTypeOption).filter_by(name=selected_type).first() if selected_type and not excluded_type(selected_type) else None
+    classification_status=None
+    classification_guidance=None
+    if kind=='ordinary':
+        classification_guidance=TASK_CLASSIFICATION_GUIDANCE
+        if rule.get('ambiguous'):
+            classification_status='conflicting_mappings'
+        elif selected_type and not selected_row:
+            classification_status='unknown_task_type'
+        elif selected:
+            classification_status='template_type_selected'
+        elif selected_row:
+            classification_status='configured_type_selected'
+        else:
+            classification_status='selection_needed'
     return dict(client_id=client_id,kind=kind,work_id=work_id,previous_task_id=previous,template_policy=policy,mapped_work_type=mapped_work_type,
+        classification_status=classification_status,classification_guidance=classification_guidance,
         template_id=mapped_template if safe_id(mapped_template) else None,template_ids=mapped_templates,template_task=selected,task_type=type_item(selected_row) if selected_row else None,
         available_work_roles=[display(r.name) for r in role_rows[:100] if not HIDDEN.search(r.name)],
         available_task_types=[type_item(r) for r in type_rows[:100] if not excluded_type(r.name)],catalogue_partial=len(role_rows)>100 or len(type_rows)>100,

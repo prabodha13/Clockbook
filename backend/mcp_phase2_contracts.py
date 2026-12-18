@@ -96,12 +96,24 @@ class PlanInput(PageInput):
         return self
 
 
+# Shared model-facing guidance. Classifications are based on work performed,
+# not an inferred keyword-to-billing-category mapping.
+TASK_CLASSIFICATION_GUIDANCE = (
+    'Classify the activity being performed, not the words, client, or employee role. '
+    'Processing payments to creditors, including wages, is payments/accounts payable or bookkeeping, '
+    'not Payroll merely because wages are included. Payroll means preparing or processing payroll itself. '
+    "Use the workspace's actual configured types and relevant templates. "
+    'If the purpose or category is unclear, ask the employee before drafting; '
+    'never guess or substitute a category to bypass a template rule.'
+)
+
+
 class ContextInput(Closed):
     client_id: Id | None = None
     template_task_id: Id | None = None
-    task_type: Query = ''
-    work_type: Query = ''
-    task_name: Annotated[str, Field(max_length=240)] = ''
+    task_type: Query = Field(default='', description='Exact configured ClockBook task type, chosen by actual activity. Leave blank to discover the catalogue before choosing.')
+    work_type: Query = Field(default='', description='Actual work category, not a keyword or an unrelated category. Leave blank when discovering options; clarify ambiguous work before drafting.')
+    task_name: Annotated[str, Field(max_length=240)] = Field(default='', description='Faithful description of the requested activity, including its purpose; never rename work to evade a mapping.')
     karbon_work_id: Id | None = None
     previous_task_id: Id | None = None
 
@@ -244,6 +256,10 @@ class ContextResult(Closed):
     available_work_roles: list[Text] = Field(max_length=100)
     available_task_types: list[TaskTypeItem] = Field(max_length=100)
     catalogue_partial: bool
+    # The status identifies whether a type has been supplied and exists; it
+    # does not certify the semantic accuracy of that selection.
+    classification_status: Literal['selection_needed','configured_type_selected','template_type_selected','unknown_task_type','conflicting_mappings'] | None = None
+    classification_guidance: Text | None = None
     karbon_source: Literal['live','recent_snapshot','none'] | None = None
     karbon_fetched_at: FetchedTime | None = None
     karbon_partial: bool = False
@@ -272,5 +288,25 @@ DESCRIPTIONS = {
     'get_my_karbon_work': 'Read your assigned outstanding work and deadlines. Outstanding does not prove work is unfinished. Confirm with the employee before planning. Results may be incomplete.',
     'get_my_tasks': 'Read your own operational tasks, work associations and planning dates.',
     'get_my_plan': 'Read your planned, available and missed work for a calendar range. Draft proposals are not applied work; if available, also read get_my_pending_proposals before preparing a plan.',
-    'get_task_creation_context': 'Read creation requirements before drafting any new work, including ordinary ClockBook tasks. For ordinary work supply the actual work_type (e.g. Bookkeeping), task_type and task_name, not just the client. Existing Karbon work type mappings also apply to ordinary MCP requests. If template_policy is mandatory, retrieve only the returned template_ids using get_task_templates, select actual template task IDs and existing bank accounts when specified. If choices are missing, prepare a template_setup draft for the employee to complete in Plan Studio, or ask the employee. Never create bank account records. Suggested permits custom or one allowed template; never substitute an unrelated task type to avoid a mapping. A context blocked only by missing mandatory template selections may use template_setup; any other blocked context must be resolved before drafting. This read does not create or change work.',
+    'get_task_creation_context': (
+        'Read creation requirements before drafting any new work. For ordinary work first inspect '
+        'available_task_types and available_work_roles if the correct classification is not already known: '
+        'supply the client and real task_name without a guessed task_type or work_type. '
+        + TASK_CLASSIFICATION_GUIDANCE +
+        ' Then read context again with the actual work_type, exact task_type and task_name. '
+        'A configured_type_selected status only verifies the name exists, not that the work was classified correctly. '
+        'Use an explicitly requested valid classification unless it conflicts with the actual activity or mapping; '
+        'ask for clarification in that case. For linked Karbon work use its work ID and real mapping. '
+        'Existing Karbon work type mappings also apply to ordinary MCP requests. '
+        'If template_policy is mandatory, retrieve only the returned template_ids using get_task_templates, '
+        'select actual appropriate template task IDs and existing bank accounts when specified. '
+        'If no mapped template task describes the requested activity, do not substitute an unrelated task; '
+        'explain that the mapping or template needs administrator review. '
+        'Do not infer the work category from a template simply because it is available. '
+        'Once classification is resolved, missing mandatory template selections may use template_setup '
+        'for the employee to complete in Plan Studio, or ask the employee. '
+        'Never create bank account records. Suggested permits custom or one allowed template; '
+        'never substitute an unrelated task type to avoid a mapping. Any other blocked context must be '
+        'resolved before drafting. This read does not create or change work.'
+    ),
 }

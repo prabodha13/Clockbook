@@ -2,7 +2,7 @@
 from datetime import date
 from typing import Annotated, Literal
 from pydantic import Field, AfterValidator, model_validator, field_validator, model_serializer
-from mcp_phase2_contracts import Closed, Id, Text, Period, clean_projection, AccountLabel, CalendarDate
+from mcp_phase2_contracts import Closed, Id, Text, Period, clean_projection, AccountLabel, CalendarDate, TASK_CLASSIFICATION_GUIDANCE
 
 
 def valid_day(v):
@@ -30,8 +30,8 @@ class PeriodSelection(Closed):
 
 class CreateFields(Closed):
     client_id: Id
-    work_role: Choice
-    task_type: Choice
+    work_role: Choice = Field(description="Exact configured role appropriate to the activity; use the selected template task role when applicable.")
+    task_type: Choice = Field(description="Exact configured type for the actual activity, or the type of the selected template task. Do not classify by keyword alone.")
     template_task_id: Id | None = None
     bank_account_id: Id | None = None
     period: PeriodSelection | None = None
@@ -40,8 +40,8 @@ class CreateFields(Closed):
 
 class Ordinary(CreateFields):
     kind: Literal['ordinary']
-    name: Name | None = None
-    work_type: Choice | None = None
+    name: Name | None = Field(default=None, description="Accurate name for the activity requested by the employee.")
+    work_type: Choice | None = Field(default=None, description="Actual work category checked against creation context. Resolve classification ambiguity before proposing.")
 
     @model_serializer(mode='wrap')
     def serialize_ordinary(self, handler):
@@ -273,7 +273,7 @@ WRITE_CONTRACTS = {
     'get_my_pending_proposals': (PendingProposalsRequest, PendingProposalsResult),
 }
 WRITE_DESCRIPTIONS = {
-    'prepare_task_creation': 'First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. Read get_task_creation_context for every new task, including ordinary requests: pass the real work_type, task_type and task_name. For ordinary creations pass the same work_type in the proposal. Existing saved Karbon work type mappings are enforced for both ordinary work and Karbon imports. Mandatory work must use actual task IDs from an allowed template (including required bank accounts); choose one template per work item. When the employee specifies the template, tasks and existing bank accounts, prepare the configured ordinary or karbon_import tasks directly. If required selections are missing or unclear, prepare a single template_setup item with actual client_id, work_type, name and planned_date (and karbon_work_id and expected_deadline for linked work). This is a non-executable draft; the employee completes setup in Plan Studio. Never invent selections, create bank accounts, or rename work/change task type to evade a mapping. Suggested allows custom work or one mapped template. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.',
+    'prepare_task_creation': (TASK_CLASSIFICATION_GUIDANCE + ' First call get_my_pending_proposals to avoid drafting work already pending in Plan Studio. Prepare up to ten tasks for your own work. Includes template work, assigned Karbon work and eligible continuation tasks. Read get_task_creation_context for every new task; for ordinary requests, discover the configured types before selecting if needed, then check the real work_type, exact task_type and task_name. Check the chosen type against the requested activity before drafting; a configured type is not necessarily the correct type. If two categories plausibly apply, ask the employee which applies before creating any proposal. The actual linked Karbon work type is authoritative for linked imports. For ordinary creations pass the same work_type in the proposal. Existing saved Karbon work type mappings are enforced for both ordinary work and Karbon imports. Mandatory work must use actual, relevant task IDs from an allowed template (including required bank accounts); choose one template per work item. If none matches the actual work, explain that the template or mapping needs administrator review, rather than choosing an unrelated task. When the employee specifies the template, tasks and existing bank accounts, prepare the configured ordinary or karbon_import tasks directly. Only after the classification is resolved, if required template selections are missing or unclear, prepare a single template_setup item with actual client_id, work_type, name and planned_date (and karbon_work_id and expected_deadline for linked work). This is a non-executable draft; the employee completes setup in Plan Studio. Never invent selections, create bank accounts, or rename work/change task type to evade a mapping. Suggested allows custom work or one mapped template. No tasks are created until you approve in ClockBook. Use a new request_id for a new proposal and reuse it for a retry. Outstanding Karbon work may already be finished; confirm it in ClockBook.'),
     'prepare_work_plan': 'First call get_my_pending_proposals to check current drafts rather than relying on previous conversation. Prepare up to ten changes to the planned dates of your existing eligible queued tasks. Include all queued tasks in a linked work group. No changes are made until you approve in ClockBook. Reuse the request_id on retry.',
     'get_my_pending_proposals': 'Read your current unexpired pending drafts in ClockBook Plan Studio, including employee-edited dates, original task and Karbon work IDs, linked group indices and expiry times (Unix seconds). Use this before planning to avoid duplicates; do not assume past proposals are still pending. Drafts are not applied work. Operation configure means template setup is still required in Plan Studio, not a created task. If partial is true, do not assume unseen drafts are absent. This does not create, edit, approve or execute work.',
     'execute_approved_action': 'Check the result of a proposal after the employee has reviewed and approved it in ClockBook Planner. Approval executes the action inside ClockBook; this tool cannot grant approval or execute an unapproved proposal.',
