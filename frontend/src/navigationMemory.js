@@ -37,7 +37,8 @@ export function sanitizeNavigation(value) {
     // The weekly Planner derives the current week from the employee's timezone.
     plannerTab: v.page === 'workweek' && TABS.includes(v.plannerTab) ? v.plannerTab : 'week',
     plannerWeek: v.page === 'workweek' ? safeDay(v.plannerWeek) : undefined,
-    sidebarCollapsed: v.sidebarCollapsed === true,
+    // New sessions start compact. An explicitly expanded sidebar stays expanded.
+    sidebarCollapsed: v.sidebarCollapsed !== false,
     plannerWeekends: v.plannerWeekends === true,
     plannerView: v.plannerView === "board" ? "board" : "calendar",
     plannerBacklogCollapsed: v.plannerBacklogCollapsed === true,

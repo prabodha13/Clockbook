@@ -42,3 +42,7 @@
 .cb-perspective-manager > .cb-hint{margin-top:14px}
 .cb-perspective-manager > summary:focus-visible{outline:2px solid #176447;outline-offset:-3px}
 @media(prefers-reduced-motion:reduce){.cb-perspective-manager > .cb-perspective-manager-toggle svg{transition:none}}
+
+/* Keep the full introductory/expanded card unchanged. */
+.cb-dashboard .cb-perspective { margin-bottom: 12px; }
+.cb-dashboard .cb-perspective.is-compact { padding-block: 8px; }

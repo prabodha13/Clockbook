@@ -46,3 +46,8 @@
 .cb-personal-heading { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .cb-personal-heading-title { display: inline-flex; align-items: center; gap: 7px; }
 .cb-personal-heading-title svg { color: var(--green); flex-shrink: 0; }
+
+/* Recover vertical task-list space without changing chart heights or text. */
+.cb-dashboard .cb-personal-utilisation { padding-block: 9px; margin-bottom: 12px; gap: 6px; }
+.cb-dashboard .cb-personal-heading { padding-bottom: 5px; }
+.cb-dashboard .cb-personal-metric { gap: 4px; }

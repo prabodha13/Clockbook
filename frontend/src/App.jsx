@@ -759,10 +759,10 @@ function TableSkeleton({ rows = 4 }) {
   );
 }
 
-function LoadingScreen() {
+function LoadingScreen({ collapsed = true }) {
   return (
     <div className="cb-loading-shell">
-      <div className="cb-loading-sidebar">
+      <div className={`cb-loading-sidebar${collapsed ? " cb-loading-sidebar-collapsed" : ""}`}>
         <div className="cb-skeleton-bar cb-skeleton-logo" />
         <div className="cb-skeleton-bar cb-skeleton-navitem" />
         <div className="cb-skeleton-bar cb-skeleton-navitem" />
@@ -1242,12 +1242,6 @@ function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canV
       <div className="cb-brand">
         <div className="cb-brand-mark cb-season-brand-mark" aria-hidden="true"><Clock size={15} /><SeasonalLogoHat now={now} timezoneName={timezoneName}/></div>
         {!collapsed && <div className="cb-brand-name cb-serif">Clockbook</div>}
-        <button type="button" className="cb-sidebar-toggle" onClick={toggleSidebar}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          aria-expanded={!collapsed} aria-controls="cb-primary-navigation">
-          {collapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}
-        </button>
       </div>
       <nav className="cb-nav" id="cb-primary-navigation" aria-label="Main navigation" onScroll={() => setTooltip(null)}>
         {items.map((it) => (
@@ -1263,7 +1257,16 @@ function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canV
           </button>
         ))}
       </nav>
-      {!collapsed && <div className="cb-sidebar-foot" style={{ fontSize: 11.5, lineHeight: 1.45, color: "var(--ink-faint)", opacity: 0.9 }}>Time tracked here stays in your firm's own database until you export it.</div>}
+      <div className="cb-sidebar-footer">
+        {!collapsed && <div className="cb-sidebar-foot">Time tracked here stays in your firm's own database until you export it.</div>}
+        <button type="button" className="cb-sidebar-toggle" onClick={toggleSidebar}
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed} aria-controls="cb-primary-navigation">
+          {collapsed ? <PanelLeftOpen size={17}/> : <PanelLeftClose size={17}/>}
+          {!collapsed && <span className="cb-sidebar-toggle-label">Collapse sidebar</span>}
+        </button>
+      </div>
       {collapsed && tooltip && createPortal(
         <div className={`cb-sidebar-tooltip${tooltip.mobile ? " mobile" : ""}`} style={{left:tooltip.left,top:tooltip.top}} aria-hidden="true">{tooltip.label}</div>,
         document.body
@@ -1299,7 +1302,7 @@ function TopBar({ currentUser, onLogout, pinnedTask, now, onPause, onResume, onC
   return (
     <div className="cb-topbar" style={{ gap: 16, minHeight: 70, paddingTop: 10, paddingBottom: 10 }}>
       {pinnedTask ? (
-        <div className={`cb-tracking${isPaused ? " paused" : ""}`} style={{ minHeight: 48, padding: "7px 10px", borderRadius: 10, flex: "1 1 540px", maxWidth: 760 }}>
+        <div className={`cb-tracking${isPaused ? " paused" : ""}`} style={{ minHeight: 48, padding: "7px 10px", borderRadius: 10, flex: "1 1 360px", maxWidth: 760 }}>
           <div className="cb-tracking-dot" />
           <div className="cb-tracking-text" style={{ minWidth: 0, flex: 1 }}>
             <div className="cb-tracking-label" style={{ marginBottom: 2, fontSize: 11.5 }}>{isPaused ? "Paused" : "Now tracking"}</div>
@@ -2210,22 +2213,22 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
 
 
   return (
-    <div style={{ position: "relative" }}>
-      <div className="cb-page-head" style={{ alignItems: "flex-start", gap: 18, paddingBottom: 16 }}>
-        <div style={{ minWidth: 220, paddingTop: 2 }}>
+    <div className="cb-dashboard" style={{ position: "relative" }}>
+      <div className="cb-page-head cb-dashboard-header">
+        <div className="cb-dashboard-greeting">
           <div className="cb-page-title cb-serif">{birthday.isBirthday ? `Happy Birthday, ${firstName}! 🎉` : `${greetingForHour(localClock.hour)}, ${firstName} ${localClock.hour >= 5 && localClock.hour < 12 ? "☀️" : localClock.hour >= 17 || localClock.hour < 5 ? "🌙" : ""}`}</div>
           <div className="cb-page-sub">{birthday.isBirthday ? (birthday.wish || "Wishing you a wonderful year filled with happiness, growth, and meaningful moments.") : localClock.date}</div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap", justifyContent: "flex-end" }}>
+        <div className="cb-dashboard-toolbar">
           {canUseTeamView && (
-            <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 4, border: "1px solid var(--line)", borderRadius: 10, background: "var(--paper-soft)" }}>
+            <div className="cb-dashboard-view-controls">
               <div className="cb-tabs cb-tabs-plain" style={{ margin: 0 }}>
                 <button className={`cb-tab cb-tab-plain ${viewFilter === "everyone" ? "active" : ""}`} onClick={() => setViewFilter("everyone")}>Everyone</button>
                 <button className={`cb-tab cb-tab-plain ${viewFilter === "mine" ? "active" : ""}`} onClick={() => setViewFilter("mine")}>Just me</button>
                 <button className={`cb-tab cb-tab-plain ${viewFilter === "team" ? "active" : ""}`} onClick={() => setViewFilter("team")}>Team View</button>
               </div>
               {pickableMembers.length > 0 && (
-                <div style={{ width: 190 }}>
+                <div className="cb-dashboard-person-picker">
                   <SearchableSelect
                     options={pickableMembers}
                     value={viewedMember ? viewedMember.id : ""}
@@ -2237,7 +2240,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
               )}
             </div>
           )}
-          <div style={{ display: "flex", alignItems: "center", gap: 7, paddingLeft: 2 }}>
+          <div className="cb-dashboard-actions">
             <button className="cb-btn" data-tour="ad-hoc-meeting" onClick={onAdHocMeeting}><Video size={15} />Ad hoc meeting</button>
             <button className="cb-btn" onClick={onLearningDevelopment}><GraduationCap size={15} />Learning & Development</button>
             <button className="cb-btn" data-tour="helper" onClick={onManualHelp}><HeartHandshake size={15} />Helper</button>
@@ -2326,7 +2329,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
 
       {viewFilter !== "team" && (
         <>
-      <div className="cb-stats" style={{ marginTop: 2, marginBottom: 18, paddingTop: 12, paddingBottom: 12 }}>
+      <div className="cb-stats cb-dashboard-stats">
         <div className="cb-stat">
           <div className="cb-stat-num cb-mono">{formatHM(todaySeconds)}</div>
           <div className="cb-stat-label">Tracked today ({statsMember.name.split(" ")[0]})</div>
@@ -2356,7 +2359,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
 
       <PersonalUtilisation key={`${workspaceId}:${selectedUtilisationMember?.id || currentUser.id}`} snapshot={selectedUtilisationMember ? selectedUtilisationSnapshot : personalUtilisation} memberName={selectedUtilisationMember?.name} />
 
-      <div data-tour="task-search" style={{ margin: "2px 0 18px", maxWidth: 460 }}>
+      <div data-tour="task-search" className="cb-dashboard-task-search">
         <div style={{ position: "relative" }}>
           <Search size={16} aria-hidden="true" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--ink-soft)", pointerEvents: "none" }} />
           <input spellCheck={false} lang="en"
@@ -15532,7 +15535,7 @@ export default function App() {
     );
   }
   if (dataLoading) {
-    return <div className="cb-root" spellCheck={false}><LoadingScreen /></div>;
+    return <div className="cb-root" spellCheck={false}><LoadingScreen collapsed={readNavigation(pageScope).sidebarCollapsed} /></div>;
   }
   if (loadError) {
     return (
@@ -15548,7 +15551,7 @@ export default function App() {
     );
   }
   if (!navigationReady) {
-    return <div className="cb-root" spellCheck={false}><LoadingScreen /></div>;
+    return <div className="cb-root" spellCheck={false}><LoadingScreen collapsed={readNavigation(pageScope).sidebarCollapsed} /></div>;
   }
   if (authState === "ready" && currentUser && !(currentUser.timezone_name || "").trim()) {
     return <div className="cb-root" spellCheck={false}><InitialTimezoneModal currentUser={currentUser} onConfirm={confirmInitialTimezone} /></div>;
