@@ -517,6 +517,7 @@ class TaskOut(BaseModel):
     execution_date: Optional[date] = None
     planned_start_minute: Optional[int] = None
     estimated_minutes: Optional[int] = None
+    planned_reminder_enabled: bool = False
     plan_for_later: bool = False
     last_missed_plan_date: Optional[date] = None
     last_heartbeat_at: Optional[datetime] = None
@@ -536,12 +537,14 @@ class WorkweekMove(BaseModel):
     expected_owner_id: str = Field(min_length=1, max_length=128)
     planned_start_minute: Optional[int] = Field(default=None, ge=0, le=1439, strict=True)
     estimated_minutes: Optional[int] = Field(default=None, ge=1, le=1440, strict=True)
+    planned_reminder_enabled: bool = Field(default=False, strict=True)
 
 
 class TaskCreate(BaseModel):
     execution_date: Optional[date] = None  # Direct Planner creation; ordinary callers omit this.
     planned_start_minute: Optional[int] = Field(default=None, ge=0, le=1439, strict=True)
     estimated_minutes: Optional[int] = Field(default=None, ge=1, le=1440, strict=True)
+    planned_reminder_enabled: bool = Field(default=False, strict=True)
     plan_for_later: Optional[bool] = None  # Explicit Dashboard choice only; omitted retains legacy behaviour.
     client_id: str = Field(default="", max_length=128)
     client_name: str = Field(default="", max_length=240)

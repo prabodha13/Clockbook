@@ -628,6 +628,8 @@ def run_startup_migrations():
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN planned_start_minute INTEGER"))
             if "estimated_minutes" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN estimated_minutes INTEGER"))
+            if "planned_reminder_enabled" not in existing_task_columns:
+                conn.execute(text("ALTER TABLE tasks ADD COLUMN planned_reminder_enabled BOOLEAN NOT NULL DEFAULT FALSE"))
             if "plan_for_later" not in existing_task_columns:
                 conn.execute(text("ALTER TABLE tasks ADD COLUMN plan_for_later BOOLEAN NOT NULL DEFAULT FALSE"))
             if "last_missed_plan_date" not in existing_task_columns:
@@ -5766,8 +5768,10 @@ def _move_workweek_records(payload, current_member, db, *, commit, validate_only
             raise HTTPException(409, "Only queued tasks can be planned; refresh Planner")
         rows.append(task)
     fields = payload.model_fields_set
-    if len(rows) != 1 and (payload.planned_start_minute is not None or "estimated_minutes" in fields):
+    if len(rows) != 1 and (payload.planned_start_minute is not None or "estimated_minutes" in fields or "planned_reminder_enabled" in fields):
         raise HTTPException(400, "Schedule time and estimates for one task at a time")
+    if "planned_reminder_enabled" in fields and target.id != current_member.id:
+        raise HTTPException(403, "Only the assigned employee can change their reminder")
     slots = []
     for task in rows:
         # Legacy date-only moves preserve an estimate but never carry an old
@@ -5776,26 +5780,36 @@ def _move_workweek_records(payload, current_member, db, *, commit, validate_only
                  task.planned_start_minute if task.execution_date == payload.execution_date and payload.execution_date else None)
         estimate = payload.estimated_minutes if "estimated_minutes" in fields else task.estimated_minutes
         _validate_planned_slot(payload.execution_date, start, estimate)
-        slots.append((task, start, estimate))
+        # Reminder preference follows a timed task when dragged to another time.
+        # Returning to date-only/Available clears it. Explicit opt-in without a
+        # time is rejected rather than creating a misleading notification.
+        reminder = (payload.planned_reminder_enabled if "planned_reminder_enabled" in fields
+                    else bool(task.planned_reminder_enabled) and start is not None and payload.execution_date is not None)
+        if reminder and (start is None or payload.execution_date is None):
+            raise HTTPException(400, "Choose a planned start time before enabling a reminder")
+        slots.append((task, start, estimate, reminder))
     if validate_only:
         return rows
-    for task, start, estimate in slots:
+    for task, start, estimate, reminder in slots:
         previous = task.execution_date
         old_start, old_estimate = task.planned_start_minute, task.estimated_minutes
+        old_reminder = bool(task.planned_reminder_enabled)
         pending = payload.execution_date is None
-        if previous == payload.execution_date and task.plan_for_later == pending and old_start == start and old_estimate == estimate:
+        if previous == payload.execution_date and task.plan_for_later == pending and old_start == start and old_estimate == estimate and old_reminder == reminder:
             continue
         if previous and previous < today:
             task.last_missed_plan_date = max(filter(None, (task.last_missed_plan_date, previous)))
         task.execution_date = payload.execution_date
         task.planned_start_minute = start
         task.estimated_minutes = estimate
+        task.planned_reminder_enabled = reminder
         task.plan_for_later = pending
         db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
             changes={"old_date": previous.isoformat() if previous else None, "new_date": payload.execution_date.isoformat() if payload.execution_date else None,
                      "missed_plan_date": task.last_missed_plan_date.isoformat() if task.last_missed_plan_date else None,
                      "old_start_minute": old_start, "new_start_minute": start,
-                     "old_estimated_minutes": old_estimate, "new_estimated_minutes": estimate}))
+                     "old_estimated_minutes": old_estimate, "new_estimated_minutes": estimate,
+                     "old_reminder_enabled": old_reminder, "new_reminder_enabled": reminder}))
     if commit:
         db.commit()
         for task in rows:
@@ -5872,7 +5886,7 @@ def _submitted_task_visible_to_admin_pod(task: models.TaskInstance, current_memb
 
 @app.post("/api/tasks", response_model=schemas.TaskOut, status_code=201)
 def create_task(payload: schemas.TaskCreate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    if payload.execution_date or payload.planned_start_minute is not None or payload.estimated_minutes is not None:
+    if payload.execution_date or payload.planned_start_minute is not None or payload.estimated_minutes is not None or payload.planned_reminder_enabled:
         owner = current_member if not payload.owner_id or payload.owner_id == current_member.id else _require_member_in_scope(current_member, payload.owner_id, db)
         day = payload.execution_date
         today = _utc_naive_to_local(datetime.utcnow(), owner).date()
@@ -5881,11 +5895,17 @@ def create_task(payload: schemas.TaskCreate, current_member: models.Member = Dep
         if day and payload.plan_for_later is True:
             raise HTTPException(400, "Choose a planned date or Available work, not both")
         _validate_planned_slot(day, payload.planned_start_minute, payload.estimated_minutes)
+        if payload.planned_reminder_enabled:
+            if owner.id != current_member.id:
+                raise HTTPException(403, "Only the assigned employee can enable their reminder")
+            if day is None or payload.planned_start_minute is None:
+                raise HTTPException(400, "Choose a planned start time before enabling a reminder")
         task = _create_task_record(payload, current_member, db, commit=False)
         task.execution_date = day
         task.plan_for_later = not bool(day)
         task.planned_start_minute = payload.planned_start_minute
         task.estimated_minutes = payload.estimated_minutes
+        task.planned_reminder_enabled = payload.planned_reminder_enabled
     elif payload.plan_for_later is None:
         return _create_task_record(payload, current_member, db, commit=True)
     else:
@@ -7055,6 +7075,7 @@ def reassign_task(task_id: str, payload: schemas.TaskReassign, current_member: m
         task.status = "todo"
         task.execution_date = None  # The new assignee plans their own day.
         task.planned_start_minute = None
+        task.planned_reminder_enabled = False
         task.last_heartbeat_at = None
         new_task = task
         action = "task_reassigned"
