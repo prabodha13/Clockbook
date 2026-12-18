@@ -128,6 +128,18 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
     if(ok)setEditor(null);
     else setEditor(v=>v?{...v,error:"No changes saved. Check the date and time, or try again."}:v);
   }
+  async function returnEditorToAvailable(){
+    if(busy||!editor||editor.fromAvailable||editor.tasks.length!==1)return;
+    // Use the ordinary date-only move; the server clears the schedule and
+    // reminder while retaining the estimate and all underlying work links.
+    const task=queuedTasks.find(t=>t.id===editor.task.id);
+    if(!task||task.execution_date!==editor.day){
+      setEditor(v=>({...v,error:'This task has changed. Close and check the latest plan.'}));return;
+    }
+    const ok=await onMove([task.id],'available');
+    if(ok)setEditor(null);
+    else setEditor(v=>v?{...v,error:'Could not return this task. Check the latest plan and retry.'}:v);
+  }
   function resizeStart(e,t,day){
     if(busy||day<today||t.status!=='todo'||e.button!==0)return;
     e.preventDefault();e.stopPropagation();
@@ -154,7 +166,7 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
     return {onClick:()=>{if(focusable(t,day))onFocusTask(t.id);},onDoubleClick:()=>openEditor(t,day)};
   }
   function editKey(e,t,day){if(e.key==='Enter'&&t.status==='todo'){e.preventDefault();if(focusable(t,day)){onFocusTask(t.id);openEditor(t,day);}}}
-  function taskHint(t,day){return t.status==='todo'?'Double-click to edit':t.status==='submitted'?'Submitted · Read-only':(statusLabel(t)+' · Drag to another time on this day only'+(t.status==='paused'?' · Click to resume':''));}
+  function taskHint(t,day){return t.status==='todo'?'Drag to Available work or double-click to edit':t.status==='submitted'?'Submitted · Read-only':(statusLabel(t)+' · Drag to another time on this day only'+(t.status==='paused'?' · Click to resume':''));}
   function startText(t,day){return actualStartLabel(t,day,member.timezone_name);}
   function cardTitle(t,day,duration=estimate(t)){return [t.client_name,t.name,hasPlannedStart(t)?'Planned '+plannedRangeLabel(t.planned_start_minute,duration,true):'',taskHint(t,day),startText(t,day)].filter(Boolean).join(' · ');}
   const multiEditor=!!editor&&editor.tasks.length>1;
@@ -167,7 +179,7 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
         <PlannerEstimatedEnd start={parseClock(editor.time)} duration={durationFromParts(editor.duration)}/>
         {canSetReminder&&<label className="ww-remind-option"><input type="checkbox" checked={editor.remind&&parseClock(editor.time)!==null} disabled={parseClock(editor.time)===null||busy} onChange={e=>setEditor(v=>({...v,remind:e.target.checked,error:''}))}/><span><strong>Remind me at the scheduled start time</strong><small>{parseClock(editor.time)===null?'Choose a start time to enable a reminder.':'Uses your existing ClockBook notification settings.'}</small></span></label>}
         {editorConflict&&<div className="ww-calendar-conflict"><AlertCircle size={15}/> This time overlaps a Google Calendar event.</div>}<div className="cb-hint">Planned time is separate from recorded time.</div></>}{editor.error&&<div role="alert" className="cb-error">{editor.error}</div>}
-      </div><div className="cb-modal-foot"><button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className="cb-btn cb-btn-primary" type="submit" disabled={busy}>{editor.fromAvailable?(multiEditor?'Plan all tasks':'Plan task'):'Save changes'}</button></div></form>
+      </div><div className="cb-modal-foot">{!editor.fromAvailable&&<button type="button" className="cb-btn ww-return-available" disabled={busy} title="Clear the planned date, start time and reminder; keep the estimate" onClick={returnEditorToAvailable}>Move to Available work</button>}<button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className="cb-btn cb-btn-primary" type="submit" disabled={busy}>{editor.fromAvailable?(multiEditor?'Plan all tasks':'Plan task'):'Save changes'}</button></div></form>
     </div></div>;
   return <><div className="ww-time-calendar" aria-label="Weekly planning calendar" aria-busy={initialLoading}>
     {initialLoading&&<span className="ww-loading-sr-only" role="status">Loading weekly planning calendar</span>}

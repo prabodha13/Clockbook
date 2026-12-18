@@ -253,3 +253,9 @@
 .ww-drag-preview-task{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;line-height:13px}
 .ww-drag-preview-date-only{background:var(--green-soft,#eaf4ec);border-color:var(--green,#245740)}
 .ww-drag-date-only{position:absolute;z-index:8;left:4px;right:4px;top:2px;border:1px dashed var(--green,#245740);border-radius:4px;background:var(--green-soft,#eaf4ec);color:var(--green,#245740);font-weight:650;font-size:11px;padding:4px;text-align:center;pointer-events:none}
+
+/* Returning unstarted work uses the existing sidebar without moving the grid. */
+.ww-collapsed-backlog.ww-drop,.ww-available.ww-drop .ww-lane-heading{background:var(--green-soft,#eaf4ec);color:var(--green,#245740)}
+.ww-collapsed-backlog.ww-drop .ww-vertical-label{color:var(--green,#245740)}
+.ww-slot-editor .ww-return-available{margin-right:auto}
+@media(max-width:480px){.ww-slot-editor .ww-return-available{margin-right:0}}
