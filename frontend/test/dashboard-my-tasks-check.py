@@ -27,7 +27,7 @@ const taskHeading=(n,b)=>[n,b].filter(Boolean).join(" - ");
 const taskDisplayHeading=t=>taskHeading(t.name,t.bank_account_name);
 const taskPeriodContext=()=>null;
 const StatusBadge=({status})=><span className="cb-badge">{status}</span>;
-const api={getPlanner:async()=>({work_items:[]})}, getToken=()=>"test";
+const api={getPlanner:async()=>({work_items:[{id:"work1",client_id:"met",name:"November monthly ledger",tasks:[{task_id:"t",owner_id:"me",status:"todo"}]}]})}, getToken=()=>"test";
 const userLocalClock=()=>({dayKey:"2026-12-18",date:"Friday, 18 December 2026",year:2026,month:12,day:18,hour:12});
 const isToday=d=>String(d||"").startsWith("2026-12-18");
 const useBirthday=()=>({isBirthday:false,birthdayOpen:false});
@@ -51,8 +51,9 @@ const tasks=[task("p","Paused review","paused"),task("r","Running review","runni
 window.actions=[];
 function Harness(){
   const [tourOpen,setTourOpen]=useState(false);
+  const [pending,setPending]=useState(null);
   const scope=navigationScope(me,"test-workspace");
-  return <><div id="global-bar"><button onClick={()=>setTourOpen(true)}>Replay tour</button><button onClick={()=>{clearNavigation();location.reload();}}>Fresh login</button><button>Meeting</button><span>Now tracking</span></div><div className="cb-content" data-view="dashboard"><Dashboard pageScope={scope} tasks={tasks} now={Date.now()} currentUser={me} members={members} isAdmin={!staff} tourOpen={tourOpen} onStart={t=>window.actions.push(["start",t.id])} onPause={id=>window.actions.push(["pause",id])} onComplete={t=>window.actions.push(["complete",t.id])} onDelete={id=>window.actions.push(["delete",id])} onReassign={()=>{}} onReset={()=>{}} /></div></>;
+  return <div className="cb-root"><div className="cb-shell"><main className="cb-main"><div id="global-bar" className="cb-topbar"><button onClick={()=>setTourOpen(true)}>Replay tour</button><button onClick={()=>{clearNavigation();location.reload();}}>Fresh login</button><button onClick={()=>setPending(v=>v?null:{taskId:"r",action:"pause"})}>Toggle timer pending</button><button>Meeting</button><span>Now tracking</span></div><div className="cb-content" data-view="dashboard"><Dashboard pageScope={scope} tasks={tasks} now={Date.now()} currentUser={me} members={members} isAdmin={!staff} tourOpen={tourOpen} timerActionPending={pending} onStart={t=>window.actions.push(["start",t.id])} onPause={id=>window.actions.push(["pause",id])} onComplete={t=>window.actions.push(["complete",t.id])} onDelete={id=>window.actions.push(["delete",id])} onReassign={()=>{}} onReset={()=>{}} /></div></main></div></div>;
 }
 createRoot(document.getElementById("root")).render(<Harness/>);
 '''
@@ -78,8 +79,10 @@ with tempfile.TemporaryDirectory() as temp:
             just=page.get_by_role("button",name="Just me",exact=True)
             expect(just).to_have_attribute("aria-pressed","true")
             expect(page.locator(".cb-dashboard-stats")).to_be_visible()
+            position=just.bounding_box()
             my.click()
             expect(my).to_have_attribute("aria-pressed","true")
+            assert just.bounding_box()==position,(position,just.bounding_box())
             page.reload()
             load_dashboard()
             expect(my).to_have_attribute("aria-pressed","true")
@@ -115,6 +118,56 @@ with tempfile.TemporaryDirectory() as temp:
             expect(todo).to_be_visible()
             page.get_by_role("button",name="Clear task search").click()
             expect(rows).to_have_count(3)
+            results=page.get_by_role("region",name="Matching active tasks")
+            search.fill("November monthly ledger")
+            expect(results.get_by_role("button",name="Start Process Dext invoices")).to_be_visible()
+            expect(rows).to_have_count(1)
+            results.get_by_role("button",name="Start Process Dext invoices").click()
+            expect(results).to_have_count(0)
+            expect(search).to_have_value("")
+            search.fill("Paused review")
+            expect(results.get_by_role("button",name="Resume Paused review")).to_be_visible()
+            results.get_by_role("button",name="Resume Paused review").click()
+            search.fill("Running review")
+            expect(results.get_by_role("button",name="Pause Running review")).to_be_visible()
+            results.get_by_role("button",name="Pause Running review").click()
+            assert page.evaluate("window.actions")[-3:]==[["start","t"],["start","p"],["pause","r"]]
+            search.fill("Dext")
+            previous=page.evaluate("window.actions.length")
+            results.get_by_role("button",name="Process Dext invoices My t").click()
+            expect(results).to_have_count(0)
+            expect(todo).to_be_focused()
+            assert page.evaluate("window.actions.length")==previous
+            search.click()
+            expect(results).to_be_visible()
+            search.press("Escape")
+            expect(results).to_have_count(0)
+            search.fill("Future invoices")
+            expect(results.get_by_text("No matching in-progress or to-do tasks.")).to_be_visible()
+            search.fill("Submitted review")
+            expect(results.get_by_text("No matching in-progress or to-do tasks.")).to_be_visible()
+            search.fill("Other employee")
+            expect(results.get_by_text("No matching in-progress or to-do tasks.")).to_be_visible()
+            search.fill("Dext")
+            page.get_by_role("button",name="Toggle timer pending").click()
+            search.click()
+            expect(results.get_by_role("button",name="Start Process Dext invoices")).to_be_disabled()
+            page.get_by_role("button",name="Toggle timer pending").click()
+            page.get_by_role("button",name="Clear task search").click()
+            # Exercise actual sticky layout in a constrained scrolling container.
+            page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight='2000px'")
+            content=page.locator(".cb-content")
+            content.evaluate("e=>e.scrollTop=550")
+            header=page.locator(".cb-dashboard-sticky")
+            assert abs(header.bounding_box()["y"]-content.bounding_box()["y"])<=1,(header.bounding_box(),content.bounding_box(),content.evaluate("e=>[e.scrollTop,e.clientHeight,e.scrollHeight,getComputedStyle(e).overflow]"))
+            expect(search).to_be_in_viewport()
+            expect(my).to_be_in_viewport()
+            search.fill("review")
+            expect(results.get_by_role("button",name="Pause Running review")).to_be_in_viewport()
+            search.press("Escape")
+            page.get_by_role("button",name="Clear task search").click()
+            content.evaluate("e=>e.scrollTop=0")
+            page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight=''")
             todogroup=page.locator(".cb-todo-grouped").filter(has=page.get_by_text("To do today",exact=True))
             todogroup.get_by_role("button",name="Collapse all").click()
             expect(todo).to_have_count(0)
@@ -124,11 +177,26 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (1920,1280,760,390):
                 page.set_viewport_size({"width":width,"height":864})
                 assert page.locator(".cb-content").evaluate("e=>e.scrollWidth<=e.clientWidth+1"),width
+                page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight='2000px'")
+                content.evaluate("e=>e.scrollTop=500")
+                assert abs(header.bounding_box()["y"]-content.bounding_box()["y"])<=1,(width,header.bounding_box(),content.bounding_box())
+                search.fill("Dext")
+                expect(results.get_by_role("button",name="Start Process Dext invoices")).to_be_in_viewport()
+                page.get_by_role("button",name="Clear task search").click()
+                content.evaluate("e=>e.scrollTop=0")
+                page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight=''")
             page.set_viewport_size({"width":1536,"height":864})
             just.click()
             expect(page.locator(".cb-group-title")).to_have_text(["In progress","To do today","Submitted today"])
             expect(page.locator(".cb-dashboard-actions")).to_be_visible()
             expect(page.locator(".cb-personal-utilisation")).to_be_visible()
+            if not staff:
+                page.get_by_role("button",name="Everyone",exact=True).click()
+                search.fill("Other employee")
+                expect(results.locator(".cb-quick-task-row")).to_have_count(2)
+                expect(results.locator(".cb-quick-task-row > .cb-btn")).to_have_count(0)
+                page.get_by_role("button",name="Clear task search").click()
+                just.click()
             page.reload()
             load_dashboard()
             expect(just).to_have_attribute("aria-pressed","true")
@@ -143,4 +211,4 @@ with tempfile.TemporaryDirectory() as temp:
             assert not errors,errors
             page.close()
         browser.close()
-print("PASS: My tasks scope, status filters, search, collapse, timer events, non-interfering hover, existing dashboard and tour, responsive widths")
+print("PASS: My tasks refresh and scope, grouped search, quick timer actions, pending guard, read-only colleague results, row focus, sticky scrolling, responsive widths, existing dashboard and tour")
