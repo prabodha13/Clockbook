@@ -6939,6 +6939,10 @@ def is_bookkeeping_task(task):
 
 @app.post("/api/tasks/{task_id}/submit", response_model=schemas.TaskOut)
 def submit_task(task_id: str, payload: schemas.TaskSubmit, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    return _submit_task_record(task_id, payload, current_member, db)
+
+
+def _submit_task_record(task_id, payload, current_member, db, *, commit=True):
     task = _get_task_for_update(db, task_id)
     if not task:
         raise HTTPException(404, "Task not found")
@@ -7068,10 +7072,19 @@ def submit_task(task_id: str, payload: schemas.TaskSubmit, current_member: model
         learning_record.duration_seconds = max(final_seconds, 0.0)
         learning_record.learned_at = task.submitted_at
 
-    db.commit()
-    db.refresh(task)
-    _attach_task_handover_labels(db, current_member, [task])
+    if commit:
+        db.commit()
+        db.refresh(task)
+        _attach_task_handover_labels(db, current_member, [task])
+    else:
+        db.flush()
     return task
+
+
+@app.post("/api/tasks/{task_id}/submit-continue", response_model=schemas.TaskContinuationOut)
+def submit_continue(task_id: str, payload: schemas.TaskSubmit, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    import task_continuation
+    return task_continuation.submit_and_continue(sys.modules[__name__], db, current_member, task_id, payload)
 
 
 @app.patch("/api/tasks/{task_id}/period", response_model=schemas.TaskOut)

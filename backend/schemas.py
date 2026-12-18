@@ -629,6 +629,13 @@ class TaskSubmit(BaseModel):
     period_end: Optional[str] = Field(default=None, max_length=32)
 
 
+
+class TaskContinuationOut(BaseModel):
+    submitted: TaskOut
+    continuation: TaskOut
+    start_today: bool
+
+
 class TaskStart(BaseModel):
     start_count: Optional[int] = Field(default=None, ge=0, le=2147483647)
     start_at: Optional[str] = Field(default=None, max_length=64)
