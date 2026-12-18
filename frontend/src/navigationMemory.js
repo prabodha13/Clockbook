@@ -38,6 +38,7 @@ export function sanitizeNavigation(value) {
     plannerTab: v.page === 'workweek' && TABS.includes(v.plannerTab) ? v.plannerTab : 'week',
     plannerWeek: safeDay(v.plannerWeek),
     plannerWeekends: v.plannerWeekends === true,
+    plannerView: v.plannerView === "board" ? "board" : "calendar",
     studioWeek: safeDay(v.studioWeek),
     studioWeekends: v.studioWeekends === true,
     studioFollowing: v.studioFollowing === true,

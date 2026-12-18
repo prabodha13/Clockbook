@@ -1,3 +1,5 @@
+import PlannerReminder,{usePlannerReminderPreference} from './PlannerReminder.jsx';
+import {clockLabel,parseClock} from './workweekCalendar.js';
 import Workweek from "./Workweek.jsx";
 import { navigationScope, allowedNavigationPage, readNavigation, saveNavigation, clearNavigation } from "./navigationMemory.js";
 import { visibleToday } from "./workweekDates.js";
@@ -2726,8 +2728,9 @@ function KarbonMappedTaskControls({ mappedTask, liveTask, now, onAction, disable
   </div>;
 }
 
-function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null, karbonPlanning = false, karbonPlanLabel = "", karbonBatchProgress = null, onKarbonSkip = null, initialPlanForLater = false }) {
+function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTypes, currentUser, onClose, onCreate, onAddClient, recoveringForgottenTime = false, recoveryAllocationOnly = false, karbonPreview = null, onKarbonExisting = null, karbonLiveTasks = [], karbonNow = 0, onKarbonTaskAction = null, onKarbonSetup = null, karbonPlanning = false, karbonPlanLabel = "", karbonBatchProgress = null, onKarbonSkip = null, initialPlanForLater = false, plannerContext = null }) {
   const [planForLater, setPlanForLater] = useState(initialPlanForLater);
+  const directPlan = !!plannerContext && !karbonPreview && !recoveringForgottenTime && !recoveryAllocationOnly;
   const canPlanForLater = !karbonPreview && !recoveringForgottenTime && !recoveryAllocationOnly;
   const karbonWritable = karbonPreview?.writable === true;
   const karbonPolicy = karbonPreview?.templatePolicy;
@@ -2760,9 +2763,12 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
   const customTaskType = taskTypes.find((t) => t.name === taskType);
   const customPeriodTypes = customTaskType?.is_billable ? (customTaskType.period_types || []) : [];
 
-  const [ownerId, setOwnerId] = useState(currentUser.id);
+  const [ownerId, setOwnerId] = useState(plannerContext?.ownerId || currentUser.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [plannedDate,setPlannedDate]=useState(plannerContext?.day||'');
+  const [plannedTime,setPlannedTime]=useState(Number.isInteger(plannerContext?.minute)?clockLabel(plannerContext.minute):'');
+  const [plannedEstimate,setPlannedEstimate]=useState('');
 
   const selectedTemplate = templateChoices.find((t) => t.id === templateId) || null;
   const clientAccounts = clientMode === "existing" ? bankAccounts.filter((a) => a.client_id === clientId) : [];
@@ -2810,6 +2816,14 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
   async function handleSubmit(e, startImmediately = false) {
     e.preventDefault();
     if (karbonPreview && !karbonCanCreate) return;
+    const multiplePlan = taskMode === "template" && selectedTaskIds.length !== 1;
+    const chosenOwner=members.find(m=>m.id===ownerId)||currentUser;
+    const planToday=directPlan?userLocalClock(new Date(),chosenOwner.timezone_name||"UTC").dayKey:null;
+    const plannedMinute=directPlan&&!multiplePlan?parseClock(plannedTime):null;
+    const plannedDuration=directPlan&&!multiplePlan&&plannedEstimate!==''?Number(plannedEstimate):null;
+    if(directPlan&&(!plannedDate||plannedDate<planToday||plannedDate>'2100-12-31'||(!multiplePlan&&plannedTime&&plannedMinute===null)||(plannedDuration!==null&&(!Number.isInteger(plannedDuration)||plannedDuration<1||plannedDuration>1440))||(plannedMinute!==null&&plannedDuration!==null&&plannedMinute+plannedDuration>1440))){
+      setError("Select a valid planned date, start time and optional estimate within one day.");return;
+    }
     if ((mandatoryTemplate && taskMode !== "template") || (mappedMode && taskMode === "template" && !mappedTemplateIds.includes(templateId))) {
       setError("Choose one of the mapped templates for this Karbon work type."); return;
     }
@@ -2911,8 +2925,9 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
         }];
       }
 
-      if (canPlanForLater) payloads = payloads.map(p => ({ ...p, plan_for_later: planForLater && !startImmediately }));
-      await onCreate(payloads, startImmediately);
+      if (directPlan) payloads = payloads.map(p=>({...p,plan_for_later:false,execution_date:plannedDate,planned_start_minute:plannedMinute,estimated_minutes:plannedDuration}));
+      else if (canPlanForLater) payloads = payloads.map(p => ({ ...p, plan_for_later: planForLater && !startImmediately }));
+      await onCreate(payloads, directPlan?false:startImmediately);
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -2923,7 +2938,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
     <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cb-modal" data-tour="new-task-modal" style={karbonPlanning ? {width:"min(560px, calc(100vw - 32px))",maxWidth:560} : undefined}>
         <div className="cb-modal-head">
-          <div className="cb-modal-title">{karbonPlanning ? "Plan Karbon work" : karbonPreview ? (karbonWritable ? "New task — Karbon" : "New task — Karbon preview") : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
+          <div className="cb-modal-title">{directPlan ? "New planned task" : karbonPlanning ? "Plan Karbon work" : karbonPreview ? (karbonWritable ? "New task — Karbon" : "New task — Karbon preview") : recoveryAllocationOnly ? "New task for recovered time" : recoveringForgottenTime ? "New task for forgotten time" : "New task"}</div>
           <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
         <form onSubmit={handleSubmit}>
@@ -3205,7 +3220,11 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
                 <div className="cb-input" style={{ background: "var(--paper)", color: "var(--ink-soft)" }}>{currentUser.name} (you)</div>
               )}
             </div>
-            {canPlanForLater && <label className="cb-tmpl-task-option-checkbox">
+            {directPlan&&<div className="ww-new-task-plan"><div className="cb-field"><label className="cb-label" htmlFor="new-planner-date">Planned date</label><input id="new-planner-date" className="cb-input" type="date" required min={userLocalClock(new Date(),(members.find(m=>m.id===ownerId)||currentUser).timezone_name||"UTC").dayKey} max="2100-12-31" value={plannedDate} onChange={e=>setPlannedDate(e.target.value)}/></div>
+              <div className="ww-slot-fields"><div className="cb-field"><label className="cb-label" htmlFor="new-planner-start">Start time (optional)</label><input id="new-planner-start" className="cb-input" type="time" disabled={taskMode==="template"&&selectedTaskIds.length>1} value={plannedTime} onChange={e=>setPlannedTime(e.target.value)}/></div><div className="cb-field"><label className="cb-label" htmlFor="new-planner-estimate">Estimate (minutes)</label><input id="new-planner-estimate" className="cb-input" type="number" min="1" max="1440" step="1" placeholder="Optional" disabled={taskMode==="template"&&selectedTaskIds.length>1} value={plannedEstimate} onChange={e=>setPlannedEstimate(e.target.value)}/></div></div>
+              <p className="cb-hint">{taskMode==="template"&&selectedTaskIds.length>1?"Multiple template tasks are added to the selected day without a start time. Arrange each task separately.":"Planned time is an estimate. Actual time is recorded when the task timer runs."}</p>
+            </div>}
+            {canPlanForLater && !directPlan && <label className="cb-tmpl-task-option-checkbox">
               <input type="checkbox" className="cb-checkbox" checked={planForLater} onChange={e => setPlanForLater(e.target.checked)} />
               Plan for later
             </label>}
@@ -3227,9 +3246,9 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             ) : (
               <>
                 <button type="submit" className="cb-btn cb-btn-primary" disabled={busy}>
-                  {karbonPlanning ? "Add to Planner" : canPlanForLater && planForLater ? "Add to Planner" : taskMode === "template" && selectedTaskIds.length > 1 ? `Add ${selectedTaskIds.length} tasks` : "Add to dashboard"}
+                  {directPlan?"Create planned task":karbonPlanning ? "Add to Planner" : canPlanForLater && planForLater ? "Add to Planner" : taskMode === "template" && selectedTaskIds.length > 1 ? `Add ${selectedTaskIds.length} tasks` : "Add to dashboard"}
                 </button>
-                {!karbonPlanning && <button
+                {!karbonPlanning && !directPlan && <button
                   type="button"
                   className="cb-btn cb-btn-primary"
                   disabled={busy || (canPlanForLater && planForLater) || ownerId !== currentUser.id || (taskMode === "template" && selectedTaskIds.length !== 1)}
@@ -12766,6 +12785,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
   const [workspaces, setWorkspaces] = useState([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState("");
+  const plannerReminders=usePlannerReminderPreference(currentUser,activeWorkspaceId);
   const [integrationStatus, setIntegrationStatus] = useState({ karbon_connected: false, calamari_connected: false });
   const [dataLoading, setDataLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -14520,7 +14540,7 @@ export default function App() {
     setTasks(previous => [...created.filter(t => !previous.some(p => p.id === t.id)), ...previous.map(t => {
       const updated = incoming.get(t.id);
       return updated ? {...t, execution_date: updated.execution_date, plan_for_later: updated.plan_for_later,
-        last_missed_plan_date: updated.last_missed_plan_date} : t;
+        last_missed_plan_date: updated.last_missed_plan_date, planned_start_minute:updated.planned_start_minute, estimated_minutes:updated.estimated_minutes} : t;
     })]);
   }
 
@@ -15401,7 +15421,7 @@ export default function App() {
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
             {view === "workweek" && !integrationStatus.loaded && <div className="cb-page ww-page" role="status" aria-busy="true"><div className="cb-page-head"><div><div className="cb-page-title cb-serif">Planner</div><div className="cb-page-sub">Loading Planner…</div></div></div></div>}
-            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} pageScope={pageScope} onNewTask={() => setShowNewTask("planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
+            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} pageScope={pageScope} remindersEnabled={plannerReminders.enabled} onRemindersChange={plannerReminders.setEnabled} onNewTask={context=>setShowNewTask(context?{plannerContext:context}:"planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
                 renderKarbonTaskForm={({formKey,preview,planLabel,batchProgress,onClose,onCreate,onSkip}) => <NewTaskModal key={formKey}
                   clients={clients} templates={templates} members={members} bankAccounts={bankAccounts} roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
                   karbonPreview={preview} karbonPlanning karbonPlanLabel={planLabel} karbonBatchProgress={batchProgress} onKarbonSkip={onSkip} onClose={onClose} onCreate={onCreate}
@@ -15622,7 +15642,7 @@ export default function App() {
         />
       )}
       {showNewTask && !sleepAlert && (
-        <NewTaskModal initialPlanForLater={showNewTask === "planner"}
+        <NewTaskModal initialPlanForLater={showNewTask === "planner"} plannerContext={showNewTask?.plannerContext||null}
           clients={clients} templates={templates} members={members} bankAccounts={bankAccounts}
           roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
           recoveringForgottenTime={forgotToTrackGapMsRef.current != null}
@@ -15750,6 +15770,7 @@ export default function App() {
         />
       )}
       <LocalSpellcheckAssist />
+      {currentUser&&<PlannerReminder key={activeWorkspaceId+":"+currentUser.id} user={currentUser} workspace={activeWorkspaceId} tasks={tasks} now={now} enabled={plannerReminders.enabled} blocked={!!karbonFormBlocked||effectiveRole!==currentUser.role||!!karbonFormPreview} onStart={requestStart} runningTask={myRunningTask}/>}
       {toast && <div className={`cb-toast ${toast.isError ? "error" : ""}`}>{toast.msg}</div>}
     </div>
   );
