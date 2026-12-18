@@ -4,7 +4,7 @@ from unittest.mock import patch
 from starlette.testclient import TestClient
 from server import build
 from protocol_smoke import ENV
-from mcp_phase2_contracts import CONTRACTS
+from mcp_phase2_contracts import CONTRACTS,TASK_CLASSIFICATION_GUIDANCE
 from mcp_write_contracts import WRITE_CONTRACTS,ProposalResult,PendingProposalsResult
 
 class ProposalProtocolTest(unittest.TestCase):
@@ -26,6 +26,9 @@ class ProposalProtocolTest(unittest.TestCase):
                 self.assertEqual({t['name'] for t in tools},set(CONTRACTS)|set(WRITE_CONTRACTS))
                 for t in tools:
                     self.assertFalse(t['inputSchema']['additionalProperties']);self.assertFalse(t['outputSchema']['additionalProperties'])
+                creation=next(t for t in tools if t['name']=='prepare_task_creation')
+                self.assertIn(TASK_CLASSIFICATION_GUIDANCE,creation['description'])
+                self.assertIn('ask the employee which applies before creating any proposal',creation['description'])
                 pending=next(t for t in tools if t['name']=='get_my_pending_proposals')
                 self.assertTrue(pending['annotations']['readOnlyHint'])
                 self.assertFalse(pending['annotations']['destructiveHint'])

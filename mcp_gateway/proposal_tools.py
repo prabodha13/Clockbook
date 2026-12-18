@@ -27,7 +27,7 @@ def register_proposal_tools(server,endpoint,secret):
             if name=='get_my_pending_proposals':
                 raise ToolError('Pending proposals unavailable. Do not assume Plan Studio is empty; retry the read or ask the employee to verify current drafts.') from None
             if name=='prepare_task_creation':
-                raise ToolError('Task proposal unavailable. Read get_task_creation_context with the actual work type, task type and task name (or the Karbon work ID). Resolve any mandatory template selection, required bank account or other validation issue before retrying.') from None
+                raise ToolError('Task proposal unavailable. Read get_task_creation_context with the actual work type, task type and task name (or the Karbon work ID). Check the activity against configured task types, and clarify uncertain classifications with the employee. Resolve mandatory template selections, required bank accounts or other validation issues before retrying. Never substitute a different category just to make the proposal succeed.') from None
             raise ToolError('Proposal unavailable. Review the requirements in ClockBook or prepare a new proposal.') from None
 
     @server.tool(name='prepare_task_creation',description=WRITE_DESCRIPTIONS['prepare_task_creation'],annotations=PREPARE)
