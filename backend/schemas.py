@@ -540,6 +540,14 @@ class WorkweekMove(BaseModel):
     planned_reminder_enabled: bool = Field(default=False, strict=True)
 
 
+class WorkweekActiveSlotMove(BaseModel):
+    """Move only a started task's planned time, never its date or recorded time."""
+    task_id: str = Field(min_length=1, max_length=128)
+    expected_owner_id: str = Field(min_length=1, max_length=128)
+    execution_date: date
+    planned_start_minute: int = Field(ge=0, le=1439, strict=True)
+
+
 class TaskCreate(BaseModel):
     execution_date: Optional[date] = None  # Direct Planner creation; ordinary callers omit this.
     planned_start_minute: Optional[int] = Field(default=None, ge=0, le=1439, strict=True)

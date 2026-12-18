@@ -5877,6 +5877,43 @@ def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member =
     return _move_workweek_records(payload, current_member, db, commit=True)
 
 
+@app.patch("/api/workweek/active-slot", response_model=schemas.TaskOut)
+def move_active_workweek_slot(payload: schemas.WorkweekActiveSlotMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Calendar-only adjustment of one active task's planned time on its existing day."""
+    target = _require_member_in_scope(current_member, payload.expected_owner_id, db)
+    try:
+        zone = ZoneInfo((target.timezone_name or "UTC").strip())
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+    today = datetime.now(zone).date()
+    if not today <= payload.execution_date <= date(2100, 12, 31):
+        raise HTTPException(400, "Past days cannot be changed")
+    # Use the existing timer-owner and task row locks, but never mutate the
+    # status, actual segments, start events, counts, submission or reminders.
+    _lock_timer_owner(db, target.id)
+    task = _get_task_for_update(db, payload.task_id)
+    _require_task_in_scope(current_member, task, db)
+    if task.owner_id != target.id:
+        raise HTTPException(409, "Task assignment changed; refresh Planner")
+    if task.status not in ("running", "paused") or task.submitted_at or task.submitted_by_id:
+        raise HTTPException(409, "Only running or paused work can use this action")
+    if task.execution_date != payload.execution_date:
+        raise HTTPException(400, "Started work must stay on its existing planned date")
+    _validate_planned_slot(task.execution_date, payload.planned_start_minute, task.estimated_minutes)
+    previous = task.planned_start_minute
+    if previous != payload.planned_start_minute:
+        task.planned_start_minute = payload.planned_start_minute
+        db.add(models.AuditEvent(actor_member_id=current_member.id, action="workweek_move", entity_type="TaskInstance", entity_id=task.id,
+            changes={"old_date": task.execution_date.isoformat(), "new_date": task.execution_date.isoformat(),
+                     "old_start_minute": previous, "new_start_minute": task.planned_start_minute,
+                     "old_estimated_minutes": task.estimated_minutes, "new_estimated_minutes": task.estimated_minutes,
+                     "old_reminder_enabled": bool(task.planned_reminder_enabled), "new_reminder_enabled": bool(task.planned_reminder_enabled),
+                     "planning_only": True}))
+    db.commit()
+    db.refresh(task)
+    return task
+
+
 def _validate_planned_slot(day, start, estimate):
     """Planning metadata cannot create timer segments or span two calendar days."""
     if start is not None and day is None:
