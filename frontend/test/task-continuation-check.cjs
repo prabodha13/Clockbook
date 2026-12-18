@@ -32,7 +32,7 @@ async function runForm(){
  let root;
  act(()=>{root=create(React.createElement(sandbox.Form,props));});
  const labels=()=>buttons(root).map(text);
- assert.deepEqual(labels(),['Submit & Close','Cancel','Submit & continue','Submit']);
+ assert.deepEqual(labels(),['Submit & close','Cancel','Submit & continue','Submit']);
  assert.ok(buttons(root)[0].props.style.marginRight==='auto');
  assert.ok(buttons(root)[3].props.className.includes('cb-btn-primary'));
  assert.ok(JSON.stringify(root.toJSON()).includes('today’s task'));
