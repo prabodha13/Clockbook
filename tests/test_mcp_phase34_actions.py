@@ -774,6 +774,29 @@ def test_mcp_ordinary_mapping_cannot_be_bypassed(writes):
         assert db.query(m.KarbonPilotTaskMapping).filter_by(task_id=t.id).count()==0
 
 
+def test_purpose_based_classification_keeps_mapping_and_approval(writes):
+    s=writes
+    with SessionLocal() as db:
+        db.add(m.TaskTypeOption(tenant_id=s.tenant,name='Payroll',is_billable=True))
+        db.commit()
+    activity='Process wages and other creditor payments'
+    before=db_snapshot(s)
+    # A payment activity deliberately classified as bookkeeping is still
+    # subject to its mandatory template; no free-text bypass or auto-approval.
+    assert s.prep([s.ordinary(name=activity,work_type='Bookkeeping',task_type='Bookkeeping')]).status_code==409
+    assert db_snapshot(s)==before
+    draft=get_ok(s.prep([dict(kind='template_setup',client_id=s.client,
+                             work_type='Bookkeeping',name=activity,planned_date=s.dest)]))
+    assert draft['status']=='awaiting_confirmation'
+    assert draft['items'][0]['template_policy']=='mandatory'
+    assert db_snapshot(s)==before
+    # Genuine payroll is still valid and is not forced into bookkeeping.
+    payroll=get_ok(s.prep([s.ordinary(name='Prepare monthly payslips',
+                                      work_type='Payroll',task_type='Payroll')]))
+    assert payroll['items'][0]['task_type']=='Payroll'
+    assert db_snapshot(s)==before
+
+
 def test_mcp_ordinary_multi_template_and_changed_rule(writes):
     s=writes
     _set_template_mapping(s,[{'work_type':'Bookkeeping','mode':'mandatory','template_ids':[s.tpl,s.wrong_tpl]}])
@@ -817,6 +840,7 @@ def test_mcp_ordinary_work_type_conflicts_not_silently_ignored(writes):
                              {'work_type':'Payroll','mode':'suggested','template_id':s.wrong_tpl}])
     ctx=s.get('get_task_creation_context',{'client_id':s.client,'work_type':'Payroll','task_type':'Bookkeeping'})
     assert ctx['status']=='blocked' and ctx['template_policy']=='blocked'
+    assert ctx['classification_status']=='conflicting_mappings'
     assert s.prep([s.ordinary(work_type='Payroll',task_type='Bookkeeping',template_task_id=s.wrong_tt)]).status_code==409
 
 

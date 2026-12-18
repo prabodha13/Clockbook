@@ -116,6 +116,43 @@ def test_context_template_mandatory_and_continuation_review(scope):
     for args in ({'previous_task_id':s.other_task},{'previous_task_id':s.foreign_task},{'client_id':s.client,'template_task_id':s.foreign_tt},{'karbon_work_id':s.work_wrong_assignee},{'karbon_work_id':s.work_new,'client_id':s.shared}):assert s.request('get_task_creation_context',args).status_code==404
 
 
+def test_ordinary_context_supports_purpose_based_classification(scope):
+    s=scope
+    with SessionLocal() as db:
+        db.add(m.TaskTypeOption(tenant_id=s.tenant,name='Payroll',is_billable=True))
+        db.commit()
+    activity='Process wages and other creditor payments'
+    ctx=s.get('get_task_creation_context',{'client_id':s.client,'task_name':activity})
+    assert ctx['classification_status']=='selection_needed'
+    assert ctx['task_type'] is None
+    assert {'Bookkeeping','Payroll'} <= {row['name'] for row in ctx['available_task_types']}
+    assert 'not Payroll merely because wages are included' in ctx['classification_guidance']
+    assert 'ask the employee before drafting' in ctx['classification_guidance']
+    # The model chooses the actual category; the server checks the configured
+    # type and existing mapping without silently guessing one from the title.
+    resolved=s.get('get_task_creation_context',{'client_id':s.client,'task_name':activity,
+                   'work_type':'Bookkeeping','task_type':'Bookkeeping'})
+    assert resolved['classification_status']=='configured_type_selected'
+    assert resolved['task_type']['name']=='Bookkeeping'
+    assert resolved['template_policy']=='mandatory' and resolved['status']=='blocked'
+    assert resolved['template_ids']==[s.tpl]
+    unknown=s.get('get_task_creation_context',{'client_id':s.client,'task_name':activity,
+                                               'task_type':'Invented category'})
+    assert unknown['classification_status']=='unknown_task_type' and unknown['task_type'] is None
+    # Real payroll may still be selected when processing payroll itself.
+    payroll=s.get('get_task_creation_context',{'client_id':s.client,'task_name':'Prepare monthly payslips',
+                  'work_type':'Payroll','task_type':'Payroll'})
+    assert payroll['classification_status']=='configured_type_selected'
+    assert payroll['task_type']['name']=='Payroll'
+    template=s.get('get_task_creation_context',{'client_id':s.client,'work_type':'Bookkeeping',
+                                                'template_task_id':s.tt})
+    assert template['classification_status']=='template_type_selected'
+    assert template['template_task']['task_type']=='Bookkeeping'
+    linked=s.get('get_task_creation_context',{'karbon_work_id':s.work_new})
+    assert linked['classification_status'] is None and linked['classification_guidance'] is None
+    assert linked['template_policy']=='mandatory'
+
+
 def test_mixed_group_never_exposes_other_employee_links(scope):
     s=scope
     with SessionLocal() as db:
