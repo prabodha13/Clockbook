@@ -2,6 +2,7 @@ $ErrorActionPreference = "Stop"
 $version = "1.1.$env:GITHUB_RUN_NUMBER"
 if ($version -notmatch '^1\.1\.\d+$') { throw "Invalid release version" }
 $signed = $env:PUBLISH_SIGNED -eq "1"
+. "$PSScriptRoot/internal-signing-trust.ps1"
 $pfx = $null; $cert = $null; $rsa = $null
 try {
     $publishArgs = @("publish","desktop/ClockBookQuickSwitch/ClockBookQuickSwitch.csproj","-c","Release","-r","win-x64","--self-contained","true","-o","desktop/publish","-p:Version=$version")
@@ -14,6 +15,11 @@ try {
         if (@($cert).Count -ne 1 -or !$cert.HasPrivateKey) { throw "A single usable signing certificate is required" }
         $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
         if (!$rsa -or $rsa.KeySize -lt 2048 -or [Convert]::ToBase64String($rsa.ExportSubjectPublicKeyInfo()) -cne $env:UPDATE_PUBLIC_KEY) { throw "Signing key does not match approved update key" }
+        if ($env:INTERNAL_SIGNING -eq "1") {
+            if ([Convert]::ToBase64String($cert.RawData) -cne $env:INTERNAL_CERT_BASE64) { throw "PFX does not match approved internal public certificate" }
+            $internalCert = Initialize-ClockBookInternalTrust $env:INTERNAL_CERT_BASE64 $env:UPDATE_PUBLIC_KEY
+            $internalCert.Dispose()
+        }
         $publishArgs += "-p:ClockBookUpdatePublicKey=$env:UPDATE_PUBLIC_KEY"
         $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
         if (!$signTool) { throw "Windows signing tool unavailable" }

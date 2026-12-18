@@ -21,13 +21,16 @@ This is an optional, per-user native Windows companion for the **existing** Cloc
 
 ### Opt-in signed automatic releases and updates
 
-Requires a Windows-trusted Authenticode RSA signing certificate and a suitable CI signing mechanism. The included workflow supports a certificate whose private key can be supplied as an exportable PFX; modern hardware-backed or cloud-only signing providers require adapting the signing step. Do not create a self-signed certificate and bypass trust. Protect the main branch and restrict who can edit workflows or release settings.
+For an IT-approved, internal-only certificate on managed company laptops, see [Internal signing setup](INTERNAL_SIGNING_SETUP.md). Do not deploy trust through the application itself.
+
+Requires a Windows-trusted Authenticode RSA signing certificate and a suitable CI signing mechanism. Trust may be public or established explicitly by the organisation on its managed devices. The included workflow supports a certificate whose private key can be supplied as an exportable PFX; modern hardware-backed or cloud-only signing providers require adapting the signing step. Do not create a self-signed certificate and bypass trust. Protect the main branch and restrict who can edit workflows or release settings.
 
 In GitHub repository **Settings > Secrets and variables > Actions**:
 
 - Secret `CLOCKBOOK_QUICK_SWITCH_SIGNING_PFX_BASE64`: base64 of the suitable signing PFX.
 - Secret `CLOCKBOOK_QUICK_SWITCH_SIGNING_PFX_PASSWORD`: PFX password.
 - Variable `CLOCKBOOK_QUICK_SWITCH_UPDATE_PUBLIC_KEY`: base64 DER RSA SubjectPublicKeyInfo from the approved certificate. This is public, not the private key. Keep the approved key stable through updates; a different signing key requires a new trusted manual bootstrap.
+- Variable `CLOCKBOOK_QUICK_SWITCH_SIGNED_BUILD`: `1` for signed pilot artifacts without release publication.
 - Variable `CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED`: `1` only after signing is configured and the pilot is approved.
 
 The script checks the public-key pin, signs the native executable and installer, verifies both Authenticode signatures, then signs a manifest binding version, exact byte count and SHA-256. The release job publishes the installer and signed manifest as a versioned GitHub Release only after checks succeed. Published files are never overwritten by the workflow. The version is 1.1.<workflow run number>.
