@@ -25,7 +25,7 @@ try {
         if (!$signTool) { throw "Windows signing tool unavailable" }
     }
     function Sign-ClockBookFile($path) {
-        & $signTool.FullName sign /sha1 $cert.Thumbprint /s My /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $path
+        & $signTool.FullName sign /sha1 $cert.Thumbprint /s My /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $path
         if ($LASTEXITCODE -ne 0) { throw "Signing failed" }
         & $signTool.FullName verify /pa /all $path
         if ($LASTEXITCODE -ne 0) { throw "Signature verification failed" }
