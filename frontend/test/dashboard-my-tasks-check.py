@@ -12,8 +12,9 @@ def extract(start, end):
     return app[i:app.index(end, i)]
 
 entry = '''
-import React, {useState,useEffect,useRef,Fragment} from "react";
+import React, {useState,useEffect,useLayoutEffect,useRef,Fragment} from "react";
 import {createRoot} from "react-dom/client";
+import {createPortal} from "react-dom";
 import {Building2,Play,Pause,RotateCcw,Edit3,Trash2,Search,X,Video,GraduationCap,HeartHandshake,Plus,ChevronDown,ChevronRight} from "lucide-react";
 import {clientGroupKey,collapsedGroupTasks,groupQueuedTasks,indexQueuedPlannerWork,matchesDashboardSearch,queueWorkProgress,readQueueExpansion,saveQueueExpansion} from "./src/dashboardTodoGroups.js";
 import {visibleToday} from "./src/workweekDates.js";
@@ -36,9 +37,9 @@ const PerspectiveCard=()=><div className="cb-perspective">Today's Perspective</d
 const SeasonalExperience=()=>null, BirthdayCelebration=()=>null;
 const PersonalUtilisation=()=><div className="cb-personal-utilisation">My utilisation</div>;
 const SuggestedTasksSection=()=><div id="suggestions">Suggested tasks</div>;
-const SearchableSelect=({options,value,onChange})=><select value={value} onChange={e=>onChange(e.target.value)}><option value="">Pick someone</option>{options.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>;
 const TeamUtilisationSkeleton=()=>null, TeamUtilisationBars=()=>null, ChangeTaskClientModal=()=>null;
 '''
+entry += extract("function SearchableSelect(", "function TaskTypePeriodSettings(")
 entry += extract("function TaskRow(", "// If the person picked a specific account")
 entry += extract("function DashboardTodoGroups(", "const PAY_PERIOD_LIMITS")
 entry += '''
@@ -191,7 +192,29 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator(".cb-dashboard-actions")).to_be_visible()
             expect(page.locator(".cb-personal-utilisation")).to_be_visible()
             if not staff:
-                page.get_by_role("button",name="Everyone",exact=True).click()
+                # Real employee picker, not a height-mismatched mock. Switching to Team View
+                # hides the search field; switching to My tasks hides the employee picker.
+                # The selector buttons must not move, even if scroll height changes.
+                team=page.get_by_role("button",name="Team View",exact=True)
+                everyone=page.get_by_role("button",name="Everyone",exact=True)
+                for width in (1536,1280,760,390):
+                    page.set_viewport_size({"width":width,"height":864})
+                    content.evaluate("e=>e.scrollTop=0")
+                    positions=[button.bounding_box() for button in (everyone,just,my,team)]
+                    for choice in (team,just,my,everyone,just):
+                        choice.click()
+                        expect(choice).to_have_attribute("aria-pressed","true")
+                        assert [button.bounding_box() for button in (everyone,just,my,team)]==positions,(width,choice.inner_text(),positions,[button.bounding_box() for button in (everyone,just,my,team)])
+                    page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight='2000px'")
+                    content.evaluate("e=>e.scrollTop=500")
+                    assert [button.bounding_box() for button in (everyone,just,my,team)]==positions
+                    team.click()
+                    just.click()
+                    assert [button.bounding_box() for button in (everyone,just,my,team)]==positions
+                    content.evaluate("e=>e.scrollTop=0")
+                    page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight=''")
+                page.set_viewport_size({"width":1536,"height":864})
+                everyone.click()
                 search.fill("Other employee")
                 expect(results.locator(".cb-quick-task-row")).to_have_count(2)
                 expect(results.locator(".cb-quick-task-row > .cb-btn")).to_have_count(0)
