@@ -15413,7 +15413,7 @@ export default function App() {
       ? JSON.stringify([activeWorkspaceId, currentUser.id, effectiveRole]) : "",
     token: quickSwitchToken,
     canConnect: () => !!quickSwitchToken && getToken() === quickSwitchToken && !duplicateTabBlocked && authState === "ready",
-    ready: () => !karbonFormBlocked && !karbonFormPreview && !sleepAlertRef.current &&
+    ready: () => !isScreenLockedRef.current && !karbonFormBlocked && !karbonFormPreview && !sleepAlertRef.current &&
       !idleNoTrackAlertRef.current && !timerActionPendingRef.current &&
       forgotToTrackGapMsRef.current == null && !document.querySelector(".cb-overlay") &&
       karbonLocalStatusRef.current?.("preflight") === "ready",
