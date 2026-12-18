@@ -2061,12 +2061,16 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   </div>;
 }
 
-function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false, tourOpen = false }) {
+function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false, tourOpen = false, pageScope = "" }) {
   const [clientCorrection, setClientCorrection] = useState(null);
   const correctionScope = `${workspaceId}:${currentUser.id}:${currentUser.role}`;
   const openClientCorrection = (task) => setClientCorrection({ task, scope: correctionScope });
   useEffect(() => { setClientCorrection(null); }, [correctionScope]);
-  const [viewFilter, setViewFilter] = useState("mine"); // "everyone" | "mine" | "my-tasks" | "team" | a member id
+  const [viewFilter, setViewFilter] = useState(() => readNavigation(pageScope).dashboardView); // "everyone" | "mine" | "my-tasks" | "team" | a member id
+  // A refresh restores only the personal focus view. Do not persist team/member selections.
+  useEffect(() => {
+    saveNavigation(pageScope, {page: "dashboard", dashboardView: viewFilter === "my-tasks" ? "my-tasks" : "mine"});
+  }, [pageScope, viewFilter]);
   const focusTasks = viewFilter === "my-tasks";
   // A replayed general tour needs the ordinary Dashboard controls; leave focus mode first.
   useEffect(() => { if (tourOpen && focusTasks) setViewFilter("mine"); }, [tourOpen, focusTasks]);
@@ -15600,6 +15604,7 @@ export default function App() {
           <div className="cb-content" data-view={view}>
             {view === "dashboard" && (
               <Dashboard
+                key={pageScope} pageScope={pageScope}
                 tasks={tasks} now={now} currentUser={effectiveCurrentUser} members={members} pods={pods} isAdmin={isAdmin}
                 forceSelfOnly={realIsSuperAdmin && superAdminViewMode === "member"}
                 onStart={requestStart} onPause={pauseTask} onComplete={setCompletingTask}

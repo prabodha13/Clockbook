@@ -32,6 +32,9 @@ export function sanitizeNavigation(value) {
   const v = value && typeof value === 'object' ? value : {};
   return {
     page: PAGES.includes(v.page) ? v.page : 'dashboard',
+    // Remember only the employee's personal dashboard focus while Dashboard is active.
+    // Fresh logins and workspace changes already clear this session record.
+    dashboardView: v.page === 'dashboard' && v.dashboardView === 'my-tasks' ? 'my-tasks' : 'mine',
     // Restore temporary Planner navigation only while Planner is active.
     // Leaving that section clears its week and tab; display preferences remain.
     // The weekly Planner derives the current week from the employee's timezone.
