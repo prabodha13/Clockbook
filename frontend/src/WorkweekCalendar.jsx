@@ -8,7 +8,7 @@ const labelDate=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZ
 
 // The calendar uses the same queued tasks, scope, drag selection, audit and
 // move endpoint as the original board. No parallel task records or timers.
-export default function WorkweekCalendar({days,columns,today,busy,groupingReady,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
+export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAvailable=()=>false,today,busy,groupingReady,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
   const calendar=useRef(null),scroller=useRef(null),resizeCleanup=useRef(null),viewAnchor=useRef(null);
   const [target,setTarget]=useState(''),[editor,setEditor]=useState(null),[resize,setResize]=useState(null);
   const [fittedHourHeight,setFittedHourHeight]=useState(null);
@@ -64,19 +64,42 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
   useEffect(()=>{setEditor(null);setResize(null);resizeCleanup.current?.();},[member.id,days[0]]);
   const dayDrop=(day,minute=null)=>({
     onDragOver:e=>{if(!busy&&dragIds().length&&day>=today){e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='move';setTarget(day+':'+(minute??'none'));}},
-    onDrop:e=>{if(!dragIds().length)return;e.preventDefault();e.stopPropagation();const ids=dragIds().slice();endDrag();scroller.current?.stop();if(scroller.current)scroller.current.dragging=false;setTarget('');if(day>=today&&!busy)onMove(ids,day,{planned_start_minute:ids.length===1?minute:null});}
+    onDrop:e=>{
+      if(!dragIds().length)return;
+      e.preventDefault();e.stopPropagation();
+      const ids=dragIds().slice(),fromAvailable=dragFromAvailable();
+      endDrag();scroller.current?.stop();if(scroller.current)scroller.current.dragging=false;setTarget('');
+      if(day<today||busy||editor)return;
+      const dropped=ids.map(id=>queuedTasks.find(task=>task.id===id));
+      // A backlog drop is a draft until the employee confirms its schedule.
+      // Existing calendar cards still move directly, maintaining drag/resize.
+      if(fromAvailable){
+        if(!dropped.every(Boolean))return;
+        const task=dropped[0];
+        setEditor({task,tasks:dropped,fromAvailable:true,day,time:dropped.length===1&&minute!==null?clockLabel(minute):'',duration:durationParts(estimate(task)),remind:task.planned_reminder_enabled===true,error:''});
+        return;
+      }
+      onMove(ids,day,{planned_start_minute:ids.length===1?minute:null});
+    }
   });
   function openEditor(task,day){
     if(busy||day<today)return;
-    setEditor({task,day,time:hasPlannedStart(task)?clockLabel(task.planned_start_minute):'',duration:durationParts(estimate(task)),remind:task.planned_reminder_enabled===true,error:''});
+    setEditor({task,tasks:[task],fromAvailable:false,day,time:hasPlannedStart(task)?clockLabel(task.planned_start_minute):'',duration:durationParts(estimate(task)),remind:task.planned_reminder_enabled===true,error:''});
   }
   async function saveEditor(e){
     e.preventDefault();if(busy||!editor)return;
-    const minute=parseClock(editor.time),minutes=durationFromParts(editor.duration);
-    if((editor.time&&minute===null)||(minutes!==null&&(!Number.isInteger(minutes)||minutes<1||minutes>1440))||(minute!==null&&minutes!==null&&minute+minutes>1440)){
+    if(editor.fromAvailable&&!editor.tasks.every(t=>queuedTasks.some(current=>current.id===t.id&&current.execution_date===t.execution_date))){
+      setEditor(v=>({...v,error:'Available work has changed. Cancel and check the latest plan before dragging again.'}));return;
+    }
+    const multi=editor.tasks.length>1;
+    const minute=multi?null:parseClock(editor.time),minutes=multi?null:durationFromParts(editor.duration);
+    if(!multi&&((editor.time&&minute===null)||(minutes!==null&&(!Number.isInteger(minutes)||minutes<1||minutes>1440))||(minute!==null&&minutes!==null&&minute+minutes>1440))){
       setEditor(v=>({...v,error:'Enter a valid time and estimate within the same day.'}));return;
     }
-    const ok=await onMove([editor.task.id],editor.day,{planned_start_minute:minute,estimated_minutes:minutes,...(canSetReminder?{planned_reminder_enabled:minute!==null&&editor.remind}:{})});
+    // The existing endpoint deliberately only accepts time/estimate for a
+    // single task. A group is still one atomic, date-only move.
+    const slot=multi?{planned_start_minute:null}:{planned_start_minute:minute,estimated_minutes:minutes,...(canSetReminder?{planned_reminder_enabled:minute!==null&&editor.remind}:{})};
+    const ok=await onMove(editor.tasks.map(t=>t.id),editor.day,slot);
     if(ok)setEditor(null);
     else setEditor(v=>v?{...v,error:"No changes saved. Check the date and time, or try again."}:v);
   }
@@ -102,15 +125,16 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
     return {onClick:()=>{if(!busy&&day>=today)onFocusTask(t.id);},onDoubleClick:()=>openEditor(t,day)};
   }
   function editKey(e,t,day){if(e.key==='Enter'){e.preventDefault();if(!busy&&day>=today){onFocusTask(t.id);openEditor(t,day);}}}
-  const editorConflict=!!editor&&meetingConflict(calendarEvents[editor.day],parseClock(editor.time),durationFromParts(editor.duration));
+  const multiEditor=!!editor&&editor.tasks.length>1;
+  const editorConflict=!!editor&&!multiEditor&&meetingConflict(calendarEvents[editor.day],parseClock(editor.time),durationFromParts(editor.duration));
   const editorModal=editor&&<div className="cb-overlay ww-slot-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setEditor(null);}}>
     <div className="cb-modal ww-slot-editor" role="dialog" aria-modal="true" aria-labelledby="ww-slot-title">
-      <div className="cb-modal-head"><div><div className="cb-modal-title" id="ww-slot-title">Planned task</div><div className="ww-planned-date-label">{labelDate(editor.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div></div><button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setEditor(null)} aria-label="Close">×</button></div>
-      <form onSubmit={saveEditor}><div className="cb-modal-body"><div className="ww-slot-editor-task"><strong>{editor.task.client_name}</strong><div>{editor.task.name}</div><small>{editor.task.role} · {editor.task.task_type}</small></div>
+      <div className="cb-modal-head"><div><div className="cb-modal-title" id="ww-slot-title">{editor.fromAvailable?(multiEditor?'Plan tasks':'Plan task'):'Planned task'}</div><div className="ww-planned-date-label">{labelDate(editor.day,{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div></div><button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>setEditor(null)} aria-label="Close">×</button></div>
+      <form onSubmit={saveEditor}><div className="cb-modal-body">{multiEditor?<div className="ww-slot-editor-task"><strong>{editor.tasks.length} tasks selected</strong><ul className="ww-drop-task-list">{editor.tasks.slice(0,5).map(t=><li key={t.id}>{t.client_name} · {t.name}</li>)}</ul>{editor.tasks.length>5&&<small>+ {editor.tasks.length-5} more</small>}<div className="cb-hint">Plan the group for this date. Individual start times and estimates can be arranged separately; existing estimates are kept.</div></div>:<><div className="ww-slot-editor-task"><strong>{editor.task.client_name}</strong><div>{editor.task.name}</div><small>{editor.task.role} · {editor.task.task_type}</small></div>
         <div className="ww-slot-fields"><div className="cb-field"><label className="cb-label" htmlFor="ww-planned-time">Start time (optional)</label><input id="ww-planned-time" className="cb-input" type="time" value={editor.time} onChange={e=>setEditor(v=>({...v,time:e.target.value,remind:e.target.value?v.remind:false,error:''}))}/></div><PlannerDurationFields id="ww-duration" value={editor.duration} onChange={duration=>setEditor(v=>({...v,duration,error:''}))} disabled={busy}/></div>
         {canSetReminder&&<label className="ww-remind-option"><input type="checkbox" checked={editor.remind&&parseClock(editor.time)!==null} disabled={parseClock(editor.time)===null||busy} onChange={e=>setEditor(v=>({...v,remind:e.target.checked,error:''}))}/><span><strong>Remind me at the scheduled start time</strong><small>{parseClock(editor.time)===null?'Choose a start time to enable a reminder.':'Uses your existing ClockBook notification settings.'}</small></span></label>}
-        {editorConflict&&<div className="ww-calendar-conflict"><AlertCircle size={15}/> This time overlaps a Google Calendar event.</div>}<div className="cb-hint">Planned time is separate from recorded time.</div>{editor.error&&<div role="alert" className="cb-error">{editor.error}</div>}
-      </div><div className="cb-modal-foot"><button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className="cb-btn cb-btn-primary" type="submit" disabled={busy}>Save changes</button></div></form>
+        {editorConflict&&<div className="ww-calendar-conflict"><AlertCircle size={15}/> This time overlaps a Google Calendar event.</div>}<div className="cb-hint">Planned time is separate from recorded time.</div></>}{editor.error&&<div role="alert" className="cb-error">{editor.error}</div>}
+      </div><div className="cb-modal-foot"><button type="button" disabled={busy} className="cb-btn" onClick={()=>setEditor(null)}>Cancel</button><button className="cb-btn cb-btn-primary" type="submit" disabled={busy}>{editor.fromAvailable?(multiEditor?'Plan all tasks':'Plan task'):'Save changes'}</button></div></form>
     </div></div>;
   return <><div className="ww-time-calendar" aria-label="Weekly planning calendar">
     <div ref={calendar} className="ww-time-scroll"><div className="ww-time-grid" style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
