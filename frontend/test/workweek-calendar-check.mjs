@@ -82,3 +82,13 @@ assert.match(calendar,/ww-time-calendar-event/);
 assert.match(weekSource,/!timerRunning&&groupingReady/);
 assert.match(weekSource,/onStartTask\(focusedTask\)/);
 console.log('PASS: duration inputs, local recorded-time labels, advisory overlap boundaries, and shared timer wiring');
+
+// Backlog drops open the editor before sending the existing move request.
+assert.match(weekSource,/dragFromAvailable=\{dragFromAvailable\}/);
+assert.match(weekSource,/availableDrag\.current=fromAvailable/);
+assert.match(calendar,/const ids=dragIds\(\)\.slice\(\),fromAvailable=dragFromAvailable\(\)/);
+assert.match(calendar,/if\(fromAvailable\)\{[\s\S]*?setEditor\(\{task,tasks:dropped,fromAvailable:true/);
+assert.match(calendar,/const slot=multi\?\{planned_start_minute:null\}/);
+assert.match(css,/\.ww-vertical-label\{[^}]*font-size:14px;font-weight:650/);
+assert.doesNotMatch(source('KarbonWorkPreview.jsx'),/Back to Planner|kw-back/);
+console.log('PASS: backlog drop scheduling, larger collapsed label and shared Karbon navigation');
