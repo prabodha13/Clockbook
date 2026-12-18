@@ -203,6 +203,15 @@ html, body, #root {
 .cb-dashboard-stats { margin: 2px 0 12px; padding: 8px 0; row-gap: 8px; }
 .cb-dashboard-stats .cb-stat { max-width: 100%; min-width: 0; }
 .cb-dashboard-task-search { margin: 2px 0 12px; max-width: 460px; }
+.cb-dashboard-focus .cb-dashboard-header { align-items: center; gap: 8px 16px; }
+.cb-dashboard-focus .cb-dashboard-toolbar { justify-content: flex-start; }
+.cb-dashboard-focus .cb-dashboard-task-search { width: min(460px,100%); margin: 0; }
+/* Highlight just the row under the pointer, not a task's state. An inset accent
+   avoids moving the row or changing the hit area of its timer/action buttons. */
+@media (hover: hover) {
+  .cb-content[data-view="dashboard"] .cb-task-row:hover { background: #EAF3EC; box-shadow: inset 3px 0 0 var(--green); }
+}
+
 @media (max-width: 760px) {
   .cb-dashboard-header, .cb-dashboard-toolbar, .cb-dashboard-actions { justify-content: flex-start; }
   .cb-tracking { flex-wrap: wrap; }

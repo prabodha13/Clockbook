@@ -1417,7 +1417,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
       <div className="cb-row-main">
         {!hideClient && <div className="cb-row-client"><Building2 size={11} />{taskClientLabel(task)}</div>}
         <div className="cb-row-task" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <span>{hideTemplatePrefix ? taskHeading(task.name, task.bank_account_name, task.pay_period_type, task.pay_period_number) : taskDisplayHeading(task)}</span>
+          <span title={taskDisplayHeading(task)}>{hideTemplatePrefix ? taskHeading(task.name, task.bank_account_name, task.pay_period_type, task.pay_period_number) : taskDisplayHeading(task)}</span>
           {taskPeriodContext(task) && (
             <span
               title="Work period"
@@ -1955,7 +1955,7 @@ function ChangeTaskClientModal({ task, clients, currentUser, roles, taskTypes, o
 }
 
 // Stable component (outside Dashboard) so timer refreshes do not remount the groups.
-function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searchQuery, empty, rowProps, onChangeClient, inProgressMode = false, submittedMode = false }) {
+function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, permittedOwnerIds, now, scopeKey, searchQuery, empty, rowProps, onChangeClient, inProgressMode = false, submittedMode = false, focusMode = false }) {
   const preferenceKey = `clockbook.${submittedMode ? "submitted-today" : inProgressMode ? "in-progress" : "todo"}.expansion.v1:${scopeKey}`;
   const [expansion, setExpansion] = useState(() => {
     try { return readQueueExpansion(window.localStorage, preferenceKey); } catch (_) { return {}; }
@@ -1967,7 +1967,7 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   const groups = groupQueuedTasks(matchedItems, workIndex, taskClientLabel);
   if (inProgressMode) groups.sort((a, b) => a.name.localeCompare(b.name));
   const activeClients = new Set((submittedMode ? [] : activeTasks).filter(t => t.status === "running").map(clientGroupKey));
-  const isClientOpen = group => searching || (expansion[group.key] ?? (inProgressMode || activeClients.has(group.key)));
+  const isClientOpen = group => searching || (expansion[group.key] ?? (focusMode || inProgressMode || activeClients.has(group.key)));
   const isWorkOpen = work => searching || (expansion[work.key] ?? true);
   const anyOpen = groups.some(isClientOpen);
   const runningRows = rows => collapsedGroupTasks(rows, inProgressMode);
@@ -2061,12 +2061,15 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   </div>;
 }
 
-function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false }) {
+function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false, tourOpen = false }) {
   const [clientCorrection, setClientCorrection] = useState(null);
   const correctionScope = `${workspaceId}:${currentUser.id}:${currentUser.role}`;
   const openClientCorrection = (task) => setClientCorrection({ task, scope: correctionScope });
   useEffect(() => { setClientCorrection(null); }, [correctionScope]);
-  const [viewFilter, setViewFilter] = useState("mine"); // "everyone" | "mine" | "team" | a member id
+  const [viewFilter, setViewFilter] = useState("mine"); // "everyone" | "mine" | "my-tasks" | "team" | a member id
+  const focusTasks = viewFilter === "my-tasks";
+  // A replayed general tour needs the ordinary Dashboard controls; leave focus mode first.
+  useEffect(() => { if (tourOpen && focusTasks) setViewFilter("mine"); }, [tourOpen, focusTasks]);
   const [teamPodFilter, setTeamPodFilter] = useState(""); // Team View only; empty means all accessible pods
   const [teamLeaveStatuses, setTeamLeaveStatuses] = useState({});
   const [teamLeaveDetails, setTeamLeaveDetails] = useState({});
@@ -2106,19 +2109,19 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       (!currentUser.pod_id || String(m.pod_id || "") === String(currentUser.pod_id))
     ))
   );
-  const viewedMember = pickableMembers.find((m) => m.id === viewFilter);
+  const viewedMember = focusTasks ? null : pickableMembers.find((m) => m.id === viewFilter);
   const selectedUtilisationMember = canViewTeamUtilisation && viewedMember ? viewedMember : null;
   const teamUtilisation = useTeamUtilisation(teamUtilisationScope, canViewTeamUtilisation && !showActiveOnly && ((viewFilter === "team" && showTeamUtilisation) || !!selectedUtilisationMember), demoAdmin);
   const selectedUtilisationData = selectedUtilisationMember ? teamUtilisation?.members?.[selectedUtilisationMember.id] : null;
   const selectedUtilisationSnapshot = selectedUtilisationMember ? { enabled: true, data: selectedUtilisationData, unavailable: !!teamUtilisation && (!selectedUtilisationData || teamUtilisation.unavailable) } : null;
   useEffect(() => {
-    if (!["everyone", "mine", "team"].includes(viewFilter) && !viewedMember) {
+    if (!["everyone", "mine", "my-tasks", "team"].includes(viewFilter) && !viewedMember) {
       setViewFilter("mine");
     }
   }, [viewFilter, viewedMember]);
 
   const visibleTasks = (() => {
-    if (forceSelfOnly) return tasks.filter((t) => t.owner_id === currentUser.id);
+    if (forceSelfOnly || focusTasks) return tasks.filter((t) => t.owner_id === currentUser.id);
     if (!isAdmin || viewFilter === "everyone" || viewFilter === "team") return tasks;
     if (viewFilter === "mine") return tasks.filter((t) => t.owner_id === currentUser.id);
     if (!viewedMember) return tasks.filter((t) => t.owner_id === currentUser.id);
@@ -2128,7 +2131,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   const todo = visibleTasks.filter(t => visibleToday(t, userLocalClock(new Date(now), members.find(m => m.id === t.owner_id)?.timezone_name || currentUser.timezone_name).dayKey));
   const inProgress = visibleTasks.filter((t) => t.status === "running" || t.status === "paused");
   const normalizedTaskSearch = taskSearch.trim().toLowerCase();
-  const queueProgressOwners = forceSelfOnly || !isAdmin || viewFilter === "mine"
+  const queueProgressOwners = forceSelfOnly || focusTasks || !isAdmin || viewFilter === "mine"
     ? [currentUser.id]
     : viewFilter === "everyone" ? [currentUser.id, ...pickableMembers.map(m => m.id)]
       : [viewedMember?.id || currentUser.id];
@@ -2212,22 +2215,50 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
   }
 
 
+  const taskSearchControl = (
+      <div data-tour="task-search" className="cb-dashboard-task-search">
+        <div style={{ position: "relative" }}>
+          <Search size={16} aria-hidden="true" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--ink-soft)", pointerEvents: "none" }} />
+          <input spellCheck={false} lang="en"
+            className="cb-input"
+            type="search"
+            aria-label="Search client or task"
+            placeholder="Search client or task…"
+            value={taskSearch}
+            onChange={(e) => setTaskSearch(e.target.value)}
+            style={{ width: "100%", paddingLeft: 36, paddingRight: taskSearch ? 36 : 12 }}
+          />
+          {taskSearch && (
+            <button
+              type="button"
+              aria-label="Clear task search"
+              title="Clear search"
+              onClick={() => setTaskSearch("")}
+              style={{ position: "absolute", right: 7, top: "50%", transform: "translateY(-50%)", border: 0, background: "transparent", padding: 5, display: "flex", alignItems: "center", cursor: "pointer", color: "var(--ink-soft)" }}
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      </div>
+  );
+
   return (
-    <div className="cb-dashboard" style={{ position: "relative" }}>
+    <div className={`cb-dashboard${focusTasks ? " cb-dashboard-focus" : ""}`} style={{ position: "relative" }}>
       <div className="cb-page-head cb-dashboard-header">
-        <div className="cb-dashboard-greeting">
+        {!focusTasks && <div className="cb-dashboard-greeting">
           <div className="cb-page-title cb-serif">{birthday.isBirthday ? `Happy Birthday, ${firstName}! 🎉` : `${greetingForHour(localClock.hour)}, ${firstName} ${localClock.hour >= 5 && localClock.hour < 12 ? "☀️" : localClock.hour >= 17 || localClock.hour < 5 ? "🌙" : ""}`}</div>
           <div className="cb-page-sub">{birthday.isBirthday ? (birthday.wish || "Wishing you a wonderful year filled with happiness, growth, and meaningful moments.") : localClock.date}</div>
-        </div>
+        </div>}
         <div className="cb-dashboard-toolbar">
-          {canUseTeamView && (
             <div className="cb-dashboard-view-controls">
               <div className="cb-tabs cb-tabs-plain" style={{ margin: 0 }}>
-                <button className={`cb-tab cb-tab-plain ${viewFilter === "everyone" ? "active" : ""}`} onClick={() => setViewFilter("everyone")}>Everyone</button>
-                <button className={`cb-tab cb-tab-plain ${viewFilter === "mine" ? "active" : ""}`} onClick={() => setViewFilter("mine")}>Just me</button>
-                <button className={`cb-tab cb-tab-plain ${viewFilter === "team" ? "active" : ""}`} onClick={() => setViewFilter("team")}>Team View</button>
+                {canUseTeamView && <button type="button" className={`cb-tab cb-tab-plain ${viewFilter === "everyone" ? "active" : ""}`} aria-pressed={viewFilter === "everyone"} onClick={() => setViewFilter("everyone")}>Everyone</button>}
+                <button type="button" className={`cb-tab cb-tab-plain ${viewFilter === "mine" ? "active" : ""}`} aria-pressed={viewFilter === "mine"} onClick={() => setViewFilter("mine")}>Just me</button>
+                <button type="button" className={`cb-tab cb-tab-plain ${focusTasks ? "active" : ""}`} aria-pressed={focusTasks} onClick={() => setViewFilter("my-tasks")}>My tasks</button>
+                {canUseTeamView && <button type="button" className={`cb-tab cb-tab-plain ${viewFilter === "team" ? "active" : ""}`} aria-pressed={viewFilter === "team"} onClick={() => setViewFilter("team")}>Team View</button>}
               </div>
-              {pickableMembers.length > 0 && (
+              {canUseTeamView && !focusTasks && pickableMembers.length > 0 && (
                 <div className="cb-dashboard-person-picker">
                   <SearchableSelect
                     options={pickableMembers}
@@ -2239,17 +2270,17 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
                 </div>
               )}
             </div>
-          )}
-          <div className="cb-dashboard-actions">
+          {!focusTasks && <div className="cb-dashboard-actions">
             <button className="cb-btn" data-tour="ad-hoc-meeting" onClick={onAdHocMeeting}><Video size={15} />Ad hoc meeting</button>
             <button className="cb-btn" onClick={onLearningDevelopment}><GraduationCap size={15} />Learning & Development</button>
             <button className="cb-btn" data-tour="helper" onClick={onManualHelp}><HeartHandshake size={15} />Helper</button>
             <button className="cb-btn cb-btn-primary" data-tour="new-task-button" onClick={onNewTask}><Plus size={15} />New task</button>
-          </div>
+          </div>}
         </div>
+        {focusTasks && taskSearchControl}
       </div>
 
-      <PerspectiveCard user={currentUser} clock={localClock}/>
+      {!focusTasks && <PerspectiveCard user={currentUser} clock={localClock}/>}
       <SeasonalExperience user={currentUser} workspaceId={workspaceId} logo={workspaceLogo} now={now} birthdayIsOpen={birthday.birthdayOpen}/>
       {birthday.birthdayOpen && <BirthdayCelebration firstName={firstName} onClose={birthday.dismissBirthday} workspaceLogo={workspaceLogo} wish={birthday.wish}/>}
       {canUseTeamView && viewFilter === "team" && (
@@ -2329,6 +2360,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
 
       {viewFilter !== "team" && (
         <>
+      {!focusTasks && <>
       <div className="cb-stats cb-dashboard-stats">
         <div className="cb-stat">
           <div className="cb-stat-num cb-mono">{formatHM(todaySeconds)}</div>
@@ -2358,36 +2390,14 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       </div>
 
       <PersonalUtilisation key={`${workspaceId}:${selectedUtilisationMember?.id || currentUser.id}`} snapshot={selectedUtilisationMember ? selectedUtilisationSnapshot : personalUtilisation} memberName={selectedUtilisationMember?.name} />
+      </>}
 
-      <div data-tour="task-search" className="cb-dashboard-task-search">
-        <div style={{ position: "relative" }}>
-          <Search size={16} aria-hidden="true" style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--ink-soft)", pointerEvents: "none" }} />
-          <input spellCheck={false} lang="en"
-            className="cb-input"
-            type="search"
-            aria-label="Search client or task"
-            placeholder="Search client or task…"
-            value={taskSearch}
-            onChange={(e) => setTaskSearch(e.target.value)}
-            style={{ width: "100%", paddingLeft: 36, paddingRight: taskSearch ? 36 : 12 }}
-          />
-          {taskSearch && (
-            <button
-              type="button"
-              aria-label="Clear task search"
-              title="Clear search"
-              onClick={() => setTaskSearch("")}
-              style={{ position: "absolute", right: 7, top: "50%", transform: "translateY(-50%)", border: 0, background: "transparent", padding: 5, display: "flex", alignItems: "center", cursor: "pointer", color: "var(--ink-soft)" }}
-            >
-              <X size={15} />
-            </button>
-          )}
-        </div>
-      </div>
+      {!focusTasks && taskSearchControl}
 
       <DashboardTodoGroups
         key={`progress:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        focusMode={focusTasks}
         inProgressMode
         items={[...inProgress].sort((a, b) => Number(b.status === "running") - Number(a.status === "running"))}
         allQueued={inProgress} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
@@ -2399,20 +2409,21 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
       <DashboardTodoGroups
         key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        focusMode={focusTasks}
         items={todo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
         empty={normalizedTaskSearch ? `No tasks for today match "${taskSearch.trim()}".` : <span><span className="cb-empty-title">No tasks for today</span><br />Plan available work in Planner or add a new task.</span>}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
       />
 
-      {(!isAdmin || viewFilter === "mine") && (
+      {!focusTasks && (!isAdmin || viewFilter === "mine") && (
         <SuggestedTasksSection
           currentUser={currentUser} clients={clients} templates={templates} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} members={members}
           onCreateTasks={onCreateTasks}
         />
       )}
 
-      <DashboardTodoGroups
+      {!focusTasks && <DashboardTodoGroups
         key={`submitted:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
         scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
         submittedMode
@@ -2420,7 +2431,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         empty={normalizedTaskSearch ? "No submitted tasks match your search." : "Nothing submitted yet today."}
         onChangeClient={openClientCorrection}
         rowProps={{currentUser, members, onStart, onPause, onComplete, onDelete, onReassign, onReset, timerActionPending}}
-      />
+      />}
         </>
       )}
       {clientCorrection?.scope === correctionScope && <ChangeTaskClientModal key={`${correctionScope}:${clientCorrection.task.id}`} task={clientCorrection.task} clients={clients} roles={roles} taskTypes={taskTypes} currentUser={currentUser} onSave={onCorrectClient} onClose={() => setClientCorrection(null)} />}
@@ -12542,7 +12553,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
     }] : []),
     {
       title: "Find a client or task quickly",
-      body: "Search by client or task name. Expand client and work-item groups to find individual tasks; collapse them to keep your dashboard tidy.",
+      body: "Search by client or task name. Choose My tasks for a focused view of your own In Progress and To Do Today tasks, or Just me for your complete dashboard. Expand or collapse task groups as you work.",
       target: '[data-tour="task-search"]',
     },
     {
@@ -15601,6 +15612,7 @@ export default function App() {
                 timerActionPending={timerActionPending}
                 calamariConnected={integrationStatus.calamari_connected}
                 personalUtilisation={personalUtilisation}
+                tourOpen={showGuidedTour}
                 demoAdmin={realIsSuperAdmin && effectiveRole === "admin"}
               />
             )}
