@@ -18,7 +18,13 @@ export default function WorkweekCalendar({days,columns,today,busy,groupingReady,
   useLayoutEffect(()=>{
     const el=calendar.current,head=el?.querySelector('.ww-time-axis-head'),untimed=el?.querySelector('.ww-time-no-label');
     if(!el||!head||!untimed)return;
-    const measure=()=>setFittedHourHeight(plannerHourHeight(el.clientHeight,head.getBoundingClientRect().height,untimed.getBoundingClientRect().height));
+    const measure=()=>{
+      const headerHeight=head.getBoundingClientRect().height;
+      // Date-only work must remain visible even when the 24-hour grid
+      // initially scrolls past midnight to 08:00.
+      el.style.setProperty('--ww-time-head-height',headerHeight+'px');
+      setFittedHourHeight(plannerHourHeight(el.clientHeight,headerHeight,untimed.getBoundingClientRect().height));
+    };
     measure();
     const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;
     [el,head,untimed].forEach(node=>observer?.observe(node));

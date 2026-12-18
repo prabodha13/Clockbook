@@ -40,6 +40,8 @@ export function sanitizeNavigation(value) {
     plannerWeekends: v.plannerWeekends === true,
     plannerView: v.plannerView === "board" ? "board" : "calendar",
     plannerBacklogCollapsed: v.plannerBacklogCollapsed === true,
+    // Older records have no full-day preference, so they get the new default.
+    plannerFullDay: v.plannerFullDay !== false,
     studioWeek: safeDay(v.studioWeek),
     studioWeekends: v.studioWeekends === true,
     studioFollowing: v.studioFollowing === true,

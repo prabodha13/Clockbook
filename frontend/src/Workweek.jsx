@@ -47,14 +47,14 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   const [plannedView,setPlannedView]=useState(initialTab==='planned'); const [customDay,setCustomDay]=useState('');
   const [weekends,setWeekends]=useState(savedNavigation.plannerWeekends);
   const [calendarView,setCalendarView]=useState(savedNavigation.plannerView!=='board');
-  const [fullDay,setFullDay]=useState(false);
+  const [fullDay,setFullDay]=useState(savedNavigation.plannerFullDay);
   const [backlogCollapsed,setBacklogCollapsed]=useState(savedNavigation.plannerBacklogCollapsed===true);
   useEffect(()=>{
     // Never persist another employee's view or a temporary guided-tour screen.
     if(tourActive || member.id!==currentUser.id)return;
     const plannerTab=allowedPlannerTab(proposalView?'studio':karbonView?'karbon':plannedView?'planned':'week',{karbonEnabled,mcpProposalsAvailable});
-    saveNavigation(pageScope,{plannerTab,plannerWeek:week,plannerWeekends:weekends,plannerView:calendarView?'calendar':'board',plannerBacklogCollapsed:backlogCollapsed});
-  },[pageScope,proposalView,karbonView,plannedView,week,weekends,calendarView,backlogCollapsed,member.id,currentUser.id,karbonEnabled,mcpProposalsAvailable,tourActive]);
+    saveNavigation(pageScope,{plannerTab,plannerWeek:week,plannerWeekends:weekends,plannerView:calendarView?'calendar':'board',plannerBacklogCollapsed:backlogCollapsed,plannerFullDay:fullDay});
+  },[pageScope,proposalView,karbonView,plannedView,week,weekends,calendarView,backlogCollapsed,fullDay,member.id,currentUser.id,karbonEnabled,mcpProposalsAvailable,tourActive]);
   const [query,setQuery]=useState(''); const [selection,setSelection]=useState([]);
   const [work,setWork]=useState([]); const [loadedOwner,setLoadedOwner]=useState(null); const [workFailedOwner,setWorkFailedOwner]=useState(null); const [busy,setBusy]=useState(false); const [error,setError]=useState('');
   const [detailId,setDetailId]=useState(null);
@@ -157,7 +157,7 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   const modalRows=expandedLane===AVAILABLE?available:expandedLane==='missed'?missed:(columns[expandedLane]||[]);
   const modalSelected=selected.filter(id=>modalRows.some(t=>t.id===id));
   const modalLate=modalDay&&modalDay!==AVAILABLE?modalRows.filter(t=>modalSelected.includes(t.id)&&dueFor(t)&&dueFor(t)<modalDay).length:0;
-  function lane(day,title,rows){const past=day&&day<today;return <section key={day||'available'} className={`ww-lane ${past?'ww-past':''} ${dragOver===(day||AVAILABLE)&&!past?'ww-drop':''} ${day===today?'ww-today':''} ${!day?'ww-available':''}`} {...(past?{}:dropProps(day||AVAILABLE))}><div className="ww-lane-heading"><div className="ww-lane-head"><strong>{title}</strong><small>{rows.length} {rows.length===1?'task':'tasks'}</small>{!day&&<button type="button" className="ww-expand" aria-label="Collapse available work" title="Collapse available work" onClick={()=>setBacklogCollapsed(true)}><PanelLeftClose size={14}/></button>}<button type="button" className="ww-expand" aria-label={`Expand ${title}`} title={`Expand ${title}`} onClick={()=>openLane(day||AVAILABLE)}><Maximize2 size={15}/></button></div>{day&&<small className="ww-day-date">{dateLabel(day)}{day===today?' · Today':''}</small>}</div><div className="ww-lane-body">{groups(rows,day||AVAILABLE)}{!rows.length&&<div className="ww-empty">{past?<><Lock size={15}/> Past day</>:day?'Drop work here':'Drop work here to return it to Available work'}</div>}</div></section>}
+  function lane(day,title,rows){const past=day&&day<today;return <section key={day||'available'} className={`ww-lane ${past?'ww-past':''} ${dragOver===(day||AVAILABLE)&&!past?'ww-drop':''} ${day===today?'ww-today':''} ${!day?'ww-available':''}`} {...(past?{}:dropProps(day||AVAILABLE))}><div className="ww-lane-heading"><div className="ww-lane-head"><strong>{title}</strong><small>{rows.length} {rows.length===1?'task':'tasks'}</small>{!day&&<button type="button" className="ww-expand" aria-label="Collapse available work" title="Collapse available work" onClick={()=>setBacklogCollapsed(true)}><PanelLeftClose size={14}/></button>}{day&&<button type="button" className="ww-expand" aria-label={`Expand ${title}`} title={`Expand ${title}`} onClick={()=>openLane(day)}><Maximize2 size={15}/></button>}</div>{day&&<small className="ww-day-date">{dateLabel(day)}{day===today?' · Today':''}</small>}</div><div className="ww-lane-body">{groups(rows,day||AVAILABLE)}{!rows.length&&<div className="ww-empty">{past?<><Lock size={15}/> Past day</>:day?'Drop work here':'Drop work here to return it to Available work'}</div>}</div></section>}
   const tour=<PlannerTour active={tourActive} karbonView={karbonView} karbonEnabled={karbonEnabled&&member.id===currentUser.id} studioView={proposalView} studioEnabled={mcpProposalsAvailable&&member.id===currentUser.id} plannedView={plannedView} info={tourKarbonInfo} onViewChange={tourView} onFinish={finishTour}/>;
   const studioActive=proposalView&&mcpProposalsAvailable&&member.id===currentUser.id;
   const karbonActive=karbonView&&karbonEnabled&&member.id===currentUser.id;
