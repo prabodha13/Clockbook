@@ -23,7 +23,7 @@ jobs:
         run: dotnet run --project desktop/BridgeChecks/BridgeChecks.csproj
       - name: Test signed update manifest validation
         run: dotnet run --project desktop/UpdateChecks/UpdateChecks.csproj
-      - name: Build per-user installer (sign only when enabled on main)
+      - name: Build full and fast-update installers (sign only when enabled on main)
         shell: pwsh
         env:
           PUBLISH_SIGNED: ${{ github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1' && '1' || '0' }}
@@ -31,11 +31,21 @@ jobs:
           SIGNING_PASSWORD: ${{ github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1' && secrets.CLOCKBOOK_QUICK_SWITCH_SIGNING_PFX_PASSWORD || '' }}
           UPDATE_PUBLIC_KEY: ${{ vars.CLOCKBOOK_QUICK_SWITCH_UPDATE_PUBLIC_KEY }}
         run: ./desktop/installer/build-release.ps1
+      - name: Verify fast update and runtime compatibility on Windows
+        shell: pwsh
+        run: ./desktop/installer/verify-fast-upgrade.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: ClockBookQuickSwitch-Windows-x64
           path: desktop/out/*
           if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClockBookQuickSwitch-FAST-UPDATE-Windows-x64
+          path: desktop/out-update/*
+          if-no-files-found: error
+          compression-level: 0
   release:
     needs: build
     if: github.ref == 'refs/heads/main' && vars.CLOCKBOOK_QUICK_SWITCH_PUBLISH_SIGNED == '1'
