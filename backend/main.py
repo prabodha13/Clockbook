@@ -6872,6 +6872,42 @@ def pause_task(task_id: str, payload: schemas.TaskPause = schemas.TaskPause(), c
     return task
 
 
+@app.post("/api/quick-switch/action", response_model=schemas.TaskOut)
+def quick_switch_action(payload: schemas.QuickSwitchAction, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Restricted browser entry point. No desktop credentials or retrospective timestamps."""
+    if os.environ.get("CLOCKBOOK_QUICK_SWITCH_DISABLED") == "1":
+        raise HTTPException(503, "Quick Switch is unavailable")
+    token, instance = db.info.get("session_token"), db.info.get("clockbook_instance_id")
+    session = db.get(models.Session, token) if token else None
+    if (not session or session.tenant_id != current_member.tenant_id or session.member_id != current_member.id or not instance or session.instance_id != instance or not session.last_seen_at
+            or not 0 <= (datetime.utcnow() - session.last_seen_at).total_seconds() <= 75):
+        raise HTTPException(409, "ClockBook browser session is not ready")
+    _lock_timer_owner(db, current_member.id)
+    task = _get_task_for_update(db, payload.task_id)
+    if not task or task.tenant_id != current_member.tenant_id or task.owner_id != current_member.id:
+        raise HTTPException(404, "Task not available")
+    segments = task.segments or []
+    last_start = segments[-1].get("start") if segments else None
+    if task.status != payload.expected_status or last_start != payload.expected_segment_start:
+        raise HTTPException(409, "Task changed. Refresh Quick Switch.")
+    running = db.query(models.TaskInstance).filter(
+        models.TaskInstance.tenant_id == current_member.tenant_id,
+        models.TaskInstance.owner_id == current_member.id,
+        models.TaskInstance.status == "running",
+    ).with_for_update().one_or_none()
+    running_segments = running.segments if running else []
+    running_start = running_segments[-1].get("start") if running_segments else None
+    if (running.id if running else None) != payload.expected_running_id or running_start != payload.expected_running_segment_start:
+        raise HTTPException(409, "Active timer changed. Refresh Quick Switch.")
+    if task.status == "running":
+        if not last_start or segments[-1].get("end"):
+            raise HTTPException(409, "Timer changed. Refresh Quick Switch.")
+        return pause_task(task.id, schemas.TaskPause(expected_segment_start=last_start), current_member, db)
+    if task.status == "todo" and task.execution_date != datetime.now(_member_zone(current_member)).date():
+        raise HTTPException(409, "Task is not planned for today")
+    return start_task(task.id, schemas.TaskStart(), current_member, db)
+
+
 @app.post("/api/tasks/{task_id}/pause-beacon", response_model=schemas.TaskOut)
 def pause_task_beacon(task_id: str, payload: schemas.TaskPauseBeacon, db: Session = Depends(get_db)):
     # navigator.sendBeacon cannot set the normal Authorization header, so authenticate the
@@ -11869,6 +11905,14 @@ import mcp_enrollment
 mcp_enrollment.register(app, get_current_member, _enforce_rate_limit)
 import mcp_write_browser
 mcp_write_browser.register(app, sys.modules[__name__])
+
+@app.api_route("/api/quick-switch/installer", methods=["GET", "HEAD"], include_in_schema=False)
+def quick_switch_installer():
+    path = os.path.join("dist", "quick-switch", "ClockBookQuickSwitchSetup.exe")
+    if os.environ.get("CLOCKBOOK_QUICK_SWITCH_DISABLED") == "1" or not os.path.isfile(path):
+        raise HTTPException(404, "Installer not published")
+    return FileResponse(path, filename="ClockBookQuickSwitchSetup.exe", media_type="application/octet-stream")
+
 
 if os.path.isdir("dist"):
     app.mount("/assets", StaticFiles(directory="dist/assets"), name="assets")

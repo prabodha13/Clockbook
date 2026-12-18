@@ -599,6 +599,14 @@ class KarbonPilotTaskCreate(KarbonPilotWorkLookup):
     mapping_revision: Optional[str] = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
+class QuickSwitchAction(BaseModel):
+    task_id: str = Field(min_length=1, max_length=128)
+    expected_status: Literal["todo", "paused", "running"]
+    expected_segment_start: Optional[str] = Field(default=None, max_length=64)
+    expected_running_id: Optional[str] = Field(default=None, max_length=128)
+    expected_running_segment_start: Optional[str] = Field(default=None, max_length=64)
+
+
 class TaskPause(BaseModel):
     end_at: Optional[str] = Field(default=None, max_length=64)
     expected_segment_start: Optional[str] = Field(default=None, max_length=64)
