@@ -88,7 +88,11 @@ for (const [instant, zone, visible] of [
 }
 const appSource = fs.readFileSync(path.join(dir,'App.jsx'),'utf8');
 assert.match(appSource, /<LoginScreen onLogin=\{handleLogin\} now=\{now\}/);
-assert.match(appSource, /<Sidebar now=\{now\} timezoneName=\{currentUser.timezone_name\}/);
+// Prop order is not part of the Sidebar contract (the scoped collapse preference
+// adds props before the clock). Verify both clock props on that same element.
+const sidebarCall = appSource.match(/<Sidebar\b[^>]*\/>/)?.[0] || '';
+assert.match(sidebarCall, /\bnow=\{now\}/);
+assert.match(sidebarCall, /\btimezoneName=\{currentUser\.timezone_name\}/);
 assert.equal((appSource.match(/<SeasonalLogoHat\b/g)||[]).length,2);
 assert.match(css, /\.cb-season-logo-hat\{[^}]*pointer-events:none/);
 console.log('Seasonal logo hat local December boundaries, placements and non-interactive overlay passed');
