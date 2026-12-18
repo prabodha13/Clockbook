@@ -197,3 +197,29 @@
 .ww-loading-day{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--line)}
 .ww-loading-day-head{height:68px;display:flex;flex-direction:column;justify-content:center;gap:5px;padding:7px 9px;border-bottom:1px solid var(--line)}
 .ww-loading-day-body{flex:1;background:repeating-linear-gradient(to bottom,transparent 0px,transparent 42px,var(--line) 43px,var(--line) 44px)}
+
+/* Scoped initial-load placeholders use the real weekly grid; keep the header,
+   navigation and time axis anchored rather than flashing an empty calendar. */
+.ww-loading-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.ww-loading-time-block{position:absolute;left:6px;z-index:2;pointer-events:none;border-radius:5px;opacity:.95}
+.ww-loading-untimed{display:flex;flex-direction:column;gap:5px;padding:4px 5px;min-height:29px}
+.ww-loading-untimed>.cb-skeleton-bar:first-child{width:75%;height:9px}
+.ww-loading-untimed>.cb-skeleton-bar:last-child{width:45%;height:7px}
+.ww-loading-count,.ww-loading-estimate,.ww-loading-calendar-status{display:inline-block;vertical-align:middle;width:40px;height:10px}
+.ww-collapsed-backlog .ww-loading-count{width:14px}
+.ww-loading-estimate{width:53px}
+.ww-loading-calendar-status{width:105px}
+.ww-loading-day-body{position:relative}
+.ww-loading-slot-preview{position:absolute;top:8%;left:6px;right:6px;height:42px}
+.ww-loading-slot-preview-later{top:30%;right:22%;height:54px}
+@media(prefers-reduced-motion:reduce){.ww-unified-planner .cb-skeleton-bar{animation:none}}
+
+/* Busy events are read-only overlays. Short events have a one-line label,
+   with the full event name and actual time kept in the native tooltip. */
+.ww-time-calendar-event{pointer-events:auto;box-sizing:border-box;padding:3px 5px}
+.ww-time-calendar-event strong{display:flex;align-items:center;gap:3px;min-width:0;line-height:13px}
+.ww-time-calendar-event strong svg{flex:none}
+.ww-time-calendar-event strong span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ww-time-calendar-event small{line-height:11px;margin-top:2px}
+.ww-time-calendar-event-compact{display:flex;align-items:center;padding:0 4px}
+.ww-time-calendar-event-compact strong{width:100%;line-height:14px;font-size:11px}
