@@ -38,6 +38,38 @@ try {
     if ($signed) { Sign-ClockBookFile $installer }
     $hash = (Get-FileHash $installer -Algorithm SHA256).Hash
     "$hash  ClockBookQuickSwitchSetup.exe" | Set-Content desktop/out/SHA256.txt
+    # The small, optional upgrade contains only the companion's own files.
+    # Hash every file omitted from it, including the native and managed runtimes.
+    # The existing installation must match exactly before Inno copies anything.
+    $publishRoot = (Resolve-Path desktop/publish).Path
+    $requiredApp = @("ClockBookQuickSwitch.exe", "ClockBookQuickSwitch.dll", "ClockBookQuickSwitch.deps.json", "ClockBookQuickSwitch.runtimeconfig.json")
+    foreach ($name in $requiredApp) {
+        if (!(Test-Path (Join-Path $publishRoot $name) -PathType Leaf)) { throw "Missing companion payload: $name" }
+    }
+    foreach ($name in @("coreclr.dll","hostfxr.dll","hostpolicy.dll")) {
+        if (!(Test-Path (Join-Path $publishRoot $name) -PathType Leaf)) { throw "Missing self-contained runtime: $name" }
+    }
+    $manifest = @(
+        Get-ChildItem -LiteralPath $publishRoot -Recurse -File -Force | Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($publishRoot,$_.FullName)
+            if ($relative -notlike "ClockBookQuickSwitch.*" -or $relative.Contains([IO.Path]::DirectorySeparatorChar)) {
+                if ($relative.Contains("|") -or $relative.Contains("..")) { throw "Invalid runtime path" }
+                "{0}|{1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash,$relative
+            }
+        }
+    )
+    if ($manifest.Count -lt 3) { throw "Runtime compatibility manifest is incomplete" }
+    $manifest | Set-Content desktop/installer/quick-switch-runtime-compatibility.txt -Encoding utf8NoBOM
+    & $compiler "/DAppVersion=$version" "/DQuickUpgrade=1" desktop/installer/ClockBookQuickSwitch.iss
+    if ($LASTEXITCODE -ne 0) { throw "Fast update build failed" }
+    $upgrade = "desktop/out-update/ClockBookQuickSwitchUpdate.exe"
+    if ($signed) { Sign-ClockBookFile $upgrade }
+    $upgradeHash = (Get-FileHash $upgrade -Algorithm SHA256).Hash
+    "$upgradeHash  ClockBookQuickSwitchUpdate.exe" | Set-Content desktop/out-update/SHA256.txt
+    $fullSize = (Get-Item $installer).Length
+    $upgradeSize = (Get-Item $upgrade).Length
+    Write-Host ("Full installer: {0:N2} MiB; fast update: {1:N2} MiB" -f ($fullSize/1MB),($upgradeSize/1MB))
+    if ($upgradeSize -ge $fullSize) { throw "Fast update is not smaller than the full installer" }
     if ($signed) {
         $payload = [Text.Encoding]::UTF8.GetBytes((@{format=1;version=$version;sha256=$hash;bytes=(Get-Item $installer).Length} | ConvertTo-Json -Compress))
         $signature = $rsa.SignData($payload,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
