@@ -1,5 +1,7 @@
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import PlannerReminder from './PlannerReminder.jsx';
+import RecoveryNotificationSettings from "./RecoveryNotificationSettings.jsx";
+import {validRecoveryRepeat,recoveryRepeatDelivery,recoveryNotificationOptions,canRepeatRecoveryNotification} from "./recoveryNotifications.js";
 import {clockLabel,parseClock,durationFromParts,meetingConflict,MEETING_CONFLICT_MESSAGE} from './workweekCalendar.js';
 import Workweek,{PlannerLoadingSkeleton} from "./Workweek.jsx";
 import { navigationScope, allowedNavigationPage, readNavigation, saveNavigation, clearNavigation } from "./navigationMemory.js";
@@ -1155,6 +1157,7 @@ const ACCESS_PERMISSION = {
   MANAGE_WORKSPACE_BRANDING: "manage_workspace_branding",
   MANAGE_INTEGRATIONS: "manage_integrations",
   MANAGE_MCP_ACCESS: "manage_mcp_access",
+  MANAGE_RECOVERY_NOTIFICATIONS: "manage_recovery_notifications",
   MANAGE_KARBON_PLANNER: "manage_karbon_planner",
   MANAGE_AUDIT_RECORDING: "manage_audit_recording",
   MANAGE_SUPER_ADMINS: "manage_super_admins",
@@ -4908,6 +4911,7 @@ function SettingsView({
   const canManageIntegrations = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_INTEGRATIONS);
   const demoMcpAdmin = realIsSuperAdmin && viewMode === "admin";
   const canManageMcpAccess = (realIsSuperAdmin && viewMode === "super_admin") || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_MCP_ACCESS));
+  const canManageRecoveryNotifications = (realIsSuperAdmin && viewMode === "super_admin") || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_RECOVERY_NOTIFICATIONS));
   const canManageKarbonPlanner = isSuperAdmin || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_KARBON_PLANNER));
   const canManageAuditRecording = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_AUDIT_RECORDING);
 
@@ -5396,6 +5400,7 @@ function SettingsView({
                   {checkbox(ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING, "Manage workspace branding", "Change the workspace logo and branding settings.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_INTEGRATIONS, "Manage integrations", "Connect, replace, test or disconnect Karbon and Calamari credentials.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_MCP_ACCESS, "Manage MCP access", "Invite staff to verify their identities, authorise or revoke MCP access and manage task proposal access within your permitted staff scope.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_RECOVERY_NOTIFICATIONS, "Manage recovery notifications", "Configure the interval for unanswered browser recovery reminders across the workspace. Does not change recovery, timer or audit rules.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_KARBON_PLANNER, "Manage Karbon Work in Planner", "Manage Karbon Planner access and write settings. Pod-restricted Admins can manage authorised employees in their own pod only. Does not grant credential, mapping or native Automations control.", true)}
                   {checkbox(ACCESS_PERMISSION.PERSPECTIVES, "Manage Daily Perspectives", "Manage the workspace perspective library.", true)}
                   {checkbox(ACCESS_PERMISSION.BIRTHDAY_WISHES, "Manage Birthday Wishes", "Manage the workspace birthday wish library.", true)}
@@ -5749,6 +5754,13 @@ function SettingsView({
         <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
           <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">Karbon Planner access</div></div></div>
           <div style={SETTINGS_BODY_STYLE}><KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} /></div>
+        </div>
+      )}
+
+      {canManageRecoveryNotifications && activeWorkspaceId && (
+        <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
+          <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">Recovery notifications</div></div></div>
+          <div style={SETTINGS_BODY_STYLE}><RecoveryNotificationSettings key={`recovery-notifications:${activeWorkspaceId}:${viewMode}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"}/></div>
         </div>
       )}
 
@@ -14107,59 +14119,84 @@ export default function App() {
     setNoTrackCountdownStart(noTrackSinceRef.current);
   }, [authState, dataLoading, activeWorkspaceId, currentUser?.id, myRunningTask?.id, showForgottenRecovery]);
 
-  function showNoTrackBrowserNotification(gapMs, silent = false) {
+  function showNoTrackBrowserNotification(gapMs, silent = false, renotify = false) {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     const text = `No timer has been running for about ${niceDuration(gapMs)}. Did you forget to start a clock?`;
     try {
-      // The fixed tag makes Chrome/Edge replace the existing Clockbook reminder instead of
-      // stacking a new one. Refreshes are silent so the user is not re-alerted every minute.
-      const n = new Notification("Clockbook", {
-        body: text,
-        tag: "clockbook-no-track-alert",
-        requireInteraction: true,
-        renotify: false,
-        silent,
-      });
+      // The same tag replaces the existing reminder instead of stacking it.
+      // Explicit browser repeats request a new visible alert; Slack retains
+      // its previous silent browser mirror.
+      const n = new Notification("Clockbook", recoveryNotificationOptions(text, {silent,renotify}));
       n.onclick = () => window.focus();
       noTrackBrowserNotificationRef.current = n;
     } catch (e) {
-      // Some platforms restrict the Notification constructor, safe to ignore
+      // Some platforms restrict the Notification constructor, safe to ignore.
     }
   }
 
   async function sendNoTrackNotification(gapMs) {
     const text = `No timer has been running for about ${niceDuration(gapMs)}. Did you forget to start a clock?`;
+    // Do not wait for the best-effort Slack relay before displaying the first
+    // browser notification: it could otherwise arrive after the prompt resolves.
+    showNoTrackBrowserNotification(gapMs);
     try {
       await api.relayNotification(text);
     } catch (err) {
-      // Slack relay is best-effort; the browser notification below still handles the reminder.
+      // Slack relay remains best-effort, and is only called for the first alert.
     }
-    // Also show the browser notification so its elapsed time can continue updating live while
-    // the no-track prompt remains unanswered.
-    showNoTrackBrowserNotification(gapMs);
   }
 
-  // Once the 10-minute reminder is visible, keep the browser notification's elapsed time
-  // current too. The popup already uses alert.since as a live start point; this mirrors that
-  // into the OS notification once per minute without creating a stack of notifications.
+  const [recoveryRepeatPolicy,setRecoveryRepeatPolicy] = useState(null);
+  const recoveryPolicyScope = JSON.stringify([activeWorkspaceId,currentUser?.id]);
+  const recoverySessionActive = authState === "ready" && !!activeWorkspaceId && !!currentUser && !duplicateTabBlocked;
+  const pendingRecoveryNotification = recoverySessionActive && !!idleNoTrackAlert && noTrackSnoozeUntil <= Date.now();
+  // Read the small runtime policy at sign-in, and refresh it while an alert is
+  // pending. The first reminder never waits for settings or connectivity.
   useEffect(() => {
-    if (!idleNoTrackAlert || noTrackSnoozeUntil > Date.now()) {
+    if (!recoverySessionActive) {setRecoveryRepeatPolicy(null);return;}
+    if (currentUser?.notification_channel === "slack") return;
+    let active=true, loading=false;
+    const token=getToken();
+    const load=async()=>{
+      if(!active||loading||!token||token!==getToken())return;
+      loading=true;
+      try {
+        const policy=await api.getRecoveryNotificationPolicy();
+        if(active&&token===getToken()&&validRecoveryRepeat(policy?.repeat_minutes)){
+          setRecoveryRepeatPolicy(old=>old?.scope===recoveryPolicyScope&&old?.minutes===policy.repeat_minutes?old:{scope:recoveryPolicyScope,minutes:policy.repeat_minutes});
+        }
+      } catch (_) { /* Keep the last known policy for this workspace; the recovery prompt is independent. */ }
+      finally {loading=false;}
+    };
+    load();
+    const iv=pendingRecoveryNotification?setInterval(load,30000):null;
+    if(pendingRecoveryNotification)window.addEventListener("focus",load);
+    return ()=>{active=false;if(iv!==null)clearInterval(iv);window.removeEventListener("focus",load);};
+  }, [recoverySessionActive,pendingRecoveryNotification,recoveryPolicyScope,currentUser?.notification_channel]);
+
+  const recoveryRepeatMinutes = recoveryRepeatPolicy?.scope === recoveryPolicyScope ? recoveryRepeatPolicy.minutes : null;
+  useEffect(() => {
+    if (!pendingRecoveryNotification || idleNoTrackAlert?.until) {
       if (noTrackBrowserNotificationRef.current) {
         noTrackBrowserNotificationRef.current.close();
         noTrackBrowserNotificationRef.current = null;
       }
       return;
     }
-
-    function refreshBrowserNotification() {
-      showNoTrackBrowserNotification(noTrackAlertGapMs(idleNoTrackAlert, Date.now()), true);
-    }
-
-    // The initial 10-minute notification is sent by sendNoTrackNotification above. Start
-    // refreshing it one minute later so it moves to 11m, 12m, 13m, and so on.
-    const iv = setInterval(refreshBrowserNotification, 60 * 1000);
-    return () => clearInterval(iv);
-  }, [idleNoTrackAlert, noTrackSnoozeUntil]);
+    const delivery=recoveryRepeatDelivery(currentUser?.notification_channel,recoveryRepeatMinutes);
+    if(!delivery)return; // no repeat, or policy not yet loaded
+    const sessionToken=getToken();
+    const refreshBrowserNotification=()=>{
+      const now=Date.now();
+      const alert=idleNoTrackAlertRef.current;
+      if(!canRepeatRecoveryNotification({alert,now,snoozeUntil:noTrackSnoozeUntilRef.current,
+          screenLocked:isScreenLockedRef.current,running:!!runningTaskRef.current,
+          sessionCurrent:!!sessionToken&&sessionToken===getToken()}))return;
+      showNoTrackBrowserNotification(noTrackAlertGapMs(alert,now),delivery.silent,delivery.renotify);
+    };
+    const iv=setInterval(refreshBrowserNotification,delivery.intervalMs);
+    return ()=>clearInterval(iv);
+  }, [idleNoTrackAlert,pendingRecoveryNotification,recoveryRepeatMinutes,currentUser?.notification_channel,recoveryPolicyScope]);
 
   useEffect(() => {
     const CHECK_MS = 15000;

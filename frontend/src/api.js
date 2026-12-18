@@ -308,6 +308,9 @@ export const api = {
   createInactivityEvent: (kind, startedAt, endedAt, taskId = null) =>
     request("/inactivity-events", { method: "POST", body: JSON.stringify({ kind, started_at: startedAt, ended_at: endedAt, task_id: taskId }) }),
   getInactivityAuditStatus: () => request("/inactivity-events/status"),
+  getRecoveryNotificationPolicy: () => request("/recovery-notifications/policy", {cache:"no-store"}, 8000),
+  getRecoveryNotificationSettings: () => request("/recovery-notifications/settings", {cache:"no-store"}, 8000),
+  saveRecoveryNotificationSettings: (payload) => request("/recovery-notifications/settings", {method:"PUT",body:JSON.stringify(payload)}, 8000),
   getAuditActivitySummary: (dateFrom = "", dateTo = "") => { const q = new URLSearchParams(); if (dateFrom) q.set("date_from", dateFrom); if (dateTo) q.set("date_to", dateTo); return request(`/audit/activity-summary${q.toString() ? `?${q.toString()}` : ""}`); },
   getTimeIntegrityAudit: (filters = {}) => {
     const q = new URLSearchParams();
