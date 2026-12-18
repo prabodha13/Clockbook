@@ -1,0 +1,34 @@
+name: Build ClockBook Quick Switch Windows installer
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run browser protocol tests
+        run: node --test frontend/test/quick-switch.test.mjs
+      - name: Test loopback pairing and origin restrictions
+        run: dotnet run --project desktop/BridgeChecks/BridgeChecks.csproj
+      - name: Publish Windows companion
+        run: dotnet publish desktop/ClockBookQuickSwitch/ClockBookQuickSwitch.csproj -c Release -r win-x64 --self-contained true -o desktop/publish
+      - name: Build per-user installer
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --yes --no-progress
+          }
+          & $compiler desktop/installer/ClockBookQuickSwitch.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash desktop/out/ClockBookQuickSwitchSetup.exe -Algorithm SHA256 | Format-List | Out-File desktop/out/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClockBookQuickSwitch-Windows-x64
+          path: desktop/out/*
+          if-no-files-found: error
