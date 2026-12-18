@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {mondayOf} from '../src/workweekDates.js';
 import {navigationScope, allowedNavigationPage, allowedPlannerTab, readNavigation, saveNavigation, clearNavigation} from '../src/navigationMemory.js';
 const map = new Map();
 const storage = {getItem:k=>map.get(k), setItem:(k,v)=>map.set(k,v), removeItem:k=>map.delete(k)};
@@ -7,13 +8,14 @@ const other=navigationScope({id:'member1',tenant_id:'tenant2'}, 'tenant2');
 const otherUser=navigationScope({id:'member2',tenant_id:'tenant1'}, 'tenant1');
 assert.equal(readNavigation(scope,storage).page,'dashboard');
 assert.equal(readNavigation(scope,storage).plannerFullDay,true);
-saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerBacklogCollapsed:true,plannerFullDay:false},storage);
+saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerView:'board',plannerBacklogCollapsed:true,plannerFullDay:false},storage);
 saveNavigation(scope,{studioWeek:'2026-12-28',studioFollowing:true,studioWeekends:true,mappingsOpen:true},storage);
 const restored=readNavigation(scope,storage);
 assert.equal(restored.page,'workweek');
 assert.equal(restored.plannerTab,'studio');
 assert.equal(restored.plannerWeek,'2026-12-21');
 assert.equal(restored.plannerWeekends,true);
+assert.equal(restored.plannerView,'board');
 assert.equal(restored.plannerBacklogCollapsed,true);
 assert.equal(restored.plannerFullDay,false);
 assert.equal(restored.studioWeek,'2026-12-28');
@@ -21,31 +23,41 @@ assert.equal(restored.studioFollowing,true);
 assert.equal(restored.studioWeekends,true);
 assert.equal(restored.mappingsOpen,true);
 
-// A refresh while Planner is active restores its nested view; leaving the
-// section and reopening it always opens the main weekly Planner instead.
-for (const tab of ['studio','karbon','planned']) {
-  saveNavigation(scope,{page:'workweek',plannerTab:tab},storage);
+// Refresh and tab switches retain the selected week while Planner is active.
+const today='2026-12-18';
+const currentWeek=day=>mondayOf(day || today);
+for (const tab of ['week','studio','karbon','planned']) {
+  saveNavigation(scope,{page:'workweek',plannerTab:tab,plannerWeek:'2026-12-21'},storage);
   assert.equal(readNavigation(scope,storage).plannerTab,tab);
+  assert.equal(readNavigation(scope,storage).plannerWeek,'2026-12-21');
+  saveNavigation(scope,{plannerTab:'week'},storage);
+  assert.equal(readNavigation(scope,storage).plannerWeek,'2026-12-21');
   for (const page of ['dashboard','clients','settings','planner']) {
-    saveNavigation(scope,{page:'workweek',plannerTab:tab},storage);
+    saveNavigation(scope,{page:'workweek',plannerTab:tab,plannerWeek:'2026-12-21'},storage);
     saveNavigation(scope,{page},storage);
     assert.equal(readNavigation(scope,storage).plannerTab,'week');
-    assert.equal(readNavigation(scope,storage).plannerWeek,'2026-12-21');
+    assert.equal(readNavigation(scope,storage).plannerWeek,undefined);
     assert.equal(readNavigation(scope,storage).studioWeek,'2026-12-28');
     assert.equal(readNavigation(scope,storage).plannerWeekends,true);
+    assert.equal(readNavigation(scope,storage).plannerView,'board');
+    assert.equal(readNavigation(scope,storage).plannerBacklogCollapsed,true);
     assert.equal(readNavigation(scope,storage).mappingsOpen,true);
     assert.equal(readNavigation(scope,storage).plannerFullDay,false);
+    // Return to the current week rather than an old date.
     saveNavigation(scope,{page:'workweek'},storage);
     assert.equal(readNavigation(scope,storage).plannerTab,'week');
+    assert.equal(currentWeek(readNavigation(scope,storage).plannerWeek),'2026-12-14');
   }
 }
-// Existing browser records from before the fix must not reopen a stale tab.
+// Existing browser records from before the fix must not reopen a stale week or tab.
 const key=[...map.keys()][0];
 map.set(key,JSON.stringify({scope,page:'dashboard',plannerTab:'studio',plannerWeek:'2026-12-21'}));
 assert.equal(readNavigation(scope,storage).plannerFullDay,true);
 assert.equal(readNavigation(scope,storage).plannerTab,'week');
+assert.equal(readNavigation(scope,storage).plannerWeek,undefined);
 saveNavigation(scope,{page:'workweek'},storage);
 assert.equal(readNavigation(scope,storage).plannerTab,'week');
+assert.equal(readNavigation(scope,storage).plannerWeek,undefined);
 saveNavigation(scope,{page:'workweek',plannerTab:'studio'},storage);
 assert.equal(readNavigation(scope,storage).plannerTab,'studio');
 for(const s of [other,otherUser,'']) {
