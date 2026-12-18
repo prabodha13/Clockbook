@@ -1,6 +1,7 @@
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import PlannerReminder from './PlannerReminder.jsx';
 import RecoveryNotificationSettings from "./RecoveryNotificationSettings.jsx";
+import {meetingPromptBlocked,meetingReminderExpired} from "./meetingPromptPriority.js";
 import {validRecoveryRepeat,recoveryRepeatDelivery,recoveryNotificationOptions,canRepeatRecoveryNotification} from "./recoveryNotifications.js";
 import {clockLabel,parseClock,durationFromParts,meetingConflict,MEETING_CONFLICT_MESSAGE} from './workweekCalendar.js';
 import Workweek,{PlannerLoadingSkeleton} from "./Workweek.jsx";
@@ -12362,7 +12363,7 @@ function MeetingClientPickerModal({ meetingSummary, clients, onClose, onConfirm 
           <button className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
           <button
             className="cb-btn cb-btn-primary" disabled={busy}
-            onClick={async () => { setBusy(true); await onConfirm({ clientId: meetingKind === "client" ? (clientId || null) : null, internal: meetingKind === "internal" }); }}
+            onClick={async () => { setBusy(true); try { await onConfirm({ clientId: meetingKind === "client" ? (clientId || null) : null, internal: meetingKind === "internal" }); } catch (_) { setBusy(false); } }}
           >
             Start tracking
           </button>
@@ -12880,7 +12881,7 @@ export default function App() {
     if (!saved) return null;
     // Meeting prompts are time-sensitive. Keep them through refresh/redeploy, but never
     // resurrect a stale meeting prompt hours later in the same browser session.
-    if (saved.raisedAt && Date.now() - Number(saved.raisedAt) > 2 * 60 * 60 * 1000) {
+    if (meetingReminderExpired(saved)) {
       writeSessionJson(PENDING_MEETING_STORAGE_KEY, null);
       return null;
     }
@@ -14352,7 +14353,7 @@ export default function App() {
         if (meeting && !promptedMeetingIdsRef.current.has(meeting.id)) {
           promptedMeetingIdsRef.current.add(meeting.id);
           savePromptedMeetingIds(promptedMeetingIdsRef.current);
-          const nextMeetingAlert = { task, summary: meeting.summary, meetingId: meeting.id, startsAt: meeting.starts_at, raisedAt: Date.now() };
+          const nextMeetingAlert = { task, summary: meeting.summary, meetingId: meeting.id, startsAt: meeting.starts_at, endsAt: meeting.ends_at, raisedAt: Date.now() };
           writeSessionJson(PENDING_MEETING_STORAGE_KEY, nextMeetingAlert);
           setMeetingAlert(nextMeetingAlert);
           const meetingTiming = Date.parse(meeting.starts_at || "") > Date.now()
@@ -15090,12 +15091,20 @@ export default function App() {
   }
 
   async function trackMeetingAsTask({ clientId = null, internal = false } = {}) {
-    if (idleNoTrackAlertRef.current || showForgottenRecovery) {
+    if (sleepAlertRef.current || isScreenLockedRef.current) {
+      const message = "Resolve the time-away check before starting a meeting timer.";
+      showToast(message, true);
+      throw new Error(message);
+    }
+    if (idleNoTrackAlertRef.current || showForgottenRecovery || forgotToTrackGapMsRef.current != null) {
       const message = "Resolve the forgotten-time recovery before starting a meeting timer.";
       showToast(message, true);
       throw new Error(message);
     }
-    const { task: existingTask, summary, meetingId } = meetingTrackPrompt;
+    // A deferred prompt may have been raised before recovery resumed another
+    // timer. Use the live running task, never the stale captured snapshot.
+    const { summary, meetingId } = meetingTrackPrompt;
+    const existingTask = runningTaskRef.current || null;
     const client = clientId ? clients.find((c) => c.id === clientId) : null;
     try {
       if (existingTask?.id) await pauseTask(existingTask.id);
@@ -15160,6 +15169,21 @@ export default function App() {
     await api.reorderTemplateTasks(templateId, ids);
     await refreshTemplates();
   }
+
+  // Only calendar meeting UI yields to the existing Away/recovery and
+  // timer-resume workflows. Their own ordering remains unchanged.
+  const meetingPopupsBlocked = meetingPromptBlocked({
+    away: sleepAlert, recoveryAlert: idleNoTrackAlert, recoveryDialog: showForgottenRecovery || showForgottenRecoveryPreview,
+    recoveryGap: forgotToTrackGapMsRef.current, newTask: showNewTask, locked: isScreenLockedRef.current,
+    resumeCount: startCountPrompt, timerPending: timerActionPending, completion: completingTask,
+  });
+  // The notification remains delivered and persisted even while hidden.
+  // Expire a pending reminder after its scheduled meeting ends, but preserve
+  // an already chosen meeting's picker (including manual calendar tracking).
+  const staleMeetingAlert = !!meetingAlert && meetingReminderExpired(meetingAlert, now);
+  useEffect(() => {
+    if (staleMeetingAlert) clearMeetingAlert();
+  }, [staleMeetingAlert, meetingAlert]);
 
   // Pilot-only instance of the existing NewTaskModal. Never interrupt existing
   // workflows or recovery, and require a fresh verified client for writes.
@@ -15799,26 +15823,33 @@ export default function App() {
           }}
         />
       )}
-      {meetingAlert && !sleepAlert && (
-        <MeetingAlertModal
-          alert={meetingAlert}
-          onDismiss={clearMeetingAlert}
-          onPause={async () => {
-            if (meetingAlert.task?.id) await pauseTask(meetingAlert.task.id);
-            clearMeetingAlert();
-          }}
-          onTrackMeeting={() => {
-            setMeetingTrackPrompt(meetingAlert);
-            clearMeetingAlert();
-          }}
-        />
+      {meetingAlert && !staleMeetingAlert && (
+        <div style={meetingPopupsBlocked || meetingTrackPrompt ? {display:"none"} : undefined}>
+          <MeetingAlertModal
+            alert={{...meetingAlert, task: myRunningTask || null}}
+            onDismiss={clearMeetingAlert}
+            onPause={async () => {
+              const running = runningTaskRef.current;
+              if (running?.id) await pauseTask(running.id);
+              clearMeetingAlert();
+            }}
+            onTrackMeeting={() => {
+              setMeetingTrackPrompt({...meetingAlert, task: myRunningTask || null});
+              clearMeetingAlert();
+            }}
+          />
+        </div>
       )}
       {meetingTrackPrompt && (
-        <MeetingClientPickerModal
-          meetingSummary={meetingTrackPrompt.summary} clients={clients}
-          onClose={() => setMeetingTrackPrompt(null)}
-          onConfirm={trackMeetingAsTask}
-        />
+        // Keep the picker mounted while it yields. This preserves the employee's
+        // selections and busy state, including during its own timer transition.
+        <div style={meetingPopupsBlocked ? {display:"none"} : undefined}>
+          <MeetingClientPickerModal
+            meetingSummary={meetingTrackPrompt.summary} clients={clients}
+            onClose={() => setMeetingTrackPrompt(null)}
+            onConfirm={trackMeetingAsTask}
+          />
+        </div>
       )}
       <LocalSpellcheckAssist />
       {currentUser&&<PlannerReminder key={activeWorkspaceId+":"+currentUser.id} user={currentUser} workspace={activeWorkspaceId} tasks={tasks} now={now} blocked={!!karbonFormBlocked||effectiveRole!==currentUser.role||!!karbonFormPreview} onStart={requestStart} runningTask={myRunningTask}/>}
