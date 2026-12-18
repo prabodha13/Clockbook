@@ -55,6 +55,13 @@ with sync_playwright() as p:
     bar=page.locator('.cb-sidebar')
     main=page.locator('.cb-main')
     get_width=lambda x:x.bounding_box()['width']
+    # Fresh navigation scope starts compact (one manual expansion only).
+    expand.wait_for()
+    assert get_width(bar)==64
+    assert page.locator('.cb-nav-label').count()==0
+    assert expand.bounding_box()['y']>page.locator('.cb-nav').bounding_box()['y']
+    assert expand.bounding_box()['y']+expand.bounding_box()['height']>=880-1
+    expand.click()
     collapse.wait_for()
     assert get_width(bar)==208
     color=lambda selector,property:page.locator(selector).first.evaluate('(e,p)=>getComputedStyle(e)[p]',property)
@@ -63,10 +70,13 @@ with sync_playwright() as p:
     assert page.locator('.cb-nav-label').count()==13
     brand=page.locator('.cb-brand-name').bounding_box()
     toggle=collapse.bounding_box()
-    assert brand['x']+brand['width']<=toggle['x']+1,(brand,toggle)
+    nav=page.locator('.cb-nav').bounding_box()
+    assert brand['y']+brand['height']<toggle['y'] and nav['y']+nav['height']<=toggle['y'],(brand,toggle,nav)
+    assert toggle['y']+toggle['height']>=879
     old_main=get_width(main)
     collapse.click()
     assert get_width(bar)==64 and get_width(main)==old_main+144
+    assert expand.bounding_box()['y']+expand.bounding_box()['height']>=879
     assert color('.cb-sidebar','backgroundColor')=='rgb(36, 92, 67)'
     assert color('.cb-brand-mark','backgroundColor')=='rgb(255, 255, 255)'
     assert color('.cb-brand-mark','color')=='rgb(36, 92, 67)'
@@ -104,6 +114,9 @@ with sync_playwright() as p:
     assert get_width(bar)==64
     expand.click();assert get_width(bar)==208
     assert page.locator('.cb-nav-label').count()==13
+    page.reload()
+    collapse.wait_for()
+    assert get_width(bar)==208  # explicit expansion survives refresh
     # Test the widening behavior using the actual root view attribute and CSS.
     # Button dimensions, font sizes, search width and fixed row actions cannot
     # scale up just because the monitor is larger.
@@ -181,6 +194,8 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Settings').hover()
     assert page.locator('.cb-sidebar-tooltip').inner_text()=='Settings'
     assert page.locator('.cb-nav').evaluate('(e)=>e.scrollHeight>e.clientHeight')
+    footer=page.locator('.cb-sidebar-footer').bounding_box()
+    assert footer['y']+footer['height']<=460 and page.locator('.cb-nav').bounding_box()['y']+page.locator('.cb-nav').bounding_box()['height']<=footer['y']+1
     # Narrow displays retain the existing horizontal navigation, with an
     # accessible manual toggle rather than a 64px page-wide column.
     page.set_viewport_size({'width':390,'height':844})
@@ -188,13 +203,13 @@ with sync_playwright() as p:
     assert page.locator('.cb-shell').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1')
     expand.click()
     assert page.locator('.cb-nav-label').count()==13
-    # New member scope defaults expanded; no admin-only entries leak on collapse.
+    # New member scope defaults collapsed; no admin-only entries leak on expansion.
     page.goto(url+'?staff=1')
-    collapse.wait_for()
+    expand.wait_for()
     for label in ['Automations','Reports','Settings','Karbon Check']:
         assert page.get_by_role('button',name=label,exact=True).count()==0
-    collapse.click()
+    expand.click()
     for label in ['Automations','Reports','Settings','Karbon Check']:
         assert page.get_by_role('button',name=label,exact=True).count()==0
     browser.close()
-print('PASS: actual sidebar desktop/mobile layout, hover/focus labels, navigation, refresh, short-screen scrolling, scope, permissions, adaptive page widths incl. Templates/L&D, unchanged control sizes, and contrasting collapsed rail (1920/2560/3840px)')
+print('PASS: actual sidebar desktop/mobile layout, hover/focus labels, navigation, refresh, short-screen scrolling, scope, permissions, adaptive page widths incl. Templates/L&D, unchanged control sizes, and contrasting rail, default compact state and separate bottom toggle (1920/2560/3840px)')

@@ -8,7 +8,7 @@ const other=navigationScope({id:'member1',tenant_id:'tenant2'}, 'tenant2');
 const otherUser=navigationScope({id:'member2',tenant_id:'tenant1'}, 'tenant1');
 assert.equal(readNavigation(scope,storage).page,'dashboard');
 assert.equal(readNavigation(scope,storage).plannerFullDay,true);
-assert.equal(readNavigation(scope,storage).sidebarCollapsed,false);
+assert.equal(readNavigation(scope,storage).sidebarCollapsed,true);
 saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerView:'board',plannerBacklogCollapsed:true,plannerFullDay:false,sidebarCollapsed:true},storage);
 saveNavigation(scope,{studioWeek:'2026-12-28',studioFollowing:true,studioWeekends:true,mappingsOpen:true},storage);
 const restored=readNavigation(scope,storage);
@@ -52,6 +52,14 @@ for (const tab of ['week','studio','karbon','planned']) {
     assert.equal(currentWeek(readNavigation(scope,storage).plannerWeek),'2026-12-14');
   }
 }
+// The only way to expand is the manual toggle; subsequent navigation preserves it.
+saveNavigation(scope,{sidebarCollapsed:false},storage);
+for (const page of ['clients','dashboard','workweek']) {
+  saveNavigation(scope,{page},storage);
+  assert.equal(readNavigation(scope,storage).sidebarCollapsed,false);
+}
+saveNavigation(scope,{sidebarCollapsed:true},storage);
+assert.equal(readNavigation(scope,storage).sidebarCollapsed,true);
 // Existing browser records from before the fix must not reopen a stale week or tab.
 const key=[...map.keys()][0];
 map.set(key,JSON.stringify({scope,page:'dashboard',plannerTab:'studio',plannerWeek:'2026-12-21'}));
@@ -67,7 +75,7 @@ for(const s of [other,otherUser,'']) {
   assert.equal(readNavigation(s,storage).page,'dashboard');
   assert.equal(readNavigation(s,storage).plannerFullDay,true);
   assert.equal(readNavigation(s,storage).plannerTab,'week');
-  assert.equal(readNavigation(s,storage).sidebarCollapsed,false);
+  assert.equal(readNavigation(s,storage).sidebarCollapsed,true);
 }
 for(const page of ['dashboard','workweek','templates','clients','calendar','insights','export','learning','staff']) assert.equal(allowedNavigationPage(page),true);
 for(const page of ['planner','reports','settings','reconcile','invalid']) assert.equal(allowedNavigationPage(page),false);
@@ -90,6 +98,7 @@ assert.equal(readNavigation(scope,storage).page,'dashboard');
 assert.equal(readNavigation(other,storage).page,'clients');
 clearNavigation(storage);
 assert.equal(readNavigation(other,storage).page,'dashboard');
+assert.equal(readNavigation(other,storage).sidebarCollapsed,true);
 const broken={getItem(){throw Error('unavailable')},setItem(){throw Error('unavailable')},removeItem(){throw Error('unavailable')}};
 assert.doesNotThrow(()=>saveNavigation(scope,{page:'clients'},broken));
 assert.equal(readNavigation(scope,broken).page,'dashboard');
