@@ -17,6 +17,7 @@ import {createRoot} from "react-dom/client";
 import {Building2,Play,Pause,RotateCcw,Edit3,Trash2,Search,X,Video,GraduationCap,HeartHandshake,Plus,ChevronDown,ChevronRight} from "lucide-react";
 import {clientGroupKey,collapsedGroupTasks,groupQueuedTasks,indexQueuedPlannerWork,matchesDashboardSearch,queueWorkProgress,readQueueExpansion,saveQueueExpansion} from "./src/dashboardTodoGroups.js";
 import {visibleToday} from "./src/workweekDates.js";
+import {readNavigation,saveNavigation,clearNavigation,navigationScope} from "./src/navigationMemory.js";
 const isAdminRole = r => ["admin","super_admin"].includes(r);
 const hasAdditionalPermission=()=>false, ACCESS_PERMISSION={};
 const elapsedSeconds=t=>t.status==="paused"?780:t.status==="running"?120:0;
@@ -50,7 +51,8 @@ const tasks=[task("p","Paused review","paused"),task("r","Running review","runni
 window.actions=[];
 function Harness(){
   const [tourOpen,setTourOpen]=useState(false);
-  return <><div id="global-bar"><button onClick={()=>setTourOpen(true)}>Replay tour</button><button>Meeting</button><span>Now tracking</span></div><div className="cb-content" data-view="dashboard"><Dashboard tasks={tasks} now={Date.now()} currentUser={me} members={members} isAdmin={!staff} tourOpen={tourOpen} onStart={t=>window.actions.push(["start",t.id])} onPause={id=>window.actions.push(["pause",id])} onComplete={t=>window.actions.push(["complete",t.id])} onDelete={id=>window.actions.push(["delete",id])} onReassign={()=>{}} onReset={()=>{}} /></div></>;
+  const scope=navigationScope(me,"test-workspace");
+  return <><div id="global-bar"><button onClick={()=>setTourOpen(true)}>Replay tour</button><button onClick={()=>{clearNavigation();location.reload();}}>Fresh login</button><button>Meeting</button><span>Now tracking</span></div><div className="cb-content" data-view="dashboard"><Dashboard pageScope={scope} tasks={tasks} now={Date.now()} currentUser={me} members={members} isAdmin={!staff} tourOpen={tourOpen} onStart={t=>window.actions.push(["start",t.id])} onPause={id=>window.actions.push(["pause",id])} onComplete={t=>window.actions.push(["complete",t.id])} onDelete={id=>window.actions.push(["delete",id])} onReassign={()=>{}} onReset={()=>{}} /></div></>;
 }
 createRoot(document.getElementById("root")).render(<Harness/>);
 '''
@@ -68,13 +70,18 @@ with tempfile.TemporaryDirectory() as temp:
             # Serve a harmless local document via Playwright routing, enabling localStorage.
             page.route("http://clockbook.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>'))
             page.goto("http://clockbook.test/"+("?staff=1" if staff else ""))
-            page.add_style_tag(content=css)
-            page.add_script_tag(path=str(bundle))
+            def load_dashboard():
+                page.add_style_tag(content=css)
+                page.add_script_tag(path=str(bundle))
+            load_dashboard()
             my=page.get_by_role("button",name="My tasks",exact=True)
             just=page.get_by_role("button",name="Just me",exact=True)
             expect(just).to_have_attribute("aria-pressed","true")
             expect(page.locator(".cb-dashboard-stats")).to_be_visible()
             my.click()
+            expect(my).to_have_attribute("aria-pressed","true")
+            page.reload()
+            load_dashboard()
             expect(my).to_have_attribute("aria-pressed","true")
             expect(page.locator(".cb-group-title")).to_have_text(["In progress","To do today"])
             for s in [".cb-perspective",".cb-dashboard-stats",".cb-personal-utilisation","#suggestions",".cb-dashboard-actions",".cb-dashboard-person-picker"]:
@@ -122,6 +129,13 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator(".cb-group-title")).to_have_text(["In progress","To do today","Submitted today"])
             expect(page.locator(".cb-dashboard-actions")).to_be_visible()
             expect(page.locator(".cb-personal-utilisation")).to_be_visible()
+            page.reload()
+            load_dashboard()
+            expect(just).to_have_attribute("aria-pressed","true")
+            my.click()
+            page.get_by_role("button",name="Fresh login").click()
+            load_dashboard()
+            expect(just).to_have_attribute("aria-pressed","true")
             my.click()
             page.get_by_role("button",name="Replay tour").click()
             expect(just).to_have_attribute("aria-pressed","true")

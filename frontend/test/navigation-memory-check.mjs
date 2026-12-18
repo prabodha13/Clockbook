@@ -7,6 +7,22 @@ const scope=navigationScope({id:'member1',tenant_id:'tenant1'}, 'tenant1');
 const other=navigationScope({id:'member1',tenant_id:'tenant2'}, 'tenant2');
 const otherUser=navigationScope({id:'member2',tenant_id:'tenant1'}, 'tenant1');
 assert.equal(readNavigation(scope,storage).page,'dashboard');
+// Personal dashboard focus survives refresh in the same authenticated tab only.
+assert.equal(readNavigation(scope,storage).dashboardView,'mine');
+saveNavigation(scope,{page:'dashboard',dashboardView:'my-tasks'},storage);
+assert.equal(readNavigation(scope,storage).dashboardView,'my-tasks');
+assert.equal(readNavigation(other,storage).dashboardView,'mine');
+assert.equal(readNavigation(otherUser,storage).dashboardView,'mine');
+saveNavigation(scope,{dashboardView:'team'},storage);
+assert.equal(readNavigation(scope,storage).dashboardView,'mine');
+saveNavigation(scope,{dashboardView:'my-tasks'},storage);
+saveNavigation(scope,{page:'clients'},storage);
+saveNavigation(scope,{page:'dashboard'},storage);
+assert.equal(readNavigation(scope,storage).dashboardView,'mine');
+saveNavigation(scope,{dashboardView:'my-tasks'},storage);
+clearNavigation(storage);
+assert.equal(readNavigation(scope,storage).dashboardView,'mine');
+
 assert.equal(readNavigation(scope,storage).plannerFullDay,true);
 assert.equal(readNavigation(scope,storage).sidebarCollapsed,true);
 saveNavigation(scope,{page:'workweek',plannerTab:'studio',plannerWeek:'2026-12-21',plannerWeekends:true,plannerView:'board',plannerBacklogCollapsed:true,plannerFullDay:false,sidebarCollapsed:true},storage);
