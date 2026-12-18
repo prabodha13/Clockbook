@@ -17,15 +17,25 @@ const props={clients:[{id:'c',code:'C',name:'Example'}],templates:[],bankAccount
 const render=(context,more={})=>{index=0;state={};overrides={2:'c',14:'Review invoices',15:'Bookkeeper',16:'Bookkeeping',...more};return walk(scope.modal({...props,plannerContext:context}));};
 async function submit(nodes){await nodes.find(n=>n.type==='form').props.onSubmit({preventDefault(){}})}
 (async()=>{
-  let nodes=render({day:'2026-12-21',minute:480,ownerId:'me'},{23:'60',24:true});
+  const helpers=await import('../src/workweekCalendar.js');
+  Object.assign(scope,helpers,{PlannerDurationFields:'PlannerDurationFields',window:{confirm:()=>true}});
+  let nodes=render({day:'2026-12-21',minute:480,ownerId:'me'},{23:{hours:'1',minutes:'30'},24:true});
   assert.ok(!nodes.some(n=>n.type==='input'&&n.props.id==='new-planner-date'));
   assert.ok(nodes.some(n=>n.type==='div'&&n.props.className==='ww-planned-date-label'&&text(n).includes('Monday')));
   assert.ok(nodes.some(n=>n.type==='label'&&text(n).includes('Remind me at the scheduled start time')));
   assert.ok(!nodes.some(n=>n.type==='button'&&text(n)==='Add & Start'));
   await submit(nodes);assert.equal(writes.length,1,JSON.stringify(state));const payload=writes[0][0][0];
-  assert.equal(payload.execution_date,'2026-12-21');assert.equal(payload.planned_start_minute,480);assert.equal(payload.estimated_minutes,60);assert.equal(payload.planned_reminder_enabled,true);assert.equal(writes[0][1],false);
+  assert.equal(payload.execution_date,'2026-12-21');assert.equal(payload.planned_start_minute,480);assert.equal(payload.estimated_minutes,90);assert.equal(payload.planned_reminder_enabled,true);assert.equal(writes[0][1],false);
   nodes=render({day:'2026-12-21',minute:null,ownerId:'me'},{24:true});await submit(nodes);
   assert.equal(writes[1][0][0].planned_start_minute,null);assert.equal(writes[1][0][0].planned_reminder_enabled,false);
   nodes=render(null);await submit(nodes);assert.ok(!('execution_date' in writes[2][0][0]));assert.ok(!('planned_reminder_enabled' in writes[2][0][0]));
+  const calendarBusy=[{start_minute:480,end_minute:540}];
+  let confirmations=0;
+  scope.window.confirm=()=>{confirmations++;return false};
+  nodes=render({day:'2026-12-21',minute:480,ownerId:'me',calendarBusy},{23:{hours:'1',minutes:'15'}});
+  assert.ok(nodes.some(n=>n.type==='PlannerDurationFields'));
+  await submit(nodes);assert.equal(confirmations,1);assert.equal(writes.length,3);
+  scope.window.confirm=()=>true;
+  await submit(nodes);assert.equal(writes.length,4);assert.equal(writes[3][0][0].estimated_minutes,75);
   console.log('PASS: inherited date, optional time and reminder, no premature timer, legacy form isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
