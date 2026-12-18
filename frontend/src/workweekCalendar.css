@@ -223,3 +223,18 @@
 .ww-time-calendar-event small{line-height:11px;margin-top:2px}
 .ww-time-calendar-event-compact{display:flex;align-items:center;padding:0 4px}
 .ww-time-calendar-event-compact strong{width:100%;line-height:14px;font-size:11px}
+
+/* No time remains sticky and expanded by default, but the employee can
+   reclaim the height of the calendar by collapsing it to one compact row. */
+.ww-time-no-label{padding:3px 2px}
+.ww-no-time-toggle{display:flex;flex-direction:column;align-items:center;gap:1px;width:100%;padding:2px 0;border:0;border-radius:4px;background:transparent;color:inherit;cursor:pointer;font:inherit;font-size:10px;line-height:12px}
+.ww-no-time-toggle:hover,.ww-no-time-toggle:focus-visible,.ww-no-time-count:hover,.ww-no-time-add:hover{background:var(--green-soft,#eaf4ec);color:var(--green,#245740)}
+.ww-time-untimed.ww-no-time-collapsed{min-height:34px;max-height:34px;padding:2px 5px;overflow:hidden;justify-content:center}
+.ww-time-no-label.ww-no-time-collapsed{height:34px;box-sizing:border-box}
+.ww-no-time-summary{display:flex;align-items:center;justify-content:space-between;gap:4px;min-width:0}
+.ww-no-time-count{display:flex;align-items:center;gap:6px;min-width:0;flex:1;background:transparent;border:0;border-radius:4px;color:var(--ink-soft);font:inherit;font-size:11px;text-align:left;padding:3px 4px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.ww-no-time-count span{flex:none}
+.ww-no-time-count small{display:flex;align-items:center;gap:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.ww-no-time-count small svg{flex:none}
+.ww-no-time-add{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ink-soft);cursor:pointer}
+.ww-no-time-count-loading{width:45%;height:10px;margin-left:4px}
