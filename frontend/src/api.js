@@ -378,8 +378,8 @@ export const api = {
   getExportOptions: () => request("/export/options"),
   getExportRows: (clientId, pushed, dateFrom, dateTo, submittedBy, podId) =>
     request(`/export?${exportQueryParams(clientId, pushed, dateFrom, dateTo, submittedBy, podId)}`),
-  submitTask: (id, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning = null, reductionWorkDate = null) =>
-    request(`/tasks/${id}/submit`, {
+  submitTask: (id, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning = null, reductionWorkDate = null, continueWork = false) =>
+    request(`/tasks/${id}/${continueWork ? "submit-continue" : "submit"}`, {
       method: "POST",
       body: JSON.stringify({
         note, client_id: clientId || null, end_count: endCount != null ? endCount : null,

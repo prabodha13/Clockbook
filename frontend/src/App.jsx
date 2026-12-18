@@ -3447,14 +3447,21 @@ function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCatego
   }, [task.segments, now, currentUser?.timezone_name]);
   const isReduction = isAdjusted && editedSeconds < initialTotal;
   const needsReductionDate = isReduction && automaticWorkDates.length > 1;
+  // Calendar meetings, support and L&D have dedicated completion semantics.
+  const canContinue = !task.source_calendar_event_id && !task.helped_member_id && !isLearningTask
+    && !["Non-billable: Colleague Meeting", "Non-billable: Colleague Support", BUILTIN_LEARNING_TASK_TYPE].includes(effectiveTaskType);
+  const localToday = workDateKeyInTimeZone(new Date(now), currentUser?.timezone_name || "Asia/Colombo");
+  const continuingToday = task.status !== "running" && (task.segments || []).some(seg =>
+    seg.start && workDateKeyInTimeZone(seg.start, currentUser?.timezone_name || "Asia/Colombo") < localToday &&
+    new Date(seg.end || now).getTime() > new Date(seg.start).getTime());
 
 
   return (
-    <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="cb-modal" style={isLearningTask ? { maxWidth: 760 } : canClose ? { maxWidth: 480 } : undefined}>
+    <div className="cb-overlay" onMouseDown={(e) => { if (!busy && e.target === e.currentTarget) onClose(); }}>
+      <div className="cb-modal" style={isLearningTask ? { maxWidth: 760 } : canContinue && canClose ? { maxWidth: 650 } : canContinue ? { maxWidth: 525 } : canClose ? { maxWidth: 480 } : undefined}>
         <div className="cb-modal-head">
           <div className="cb-modal-title">Complete task</div>
-          <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
+          <button className="cb-icon-btn" disabled={busy} onClick={onClose}><X size={16} /></button>
         </div>
         <div className="cb-modal-body">
           <div style={{ marginBottom: isLearningTask ? 10 : 16 }}>
@@ -3666,7 +3673,39 @@ function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCatego
           >
             <CheckCircle2 size={14} />Submit &amp; Close
           </button>}
-          <button className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="cb-btn cb-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
+          {canContinue && (
+          <button
+            className="cb-btn" disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
+              || (isLearningTask && (!learningCategory || !learningTopic.trim() || learningNoteTooShort || learningNoteTooLong))
+              || (periodRequired && (!periodType
+                || (periodType === "daily" && !periodStart)
+                || (periodType === "custom" && (!periodStart || !periodEnd))
+                || (periodType === "year" && !periodYear)
+                || (!["daily", "custom", "year"].includes(periodType) && (!periodYear || !periodNumber))
+                || (isWeeklyBookkeeping && !periodStart)))}
+            onClick={async () => {
+              setBusy(true);
+              await onSubmit(
+                task.id, note, needsCount ? parseInt(endCount, 10) : null, isAdjusted ? editedSeconds : null,
+                needsRole ? role : null, needsTaskType ? taskType : null, needsClient ? clientId : null,
+                needsPeriod ? {
+                  type: periodType, year: periodYear ? parseInt(periodYear, 10) : null,
+                  number: periodNumber ? parseInt(periodNumber, 10) : null, start: periodStart || null, end: periodEnd || null,
+                } : null,
+                isLearningTask ? {
+                  category: learningCategory, topic: learningTopic.trim(), whatILearned: whatILearned.trim(),
+                  tdmReferences: tdmReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
+                  articleReferences: articleReferences.filter((r) => r.url.trim()).map((r) => ({ title: r.title.trim(), url: r.url.trim() })),
+                } : null,
+                needsReductionDate ? reductionWorkDate : null, false, true
+              );
+              setBusy(false);
+            }}
+          >
+            Submit &amp; continue
+          </button>
+          )}
           <button
             className="cb-btn cb-btn-primary" disabled={busy || (needsReductionDate && !automaticWorkDates.includes(reductionWorkDate)) || (needsClient && !clientId) || (needsCount && endCount === "") || (needsRole && !role) || (needsTaskType && !taskType)
               || (isLearningTask && (!learningCategory || !learningTopic.trim() || learningNoteTooShort || learningNoteTooLong))
@@ -3697,6 +3736,7 @@ function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCatego
           >
             <CheckCircle2 size={14} />Submit
           </button>
+          {canContinue && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>{continuingToday ? "Submit & continue creates today’s task and starts it using the usual timer checks." : "Submit & continue plans the remaining work for the next working day."}</div>}
           {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>Submit &amp; Close also marks the linked Karbon work item as completed.</div>}
         </div>
       </div>
@@ -14767,10 +14807,33 @@ export default function App() {
     }
   }
 
-  async function submitCompletion(taskId, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning, reductionWorkDate, closeKarbon=false) {
+  async function submitCompletion(taskId, note, endCount, adjustedSeconds, role, taskType, clientId, period, learning, reductionWorkDate, closeKarbon=false, continueWork=false) {
     const token=getToken();
+    const memberId=currentUserRef.current?.id;
     const wasRunning = tasks.find((task) => task.id === taskId)?.status === "running";
     try {
+      if (continueWork) {
+        const result = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning, reductionWorkDate, true);
+        if (token !== getToken() || memberId !== currentUserRef.current?.id) return;
+        const {submitted, continuation, start_today: startToday} = result;
+        mergeTask(submitted);
+        setTasks(prev => [continuation, ...prev.filter(t => t.id !== continuation.id)]);
+        if (wasRunning) startNoTrackCountdownFromClosedTask(submitted);
+        setCompletingTask(null);
+        if (startToday) {
+          // Start only through the ordinary timer flow, including number prompts
+          // and any Away/recovery guard that appeared during the submission.
+          showToast("Previous time submitted. Today's continuation is ready.");
+          if (!sleepAlertRef.current && !idleNoTrackAlertRef.current && forgotToTrackGapMsRef.current == null && !isScreenLockedRef.current && !timerActionPendingRef.current) {
+            requestStart(continuation);
+          } else {
+            showToast("Time submitted. Resolve the pending check, then start today's task.");
+          }
+        } else {
+          showToast(`Time submitted. Continuation planned for ${continuation.execution_date || "the next working day"}.`);
+        }
+        return;
+      }
       const updated = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning, reductionWorkDate);
       mergeTask(updated);
       if (wasRunning) startNoTrackCountdownFromClosedTask(updated);
@@ -15746,7 +15809,7 @@ export default function App() {
           onClose={() => setCompletingTask(null)} onConfirm={finishAdHocMeeting}
         />
       ) : completingTask ? (
-        <CompleteModal key={`${activeWorkspaceId}:${currentUser?.id}:${completingTask.id}`} task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={!completingTask.previousDaySubmissionOnly && integrationStatus.karbon_submit_close===true} />
+        <CompleteModal key={`${activeWorkspaceId}:${currentUser?.id}:${completingTask.id}`} task={completingTask} now={now} roles={roles} taskTypes={taskTypes} clients={clients} learningCategories={learningCategories} currentUser={currentUser} onClose={() => setCompletingTask(null)} onSubmit={submitCompletion} karbonCloseEnabled={integrationStatus.karbon_submit_close===true} />
       ) : null}
       {showAddMember && (
         <InviteMemberModal onClose={() => setShowAddMember(false)} onInvite={addTeammate} currentUser={effectiveCurrentUser} />
