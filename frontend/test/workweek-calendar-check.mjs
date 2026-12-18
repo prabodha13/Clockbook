@@ -143,3 +143,13 @@ assert.match(calendar,/title=\{title\+' · '\+time\+' \(Google Calendar\)'\}/);
 assert.match(calendar,/!compact&&<small>\{time\}<\/small>/);
 assert.match(css,/\.ww-time-calendar-event-compact\{display:flex;align-items:center;padding:0 4px\}/);
 console.log('PASS: short Google Calendar overlays use readable single-line labels and complete event title/time tooltips');
+
+assert.match(calendar,/\[untimedCollapsed,setUntimedCollapsed\]=useState\(false\)/);
+assert.match(calendar,/aria-expanded=\{!untimedCollapsed\}/);
+assert.match(calendar,/onClick=\{\(\)=>setUntimedCollapsed\(v=>!v\)\}/);
+assert.match(calendar,/\},\[days.length,untimedCollapsed\]\)/);
+assert.match(calendar,/data-mcp-day=\{day\+':none'\}/);
+assert.match(calendar,/\{untimedCollapsed\?<div className="ww-no-time-summary"/);
+assert.match(calendar,/onClick=\{\(\)=>setUntimedCollapsed\(false\)\}/);
+assert.match(css,/\.ww-time-untimed\.ww-no-time-collapsed\{min-height:34px;max-height:34px/);
+console.log('PASS: No time is expanded by default and manually collapses to a compact sticky row without replacing date-only drop targets');
