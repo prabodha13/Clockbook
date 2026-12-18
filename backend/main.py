@@ -5731,6 +5731,146 @@ def list_tasks(current_member: models.Member = Depends(get_current_member), db: 
     return rows
 
 
+@app.get("/api/workweek/summary")
+def workweek_summary(owner_id: str, week_start: date, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Read-only aggregate for one authorised employee/week, including submitted history.
+
+    Keep the Dashboard's recorded-time attribution by segment START local date.
+    Do not return segment/task details or amend planning, time or reporting records.
+    """
+    member = _require_member_in_scope(current_member, owner_id, db)
+    if not date(1900, 1, 1) <= week_start <= date(2100, 12, 31) or week_start.weekday() != 0:
+        raise HTTPException(400, "Choose a valid Monday")
+    week_end = week_start + timedelta(days=6)
+    result = {
+        (week_start + timedelta(days=i)).isoformat(): {"recorded_seconds": 0.0, "estimated_minutes": 0}
+        for i in range(7)
+    }
+    zone = _member_zone(member)
+    captured = datetime.now(timezone.utc).replace(tzinfo=None)
+    # Dashboard feeds deliberately omit older submitted tasks. Read the owner’s
+    # authoritative stored segments instead, selecting only the needed columns.
+    query = db.query(models.TaskInstance.segments, models.TaskInstance.execution_date, models.TaskInstance.estimated_minutes).filter(
+        models.TaskInstance.tenant_id == current_member.tenant_id,
+        models.TaskInstance.owner_id == member.id,
+    )
+    if current_member.role == "admin" and current_member.pod_id:
+        query = query.filter(or_(
+            models.TaskInstance.status != "submitted",
+            models.TaskInstance.submitted_pod_id == current_member.pod_id,
+        ))
+    for segments, execution_date, estimate in query.yield_per(500):
+        if execution_date is not None and week_start <= execution_date <= week_end and isinstance(estimate, int) and estimate > 0:
+            result[execution_date.isoformat()]["estimated_minutes"] += estimate
+        for segment in segments or []:
+            if not isinstance(segment, dict) or not segment.get("start"):
+                continue
+            try:
+                start = parse_utc_naive(segment["start"])
+                day = start.replace(tzinfo=timezone.utc).astimezone(zone).date()
+                if not week_start <= day <= week_end:
+                    continue
+                end = parse_utc_naive(segment["end"]) if segment.get("end") else captured
+                if end is None:
+                    continue
+                seconds = max(0.0, (min(end, captured) - start).total_seconds())
+            except (TypeError, ValueError, OverflowError, AttributeError):
+                continue
+            result[day.isoformat()]["recorded_seconds"] += seconds
+    for totals in result.values():
+        totals["recorded_seconds"] = round(totals["recorded_seconds"], 3)
+    return {"owner_id": member.id, "week_start": week_start.isoformat(), "days": result}
+
+
+def _planner_busy_events_by_day(items, member, week_start):
+    """Calendar events are display-only local wall-clock blocks, not tasks."""
+    zone = _member_zone(member)
+    email = (member.email or "").strip().lower()
+    result = {(week_start + timedelta(days=i)).isoformat(): [] for i in range(7)}
+    for item in items:
+        if not isinstance(item, dict) or item.get("status") == "cancelled" or item.get("transparency") == "transparent" or item.get("eventType") == "workingLocation":
+            continue
+        if any((attendee.get("self") or (email and (attendee.get("email") or "").lower() == email)) and attendee.get("responseStatus") == "declined" for attendee in (item.get("attendees") or []) if isinstance(attendee, dict)):
+            continue
+        identifier = item.get("id")
+        if not identifier:
+            continue
+        title = str(item.get("summary") or "Calendar busy")[:240]
+        first, last = item.get("start") or {}, item.get("end") or {}
+        try:
+            if first.get("date") and last.get("date"):
+                first_day, end_day = date.fromisoformat(first["date"]), date.fromisoformat(last["date"])
+                for day_key, rows in result.items():
+                    day = date.fromisoformat(day_key)
+                    if first_day <= day < end_day:
+                        rows.append({"id": identifier, "title": title, "start_minute": 0, "end_minute": 1440, "all_day": True})
+                continue
+            # Explicit input offsets preserve the event instant across zones.
+            begin = parse_utc_naive(first.get("dateTime"))
+            finish = parse_utc_naive(last.get("dateTime"))
+            if begin is None or finish is None or finish <= begin:
+                continue
+            for day_key, rows in result.items():
+                day = date.fromisoformat(day_key)
+                local_day = datetime.combine(day, datetime.min.time(), tzinfo=zone)
+                local_next = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone)
+                day_utc = local_day.astimezone(timezone.utc).replace(tzinfo=None)
+                next_utc = local_next.astimezone(timezone.utc).replace(tzinfo=None)
+                a, b = max(begin, day_utc), min(finish, next_utc)
+                if a >= b:
+                    continue
+                local_a, local_b = a.replace(tzinfo=timezone.utc).astimezone(zone), b.replace(tzinfo=timezone.utc).astimezone(zone)
+                start = 0 if a == day_utc else local_a.hour * 60 + local_a.minute
+                end = 1440 if b == next_utc else min(1440, local_b.hour * 60 + local_b.minute + int(bool(local_b.second or local_b.microsecond)))
+                if end <= start:  # Fall-back clock repetition: show conservative busy bounds.
+                    start, end = min(start, end), min(1440, max(start, end) + 60)
+                if start < end:
+                    rows.append({"id": identifier, "title": title, "start_minute": start, "end_minute": end, "all_day": False})
+        except (TypeError, ValueError, OverflowError, AttributeError):
+            continue
+    for rows in result.values():
+        rows.sort(key=lambda x: (x["start_minute"], x["end_minute"], x["id"]))
+    return result
+
+
+@app.get("/api/workweek/calendar")
+def workweek_calendar(week_start: date, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Read the signed-in employee's own primary calendar; never another member's token."""
+    if not date(1900, 1, 1) <= week_start <= date(2100, 12, 31) or week_start.weekday() != 0:
+        raise HTTPException(400, "Choose a valid Monday")
+    if not current_member.google_refresh_token:
+        return {"connected": False, "days": {}}
+    token = get_google_access_token(current_member, db)
+    if not token:
+        if not current_member.google_refresh_token:
+            return {"connected": False, "days": {}}
+        return {"connected": True, "days": {}, "error": "Reconnect Google Calendar to check availability"}
+    zone = _member_zone(current_member)
+    start = datetime.combine(week_start, datetime.min.time(), tzinfo=zone)
+    end = datetime.combine(week_start + timedelta(days=7), datetime.min.time(), tzinfo=zone)
+    params = {"timeMin": start.astimezone(timezone.utc).isoformat(), "timeMax": end.astimezone(timezone.utc).isoformat(),
+              "singleEvents": "true", "showDeleted": "false", "orderBy": "startTime", "maxResults": 250}
+    items, seen = [], set()
+    try:
+        for _ in range(10):
+            response = httpx.get("https://www.googleapis.com/calendar/v3/calendars/primary/events",
+                                 headers={"Authorization": f"Bearer {token}"}, params=params, timeout=10)
+            response.raise_for_status()
+            page = response.json()
+            items.extend(page.get("items") or [])
+            next_page = page.get("nextPageToken")
+            if not next_page:
+                return {"connected": True, "days": _planner_busy_events_by_day(items, current_member, week_start)}
+            if next_page in seen:
+                break
+            seen.add(next_page)
+            params["pageToken"] = next_page
+    except Exception:
+        pass
+    # Never represent incomplete/unavailable calendar data as a free week.
+    return {"connected": True, "days": {}, "error": "Google Calendar availability could not be refreshed"}
+
+
 @app.patch("/api/workweek", response_model=list[schemas.TaskOut])
 def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Atomically move queued tasks without changing their timer or Planner records."""
