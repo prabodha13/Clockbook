@@ -94,10 +94,12 @@ export function useQuickSwitch(options) {
   }
   return {status, connect, disconnect};
 }
-export default function QuickSwitchSetup({connection,onEnableIdle}) {
+export default function QuickSwitchSetup({connection}) {
   const [open,setOpen] = useState(false);
   const [code,setCode] = useState("");
   const [download,setDownload] = useState(null);
+  const connected = connection.status === "Connected";
+  const connecting = connection.status === "Connecting…";
   useEffect(() => {
     if (!open) return;
     let cancelled = false; setDownload(null);
@@ -111,14 +113,15 @@ export default function QuickSwitchSetup({connection,onEnableIdle}) {
         <div className="cb-modal-head"><div className="cb-modal-title">ClockBook Quick Switch</div><button className="cb-btn cb-btn-sm" onClick={()=>{setOpen(false);setCode("");}} aria-label="Close"><X size={16}/></button></div>
         <div style={{padding:20,display:"grid",gap:12}}>
           <div className="cb-hint">Start, pause or switch your timer from Windows. Keep this ClockBook tab open and signed in.</div>
-          {download === null ? <div className="cb-skeleton-bar" style={{height:34}} aria-label="Checking the installer"/> : download ? <a className="cb-btn cb-btn-primary" href="/api/quick-switch/installer">Download for Windows</a> : <div className="cb-hint">Windows installer not yet published. Contact your ClockBook administrator.</div>}
+          {!connected && (download === null ? <div className="cb-skeleton-bar" style={{height:34}} aria-label="Checking the installer"/> : download ? <a className="cb-btn cb-btn-primary" href="/api/quick-switch/installer">Download for Windows</a> : <div className="cb-hint">Windows installer not yet published. Contact your ClockBook administrator.</div>)}
           <div><strong>Connection:</strong> {connection.status}</div>
+          {!connected && !connecting && <>
           <div className="cb-hint">In the Windows system tray, open ClockBook Quick Switch and choose Pair browser. Paste the one-time code below. Allow local network access if your browser asks.</div>
           <label htmlFor="cb-quick-switch-pair">One-time pairing code</label>
           <input id="cb-quick-switch-pair" className="cb-input" type="password" autoComplete="off" spellCheck={false} maxLength={64} value={code} onChange={e=>setCode(e.target.value)} />
           <button className="cb-btn cb-btn-primary" disabled={!PAIR_CODE.test(code.trim())} onClick={()=>{connection.connect(code);setCode("");}}>Connect companion</button>
-          <button className="cb-btn" onClick={()=>connection.disconnect()}>Disconnect</button>
-          <button className="cb-btn" onClick={onEnableIdle}>Enable existing screen-lock detection</button>
+          </>}
+          {(connected || connecting) && <button className="cb-btn" onClick={()=>connection.disconnect()}>{connecting ? "Cancel connection" : "Disconnect"}</button>}
           <div className="cb-hint">Close setup before using Quick Switch. Default shortcut: Ctrl + Alt + Space. Change it in the companion's tray menu.</div>
         </div>
       </section>

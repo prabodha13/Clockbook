@@ -15720,7 +15720,7 @@ export default function App() {
             showDemoModeControls={showDemoModeControls}
             onToggleDemoModeControls={toggleSuperAdminDemoControls}
             timerActionPending={timerActionPending}
-            quickSwitchSetup={<QuickSwitchSetup connection={quickSwitch} onEnableIdle={()=>enableIdleDetection({allowPermissionPrompt:true})} />}
+            quickSwitchSetup={<QuickSwitchSetup connection={quickSwitch} />}
           />
           <McpEnrollmentNotice key={`${activeWorkspaceId}:${currentUser.id}`} workspaceId={activeWorkspaceId} memberId={currentUser.id}/>
           {"Notification" in window && Notification.permission === "default" && !alertsBannerDismissed && (
