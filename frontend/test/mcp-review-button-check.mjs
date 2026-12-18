@@ -84,7 +84,7 @@ assert.match(review,/weekendConfirmation\(actions\)/);
 assert.match(review,/weekendConfirmation\(groups.flatMap\(g=>g.selected\)\)/);
 assert.match(review,/totals.tasks-setupCount\} draft task/);
 assert.match(review,/totals.proposals\} proposal/);
-assert.match(source('plannerTourSteps.js'),/Tick Show weekends/);
+assert.match(source('plannerTourSteps.js'),/Open Display to show the following week or weekends/);
 console.log('PASS: weekend toggle, hidden-work warning, bulk approval and removal confirmation, count labels, and tour');
 
 const setup=source('McpTemplateSetup.jsx');

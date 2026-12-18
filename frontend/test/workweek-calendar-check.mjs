@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {hasPlannedStart,estimate,clockLabel,parseClock,plannedMinutes,visibleTimeRange,layoutSlots,taskColour} from '../src/workweekCalendar.js';
+import {hasPlannedStart,estimate,clockLabel,parseClock,plannedMinutes,visibleTimeRange,layoutSlots,taskColour,plannerHourHeight,slotMinuteAtOffset} from '../src/workweekCalendar.js';
 const rows=[{id:'a',planned_start_minute:540,estimated_minutes:90},{id:'b',planned_start_minute:600,estimated_minutes:120},{id:'c',planned_start_minute:720},{id:'d',planned_start_minute:null,estimated_minutes:60}];
 assert.equal(hasPlannedStart({planned_start_minute:0}),true);
 assert.equal(hasPlannedStart(rows[3]),false);
@@ -21,3 +21,32 @@ assert.equal(taskColour({task_type:'Onboarding & CUCU'}),'setup');
 assert.equal(taskColour({task_type:'Billable: Review'}),'review');
 assert.equal(taskColour({task_type:'Bookkeeping',name:'Process payroll payment'}),'book');
 console.log('PASS: optional estimates, minutes, full-day ranges, overlapping task visibility and category colours');
+
+assert.equal(plannerHourHeight(701,70,36),59.5);
+assert.equal(plannerHourHeight(480,66,36),48);
+assert.equal(plannerHourHeight(0,0,0),48);
+for(const height of [48,59.5,94]){
+  assert.equal(slotMinuteAtOffset(height,480,1080,height),540);
+  assert.equal(slotMinuteAtOffset(height*1.5,480,1080,height),570);
+  assert.equal(slotMinuteAtOffset(height*1.499,480,1080,height),540);
+  assert.equal(slotMinuteAtOffset(-100,480,1080,height),480);
+  assert.equal(slotMinuteAtOffset(height*30,480,1080,height),1050);
+}
+console.log('PASS: adaptive 10-hour viewport and consistent drop-to-time conversion');
+
+// Layout wiring: one time scroll area, a separate legend and no redundant
+// day expand button; both Planner views share date navigation.
+const {readFileSync}=await import('node:fs');
+const source=file=>readFileSync(new URL('../src/'+file,import.meta.url),'utf8');
+const calendar=source('WorkweekCalendar.jsx'),css=source('workweekCalendar.css'),studio=source('McpProposalReview.jsx');
+assert.doesNotMatch(calendar,/Maximize2|onExpand/);
+assert.match(calendar,/className="ww-time-scroll"/);
+assert.match(css,/\.ww-time-scroll\{[^}]*flex:1;min-height:0;[^}]*overflow:auto/);
+assert.match(css,/\.ww-time-legend\{[^}]*flex:none/);
+assert.match(calendar,/dy\/hourHeight\*60/);
+assert.match(calendar,/slotMinuteAtOffset\(e.clientY-e.currentTarget.getBoundingClientRect\(\).top,start,end,hourHeight\)/);
+assert.match(studio,/<PlannerWeekNavigation week=\{week\} today=\{today\} onNavigate=\{setWeek\}/);
+assert.doesNotMatch(studio,/> My work<\/button>|className="cb-page-title cb-serif"/);
+assert.match(studio,/Show following week/);
+assert.match(studio,/Show weekends/);
+console.log('PASS: calendar viewport, shared studio navigation and unchanged drag scaling');

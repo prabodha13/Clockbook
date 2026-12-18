@@ -26,7 +26,8 @@ assert.match(ui,/groupPlannedDates\(w.items\)/);
 assert.match(ui,/workFailedOwner===member.id/);
 assert.match(ui,/Deadline details could not be loaded/);
 assert.doesNotMatch(ui,/hidden=\{plannedView\} aria-label="Week date navigation"/);
-assert.match(ui,/className="ww-week-nav" aria-label="Week date navigation"/);
+assert.match(ui,/<PlannerWeekNavigation week=\{week\} today=\{today\} onNavigate=\{navigateWeek\}/);
+assert.match(readFileSync(new URL("../src/PlannerDropdown.jsx",import.meta.url),"utf8"),/className="ww-week-nav" aria-label="Week date navigation"/);
 // Deadline urgency is independent of the scheduled date and selected board week.
 const sample=[
   {id:'overdue',due:'2026-12-15',execution_date:'2027-01-10'},

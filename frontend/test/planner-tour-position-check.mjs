@@ -51,7 +51,7 @@ assert.equal(karbonTourSteps({allowStatus:true,allowClose:true}).length,karbonTo
 assert.equal(studioTourSteps().length,4);
 const review=src('McpProposalReview.jsx'),week=src('Workweek.jsx'),tour=src('PlannerTour.jsx');
 assert.match(review,/data-tour-studio-tab onClick=\{onClick\}>Plan Studio/);
-assert.match(review,/data-tour-studio-heading>Plan Studio/);
+assert.match(review,/data-tour-studio-heading=\{active\?'':undefined\}/);
 assert.doesNotMatch(review,/>Review proposals</);
 for(const step of studioTourSteps()){
   if(step.target.startsWith('[data-'))assert(review.includes(step.target.slice(1,-1)));
