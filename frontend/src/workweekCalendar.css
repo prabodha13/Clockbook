@@ -175,3 +175,25 @@
 .ww-duration-inputs small{font-size:11px;color:var(--ink-soft)}
 @media(max-width:900px){.ww-compact-head .pt-head-actions{flex-wrap:wrap;max-width:100%}.ww-date-dropdown,.ww-date-dropdown .ww-dropdown-menu{width:200px}}
 @media(max-width:480px){.ww-compact-head .ww-planner-start-slot{width:146px}.ww-date-dropdown,.ww-date-dropdown .ww-dropdown-menu{width:163px}.ww-slot-fields{grid-template-columns:1fr}}
+
+/* Execution status is a label, not a different task type or actual-time block. */
+.ww-card-status{white-space:nowrap;font-size:9px;font-weight:650;line-height:1.2;flex:none!important;border-radius:3px;padding:2px 4px;background:#ffffffb8;color:#4f6158}
+.ww-card-status.ww-status-running{background:#dceddf;color:#175c31}
+.ww-card-status.ww-status-paused{background:#f5e8cd;color:#79581e}
+.ww-card-status.ww-status-submitted{background:#e6ebe7;color:#506359}
+.ww-time-short .ww-time-card-head .ww-card-status{display:inline-block}
+.ww-card-state-running{outline:1.5px solid #3b8760;outline-offset:-1px}
+.ww-card-state-submitted{cursor:default;opacity:.86}
+.ww-card-state-submitted .ww-time-card-open,.ww-card-state-running .ww-time-card-open,.ww-card-state-running>button,.ww-card-state-submitted>button{cursor:inherit;opacity:1}
+.ww-card-actual-start{font-variant-numeric:tabular-nums;font-size:10px;font-weight:600;color:#42584a}
+
+/* Shape-matched initial loading; use existing shimmer animation and sizing. */
+.ww-loading-planner .ww-loading-available{height:100%;min-width:0;display:flex;flex-direction:column;gap:10px}
+.ww-loading-planner.ww-unified-planner .ww-layout-collapsed .ww-loading-available{padding:5px 3px}
+.ww-loading-item{display:flex;flex-direction:column;gap:7px;border:1px solid var(--line);border-radius:6px;padding:9px}
+.ww-loading-calendar{min-height:0;overflow:hidden}
+.ww-loading-grid{display:grid;grid-template-columns:48px repeat(var(--ww-loading-days,5),minmax(135px,1fr));height:100%;min-height:360px;overflow:hidden}
+.ww-loading-axis{padding:10px;border-right:1px solid var(--line)}
+.ww-loading-day{min-width:0;display:flex;flex-direction:column;border-right:1px solid var(--line)}
+.ww-loading-day-head{height:68px;display:flex;flex-direction:column;justify-content:center;gap:5px;padding:7px 9px;border-bottom:1px solid var(--line)}
+.ww-loading-day-body{flex:1;background:repeating-linear-gradient(to bottom,transparent 0px,transparent 42px,var(--line) 43px,var(--line) 44px)}

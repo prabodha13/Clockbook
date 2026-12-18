@@ -1,7 +1,7 @@
 import PlannerDurationFields from './PlannerDurationFields.jsx';
 import PlannerReminder from './PlannerReminder.jsx';
 import {clockLabel,parseClock,durationFromParts,meetingConflict,MEETING_CONFLICT_MESSAGE} from './workweekCalendar.js';
-import Workweek from "./Workweek.jsx";
+import Workweek,{PlannerLoadingSkeleton} from "./Workweek.jsx";
 import { navigationScope, allowedNavigationPage, readNavigation, saveNavigation, clearNavigation } from "./navigationMemory.js";
 import { visibleToday } from "./workweekDates.js";
 import Planner from "./Planner.jsx";
@@ -14548,6 +14548,15 @@ export default function App() {
     })]);
   }
 
+  function mergeWorkweekPlanningTask(updated) {
+    // A concurrent timer transition remains authoritative. Planner responses
+    // update planning fields only, never live timer status or segments.
+    setTasks(previous => previous.map(t => t.id===updated.id ? {...t,
+      execution_date:updated.execution_date, plan_for_later:updated.plan_for_later,
+      last_missed_plan_date:updated.last_missed_plan_date, planned_start_minute:updated.planned_start_minute,
+      estimated_minutes:updated.estimated_minutes, planned_reminder_enabled:updated.planned_reminder_enabled} : t));
+  }
+
   function mergeTask(updated) {
     setTasks((prev) => prev.map((t) => (t.id === updated.id ? { ...updated, handed_over: updated.handed_over ?? t.handed_over, assigned_to_name: updated.handed_over == null ? t.assigned_to_name : updated.assigned_to_name, reassigned_from_name: updated.handed_over == null ? t.reassigned_from_name : updated.reassigned_from_name, assigned_to_id: updated.handed_over == null ? t.assigned_to_id : updated.assigned_to_id, reassigned_from_id: updated.handed_over == null ? t.reassigned_from_id : updated.reassigned_from_id } : t)));
   }
@@ -15424,12 +15433,12 @@ export default function App() {
             {seasonalPreview === "snow" && <SnowfallPreview onClose={() => setSeasonalPreview(null)}/>}
             {seasonalPreview && seasonalPreview !== "snow" && <SeasonalCelebration occasion={seasonalPreview} name={(currentUser.name || "there").trim().split(/\s+/)[0]} logo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} onClose={() => setSeasonalPreview(null)}/>}
             {birthdayPreview && <BirthdayCelebration firstName={(currentUser.name || "there").trim().split(/\s+/)[0]} onClose={() => setBirthdayPreview(false)} workspaceLogo={(workspaces.find(w => w.id === activeWorkspaceId) || {}).logo_data_url || ""} />}
-            {view === "workweek" && !integrationStatus.loaded && <div className="cb-page ww-page" role="status" aria-busy="true"><div className="cb-page-head"><div><div className="cb-page-title cb-serif">Planner</div><div className="cb-page-sub">Loading Planner…</div></div></div></div>}
-            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} pageScope={pageScope} timerRunning={Boolean(myRunningTask)} timerPending={Boolean(timerActionPending)} onStartTask={effectiveCurrentUser.id===currentUser.id&&effectiveRole===currentUser.role?(task)=>{const live=tasks.find(t=>t.id===task.id);if(!live||live.owner_id!==currentUser.id||live.status!=="todo"||live.execution_date!==userLocalClock(new Date(),currentUser.timezone_name||"UTC").dayKey){showToast("This task is no longer available to start today. Refresh Planner.",true);return;}if(myRunningTask&&myRunningTask.id!==live.id&&!window.confirm("Start this task and switch from your current timer?"))return;requestStart(live);}:null} onNewTask={context=>setShowNewTask(context?{plannerContext:context}:"planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
+            {view === "workweek" && !integrationStatus.loaded && <PlannerLoadingSkeleton pageScope={pageScope}/>}
+            {view === "workweek" && integrationStatus.loaded && <Workweek mcpProposalsAvailable={integrationStatus.mcp_proposals_available === true && effectiveCurrentUser.id === currentUser.id} pageScope={pageScope} timerRunning={Boolean(myRunningTask)} timerPending={Boolean(timerActionPending)} onStartTask={effectiveCurrentUser.id===currentUser.id&&effectiveRole===currentUser.role?(task)=>{const live=tasks.find(t=>t.id===task.id);if(!live||live.owner_id!==currentUser.id||!["todo","paused"].includes(live.status)||live.execution_date!==userLocalClock(new Date(),currentUser.timezone_name||"UTC").dayKey){showToast("This task is no longer available to start today. Refresh Planner.",true);return;}requestStart(live);}:null} onNewTask={context=>setShowNewTask(context?{plannerContext:context}:"planner")} karbonEnabled={integrationStatus.karbon_planner_enabled === true} onKarbonUnavailable={loadIntegrationStatus} clients={clients} onKarbonImported={mergeKarbonPlannerTasks} onKarbonRefreshTasks={refreshKarbonPlannerTasks}
                 renderKarbonTaskForm={({formKey,preview,planLabel,batchProgress,onClose,onCreate,onSkip}) => <NewTaskModal key={formKey}
                   clients={clients} templates={templates} members={members} bankAccounts={bankAccounts} roles={roles} taskTypes={taskTypes} currentUser={effectiveCurrentUser}
                   karbonPreview={preview} karbonPlanning karbonPlanLabel={planLabel} karbonBatchProgress={batchProgress} onKarbonSkip={onSkip} onClose={onClose} onCreate={onCreate}
-                  onAddClient={async()=>{throw new Error("Link an existing client before planning Karbon work");}}/>} periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeTask}/>}
+                  onAddClient={async()=>{throw new Error("Link an existing client before planning Karbon work");}}/>} periodLabel={taskPeriodContext} timeLabel={t=>formatHM(elapsedSeconds(t,now))} trackedSeconds={t=>elapsedSeconds(t,now)} key={`${activeWorkspaceId}:${effectiveCurrentUser.id}:${effectiveRole}`} tasks={tasks} members={members} currentUser={effectiveCurrentUser} now={now} isAdmin={isAdmin} onRefreshTasks={refreshTasks} onTaskUpdate={mergeWorkweekPlanningTask}/>}
             {view === "planner" && isAdmin && <Planner key={`${activeWorkspaceId}:${effectiveCurrentUser.id}`} clients={clients} templates={templates} members={members} currentUser={effectiveCurrentUser} roles={roles} taskTypes={taskTypes} bankAccounts={bankAccounts} isAdmin={isAdmin} onRefreshTasks={refreshTasks}/> }
             {view === "templates" && (
               <Templates

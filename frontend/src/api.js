@@ -279,6 +279,7 @@ export const api = {
   getWorkweekCalendar: week => request(`/workweek/calendar?week_start=${encodeURIComponent(week)}`, {cache:"no-store"}, 25000),
   getWorkweekSummary: (ownerId, week) => request(`/workweek/summary?owner_id=${encodeURIComponent(ownerId)}&week_start=${encodeURIComponent(week)}`, {cache:"no-store"}, 15000),
   moveWorkweek: payload => request("/workweek", {method:"PATCH",body:JSON.stringify(payload)}),
+  moveActiveWorkweekSlot: payload => request("/workweek/active-slot", {method:"PATCH",body:JSON.stringify(payload)}),
   getTasks: () => request("/tasks"),
   getTasksForTimerReconcile: () => request("/tasks", {}, 6000),
   createTask: (task) => request("/tasks", { method: "POST", body: JSON.stringify(task) }),

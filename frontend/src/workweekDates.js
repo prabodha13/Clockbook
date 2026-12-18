@@ -27,6 +27,22 @@ export function partitionWork(tasks, days, today) {
   return {columns, available, missed, elsewhere};
 }
 
+// The ordinary queue, Work Radar and MCP rules remain untouched. Calendar
+// alone keeps visible planning records when their execution status changes.
+export const isActivePlannedTask=t=>t?.status==='running'||t?.status==='paused';
+export const isRecordedCalendarTask=t=>isActivePlannedTask(t)||t?.status==='submitted';
+export function calendarColumnsWithRecordedWork(columns, recorded){
+  const result=Object.fromEntries(Object.entries(columns).map(([day,rows])=>[day,[...rows]]));
+  const seen=new Set(Object.values(result).flat().map(t=>t.id));
+  for(const task of recorded){
+    if(isRecordedCalendarTask(task)&&Object.hasOwn(result,task.execution_date)&&!seen.has(task.id)){
+      result[task.execution_date].push(task);
+      seen.add(task.id);
+    }
+  }
+  return result;
+}
+
 // Compare calendar Mondays, not local timestamps, across DST and year boundaries.
 export function relativeWeekLabel(week, today) {
   const delta = Math.round((Date.parse(mondayOf(week)) - Date.parse(mondayOf(today))) / 604800000);

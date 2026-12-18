@@ -84,3 +84,24 @@ export function meetingConflict(events,start,minutes){
   return (events||[]).some(e=>Number.isInteger(e.start_minute)&&Number.isInteger(e.end_minute)&&e.start_minute<end&&e.end_minute>start);
 }
 export const MEETING_CONFLICT_MESSAGE='This planned time overlaps Google Calendar busy time. Continue anyway?';
+
+
+// Actual first-start display comes from the immutable timer segment data,
+// never the planned slot. Legacy offset-free segment timestamps mean UTC.
+export function actualStartLabel(task,day,zone){
+  const starts=(task?.segments||[]).map(segment=>{
+    const value=segment?.start;
+    if(typeof value!=='string')return NaN;
+    const timestamp=/Z$|[+-]\d{2}:?\d{2}$/.test(value)?value:value+'Z';
+    return Date.parse(timestamp);
+  }).filter(Number.isFinite);
+  if(!starts.length)return '';
+  try{
+    const first=new Date(Math.min(...starts));
+    const local=new Intl.DateTimeFormat('en-GB',{timeZone:zone||'UTC',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(first);
+    const parts=Object.fromEntries(local.map(p=>[p.type,p.value]));
+    const key=parts.year+'-'+parts.month+'-'+parts.day;
+    const dateText=key===day?'':new Intl.DateTimeFormat('en-GB',{timeZone:zone||'UTC',day:'numeric',month:'short',...(parts.year!==String(day||'').slice(0,4)?{year:'numeric'}:{})}).format(first)+' ';
+    return 'Started '+dateText+parts.hour+':'+parts.minute;
+  }catch{return '';}
+}
