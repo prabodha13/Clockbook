@@ -79,7 +79,9 @@ assert.ok(!meetingConflict(meetings,660,30));
 assert.ok(!meetingConflict(meetings,null,60));
 assert.match(calendar,/onDoubleClick:\(\)=>openEditor/);
 assert.match(calendar,/ww-time-calendar-event/);
-assert.match(weekSource,/!timerRunning&&groupingReady/);
+assert.match(weekSource,/showSelectedClock=!!\(focusedTask&&groupingReady\)/);
+assert.match(weekSource,/canStartSelected=!!\(showSelectedClock&&focusedTask.execution_date===today&&ownCalendar&&onStartTask&&!busy&&!timerPending\)/);
+assert.doesNotMatch(weekSource,/showSelectedClock=[^;]*!timerRunning/);
 assert.match(weekSource,/onStartTask\(focusedTask\)/);
 console.log('PASS: duration inputs, local recorded-time labels, advisory overlap boundaries, and shared timer wiring');
 
@@ -92,3 +94,8 @@ assert.match(calendar,/const slot=multi\?\{planned_start_minute:null\}/);
 assert.match(css,/\.ww-vertical-label\{[^}]*font-size:14px;font-weight:650/);
 assert.doesNotMatch(source('KarbonWorkPreview.jsx'),/Back to Planner|kw-back/);
 console.log('PASS: backlog drop scheduling, larger collapsed label and shared Karbon navigation');
+
+const app=source('App.jsx');
+assert.match(app,/if\(myRunningTask&&myRunningTask.id!==live.id&&!window.confirm\("Start this task and switch from your current timer\?"\)\)return;requestStart\(live\)/);
+assert.match(app,/live.execution_date!==userLocalClock\(new Date\(\),currentUser.timezone_name\|\|"UTC"\).dayKey/);
+console.log('PASS: selected clock visible independently of active timer, with today-only start and shared switch confirmation');
