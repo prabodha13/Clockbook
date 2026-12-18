@@ -18,7 +18,7 @@ def move_data(staff, tasks, day, **kwargs):
 def test_calendar_move_estimate_never_changes_timer(setup_correction):
     db,staff,admin,sa,client,*_=setup_correction
     t=make_task(db,staff,client,status='todo',segments=[])
-    before={c.name:deepcopy(getattr(t,c.name)) for c in models.TaskInstance.__table__.columns if c.name not in ('execution_date','plan_for_later','last_missed_plan_date','planned_start_minute','estimated_minutes')}
+    before={c.name:deepcopy(getattr(t,c.name)) for c in models.TaskInstance.__table__.columns if c.name not in ('execution_date','plan_for_later','last_missed_plan_date','planned_start_minute','estimated_minutes','planned_reminder_enabled')}
     main.move_workweek(move_data(staff,[t],future(),planned_start_minute=600,estimated_minutes=90),staff,db)
     assert (t.execution_date,t.planned_start_minute,t.estimated_minutes)==(future(),600,90)
     main.move_workweek(move_data(staff,[t],future(),planned_start_minute=660),staff,db)
@@ -105,3 +105,44 @@ def test_reminder_self_leave_guard(setup_correction,monkeypatch):
     def fail(*args):raise HTTPException(502,'PRIVATE')
     monkeypatch.setattr(main,'_calamari_post',fail)
     assert main.planner_reminder_availability(staff,db)=={'allowed':False,'leave_connected':True}
+
+
+def test_per_task_reminder_opt_in_scope_and_move(setup_correction):
+    db,staff,admin,sa,client,*_=setup_correction
+    day=future()
+    t=main.create_task(schemas.TaskCreate(client_id=client.id,name='Timed reminder',
+        execution_date=day,planned_start_minute=480,estimated_minutes=30,planned_reminder_enabled=True),staff,db)
+    assert t.planned_reminder_enabled and t.status=='todo' and t.segments==[]
+    assert schemas.TaskOut.model_validate(t).planned_reminder_enabled is True
+    other=main.create_task(schemas.TaskCreate(client_id=client.id,name='No reminder',
+        execution_date=day,planned_start_minute=480),staff,db)
+    assert other.planned_reminder_enabled is False
+    # Existing opt-in follows a timed drag (same task/owner). Untiming clears it.
+    main.move_workweek(move_data(staff,[t],future(4),planned_start_minute=540),staff,db)
+    assert t.planned_reminder_enabled and t.planned_start_minute==540
+    main.move_workweek(move_data(staff,[t],future(4),planned_reminder_enabled=False),staff,db)
+    assert not t.planned_reminder_enabled and t.planned_start_minute==540
+    main.move_workweek(move_data(staff,[t],future(4),planned_reminder_enabled=True),staff,db)
+    assert t.planned_reminder_enabled
+    with pytest.raises(HTTPException) as e:
+        main.move_workweek(move_data(staff,[t],future(4),planned_reminder_enabled=False),admin,db)
+    assert e.value.status_code==403
+    db.rollback()
+    assert t.planned_reminder_enabled
+    main.move_workweek(move_data(staff,[t],future(5)),staff,db)
+    assert not t.planned_reminder_enabled and t.planned_start_minute is None
+    with pytest.raises(HTTPException):
+        main.move_workweek(move_data(staff,[t],future(5),planned_reminder_enabled=True),staff,db)
+    db.rollback()
+    assert not t.planned_reminder_enabled
+    with pytest.raises(HTTPException):
+        main.create_task(schemas.TaskCreate(client_id=client.id,name='Invalid reminder',execution_date=day,planned_reminder_enabled=True),staff,db)
+    db.rollback()
+    with pytest.raises(HTTPException):
+        main.create_task(schemas.TaskCreate(client_id=client.id,name='Other employee reminder',owner_id=staff.id,execution_date=day,planned_start_minute=480,planned_reminder_enabled=True),admin,db)
+    db.rollback()
+    with pytest.raises(ValidationError):
+        move_data(staff,[t],day,planned_reminder_enabled='yes')
+    main.move_workweek(move_data(staff,[t],future(5),planned_start_minute=480,planned_reminder_enabled=True),staff,db)
+    moved=main.reassign_task(t.id,schemas.TaskReassign(owner_id=admin.id),admin,db)
+    assert moved.execution_date is None and moved.planned_start_minute is None and not moved.planned_reminder_enabled
