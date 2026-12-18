@@ -238,3 +238,18 @@
 .ww-no-time-count small svg{flex:none}
 .ww-no-time-add{display:grid;place-items:center;flex:none;width:22px;height:22px;border:1px solid transparent;border-radius:4px;background:transparent;color:var(--ink-soft);cursor:pointer}
 .ww-no-time-count-loading{width:45%;height:10px;margin-left:4px}
+
+/* Time metadata is always visible on timed work, including compact cards.
+   Short cards prioritize the time range ahead of the task name. */
+.ww-time-card-head .ww-time-range{flex:0 0 auto;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;line-height:12px;color:var(--ink,#22382c);white-space:nowrap}
+.ww-time-short .ww-time-card-head .ww-time-range{display:inline-block}
+.ww-time-short .ww-time-card-head{max-width:100%}
+.ww-time-short .ww-time-card-head .ww-card-status{padding:1px 3px}
+.ww-time-short .ww-time-card-open{min-width:0}
+.ww-estimated-end{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 12px;padding:7px 10px;border:1px solid var(--line);border-radius:5px;background:var(--paper,#f5f6f3);color:var(--ink-soft);font-size:12px}
+.ww-estimated-end strong{font-variant-numeric:tabular-nums;color:var(--ink);font-weight:650}
+.ww-drag-preview{position:absolute;left:3px;right:3px;z-index:4;border:1.5px dashed var(--ww-slot-accent,var(--green,#245740));border-radius:5px;background:color-mix(in srgb,var(--ww-slot-color,#e3efe5) 86%,#fff);box-sizing:border-box;padding:1px 5px;display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center;gap:2px 6px;overflow:hidden;pointer-events:none;box-shadow:0 2px 8px #243d3026;color:var(--ink,#22382c)}
+.ww-drag-preview-time{flex:none;white-space:nowrap;font-size:11px;font-weight:700;line-height:13px;font-variant-numeric:tabular-nums}
+.ww-drag-preview-task{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;line-height:13px}
+.ww-drag-preview-date-only{background:var(--green-soft,#eaf4ec);border-color:var(--green,#245740)}
+.ww-drag-date-only{position:absolute;z-index:8;left:4px;right:4px;top:2px;border:1px dashed var(--green,#245740);border-radius:4px;background:var(--green-soft,#eaf4ec);color:var(--green,#245740);font-weight:650;font-size:11px;padding:4px;text-align:center;pointer-events:none}

@@ -62,12 +62,12 @@ export function scrollDragFrame(list,point,host,scale=1){
 
 // Re-hit-test every animation frame while dragging, including when the
 // pointer is still. Newly revealed day sections become highlighted instantly.
-export function createDragScroller({getList,onHover,onCancel,host=window}){
+export function createDragScroller({getList,onHover,onCancel,resolveTarget=dayFromTarget,host=window}){
   let active=false,point=null,frame=null,lastTime=null,hover='';
   const publish=day=>{if(day!==hover){hover=day;onHover(day);}};
   const hit=()=>{
     if(!point){publish('');return;}
-    publish(dayFromTarget(getList(),host.document.elementFromPoint(point.x,point.y)));
+    publish(resolveTarget(getList(),host.document.elementFromPoint(point.x,point.y),point));
   };
   function tick(time){
     frame=null;

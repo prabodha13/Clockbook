@@ -1,4 +1,4 @@
-import PlannerDurationFields from './PlannerDurationFields.jsx';
+import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import PlannerReminder from './PlannerReminder.jsx';
 import {clockLabel,parseClock,durationFromParts,meetingConflict,MEETING_CONFLICT_MESSAGE} from './workweekCalendar.js';
 import Workweek,{PlannerLoadingSkeleton} from "./Workweek.jsx";
@@ -3225,6 +3225,7 @@ function NewTaskModal({ clients, templates, members, bankAccounts, roles, taskTy
             </div>
             {directPlan&&<div className="ww-new-task-plan">
               <div className="ww-slot-fields"><div className="cb-field"><label className="cb-label" htmlFor="new-planner-start">Start time (optional)</label><input id="new-planner-start" className="cb-input" type="time" disabled={taskMode==="template"&&selectedTaskIds.length>1} value={plannedTime} onChange={e=>{setPlannedTime(e.target.value);if(!e.target.value)setPlannedReminder(false);}}/></div><PlannerDurationFields id="new-planner-estimate" value={plannedEstimate} onChange={setPlannedEstimate} disabled={taskMode==="template"&&selectedTaskIds.length>1}/></div>
+              {!(taskMode==="template"&&selectedTaskIds.length!==1)&&<PlannerEstimatedEnd start={parseClock(plannedTime)} duration={durationFromParts(plannedEstimate)}/>}
               {ownerId===currentUser.id&&ownerId===plannerContext?.ownerId&&!(taskMode==="template"&&selectedTaskIds.length!==1)&&meetingConflict(plannerContext.calendarBusy,parseClock(plannedTime),durationFromParts(plannedEstimate))&&<div className="ww-calendar-conflict" role="status">This time overlaps Google Calendar busy time. Choose another slot, or confirm the overlap when saving.</div>}
               {ownerId===currentUser.id&&<label className="ww-remind-option"><input type="checkbox" checked={plannedReminder&&parseClock(plannedTime)!==null&&!(taskMode==="template"&&selectedTaskIds.length!==1)} disabled={parseClock(plannedTime)===null||(taskMode==="template"&&selectedTaskIds.length!==1)} onChange={e=>setPlannedReminder(e.target.checked)}/><span><strong>Remind me at the scheduled start time</strong><small>{parseClock(plannedTime)===null?"Choose a start time to enable a reminder.":"Uses your existing ClockBook notification settings."}</small></span></label>}
               <p className="cb-hint">{taskMode==="template"&&selectedTaskIds.length>1?"Multiple template tasks are added to the selected day without a start time. Arrange each task separately.":"Planned time is an estimate. Actual time is recorded when the task timer runs."}</p>

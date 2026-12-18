@@ -16,6 +16,29 @@ export const estimate=t=>Number.isInteger(t?.estimated_minutes)&&t.estimated_min
 export const clockLabel=m=>m===1440?'24:00':String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 export const parseClock=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s||'')?Number(s.slice(0,2))*60+Number(s.slice(3)):null;
 export const estimateLabel=m=>m?(m>=60?Math.floor(m/60)+'h'+(m%60?' '+m%60+'m':''):m+'m'):'0h';
+// Display-only calculations. No estimate does not imply a half-hour booking;
+// the existing small visual marker is merely an interaction target.
+export function plannedEndLabel(start,duration){
+  if(!Number.isInteger(start)||start<0||start>=MINUTES_PER_DAY)return '—';
+  if(duration===null||duration===undefined||duration===0)return 'No estimate';
+  if(!Number.isInteger(duration)||duration<1)return '—';
+  return start+duration<=MINUTES_PER_DAY?clockLabel(start+duration):'Exceeds day';
+}
+export function plannedRangeLabel(start,duration,includeDuration=false){
+  if(!Number.isInteger(start)||start<0||start>=MINUTES_PER_DAY)return 'No time';
+  const end=plannedEndLabel(start,duration);
+  if(end==='No estimate'||end==='Exceeds day'||end==='—')return clockLabel(start)+' · '+(end==='—'?'Invalid estimate':end);
+  return clockLabel(start)+'–'+end+(includeDuration?' · '+estimateLabel(duration):'');
+}
+export function dragSchedulePreview(ids,tasks,minute){
+  if(!ids?.length)return null;
+  if(ids.length>1)return {label:ids.length+' tasks · No time',visualMinutes:30,task:null,dateOnly:true};
+  const task=tasks.find(t=>t.id===ids[0]);
+  if(!task)return null;
+  if(minute===null)return {label:'No time',visualMinutes:30,task,dateOnly:true};
+  const duration=estimate(task);
+  return {label:plannedRangeLabel(minute,duration,true),visualMinutes:duration||30,task,dateOnly:false};
+}
 export function plannedMinutes(rows){return rows.reduce((n,t)=>n+estimate(t),0);}
 export function visibleTimeRange(rows,fullDay=false){
   if(fullDay)return [0,1440];
