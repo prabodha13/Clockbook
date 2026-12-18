@@ -3671,7 +3671,7 @@ function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCatego
               setBusy(false);
             }}
           >
-            <CheckCircle2 size={14} />Submit &amp; Close
+            <CheckCircle2 size={14} />Submit &amp; close
           </button>}
           <button className="cb-btn cb-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
           {canContinue && (
@@ -3737,7 +3737,7 @@ function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCatego
             <CheckCircle2 size={14} />Submit
           </button>
           {canContinue && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>{continuingToday ? "Submit & continue creates today’s task and starts it using the usual timer checks." : "Submit & continue plans the remaining work for the next working day."}</div>}
-          {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>Submit &amp; Close also marks the linked Karbon work item as completed.</div>}
+          {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>Submit &amp; close also marks the linked Karbon work item as completed.</div>}
         </div>
       </div>
     </div>

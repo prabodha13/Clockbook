@@ -44,7 +44,7 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
       <div style={{border:'1px solid var(--line)',borderRadius:9,padding:12,background:'var(--surface)'}}>
       <div className="cb-label" style={{marginBottom:8,fontWeight:600,paddingBottom:8,borderBottom:"1px solid var(--line)"}}>Karbon write permissions</div>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowStatus} disabled={busy||readOnly||!workspacePolicy} onChange={e=>setAllowStatus(e.target.checked)}/> Allow Karbon work status changes</label>
-      <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowClose} disabled={busy||readOnly||!workspacePolicy} onChange={e=>setAllowClose(e.target.checked)}/> Allow Submit &amp; Close Karbon Work</label>
+      <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={allowClose} disabled={busy||readOnly||!workspacePolicy} onChange={e=>setAllowClose(e.target.checked)}/> Allow Submit &amp; close for Karbon work</label>
       <label style={{display:'flex',alignItems:'center',gap:8,marginBottom:8}}><input type="checkbox" checked={completionNotes} disabled={busy||readOnly||!workspacePolicy} onChange={e=>setCompletionNotes(e.target.checked)}/> Record completion notes in Karbon</label>
       <div className="cb-hint" style={{marginBottom:8}}>Add an employee-attributed note after a confirmed completion. Notes are optional and a failed note does not reverse completion or submitted time.</div>
       <div className="cb-hint" style={{marginBottom:0}}>These permissions apply only to authorised employees listed below. Status changes write directly to Karbon.</div>

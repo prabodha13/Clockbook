@@ -21,7 +21,7 @@ export function karbonTourSteps({allowStatus=false,allowClose=false}={}) {
     {target:'.kw-planning-controls',title:'Plan from Karbon',body:'Select up to 10 work items and choose a date or Available work. Follow required template mappings, choose tasks and bank accounts if needed, and select periods when required.'},
     {target:'.kw-secondary-toolbar',title:'Return unstarted work',body:'Find imported work and use Return to Karbon only when the full linked group has no protected activity or recorded time.'},
     ...(allowStatus?[{target:'.kw-action-mode',title:'Update Karbon status',body:'Change individual statuses or make a bulk update. Review the confirmation before applying shared status changes.'}]:[]),
-    ...(allowClose?[{target:'.kw-header',title:'Complete Karbon work',body:'Submit & Close can complete linked work when its required tasks and periods are complete.'}]:[]),
+    ...(allowClose?[{target:'.kw-header',title:'Complete Karbon work',body:'Submit & close can complete linked work when its required tasks and periods are complete.'}]:[]),
   ];
 }
 
