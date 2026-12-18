@@ -18,17 +18,19 @@ const render=(context,more={})=>{index=0;state={};overrides={2:'c',14:'Review in
 async function submit(nodes){await nodes.find(n=>n.type==='form').props.onSubmit({preventDefault(){}})}
 (async()=>{
   const helpers=await import('../src/workweekCalendar.js');
-  Object.assign(scope,helpers,{PlannerDurationFields:'PlannerDurationFields',window:{confirm:()=>true}});
+  Object.assign(scope,helpers,{PlannerDurationFields:'PlannerDurationFields',PlannerEstimatedEnd:'PlannerEstimatedEnd',window:{confirm:()=>true}});
   let nodes=render({day:'2026-12-21',minute:480,ownerId:'me'},{23:{hours:'1',minutes:'30'},24:true});
   assert.ok(!nodes.some(n=>n.type==='input'&&n.props.id==='new-planner-date'));
   assert.ok(nodes.some(n=>n.type==='div'&&n.props.className==='ww-planned-date-label'&&text(n).includes('Monday')));
   assert.ok(nodes.some(n=>n.type==='label'&&text(n).includes('Remind me at the scheduled start time')));
   assert.ok(!nodes.some(n=>n.type==='button'&&text(n)==='Add & Start'));
+  const end=nodes.find(n=>n.type==='PlannerEstimatedEnd');
+  assert.ok(end);assert.equal(end.props.start,480);assert.equal(end.props.duration,90);assert.equal(helpers.plannedEndLabel(end.props.start,end.props.duration),'09:30');
   await submit(nodes);assert.equal(writes.length,1,JSON.stringify(state));const payload=writes[0][0][0];
   assert.equal(payload.execution_date,'2026-12-21');assert.equal(payload.planned_start_minute,480);assert.equal(payload.estimated_minutes,90);assert.equal(payload.planned_reminder_enabled,true);assert.equal(writes[0][1],false);
   nodes=render({day:'2026-12-21',minute:null,ownerId:'me'},{24:true});await submit(nodes);
   assert.equal(writes[1][0][0].planned_start_minute,null);assert.equal(writes[1][0][0].planned_reminder_enabled,false);
-  nodes=render(null);await submit(nodes);assert.ok(!('execution_date' in writes[2][0][0]));assert.ok(!('planned_reminder_enabled' in writes[2][0][0]));
+  nodes=render(null);assert.ok(!nodes.some(n=>n.type==='PlannerEstimatedEnd'));await submit(nodes);assert.ok(!('execution_date' in writes[2][0][0]));assert.ok(!('planned_reminder_enabled' in writes[2][0][0]));
   const calendarBusy=[{start_minute:480,end_minute:540}];
   let confirmations=0;
   scope.window.confirm=()=>{confirmations++;return false};

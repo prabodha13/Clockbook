@@ -79,3 +79,20 @@ assert.equal(canDropOnDay('available',today,'mixed',true),true);
 assert.equal(canDropOnDay('2026-12-15',today,'existing',true),false);
 assert.equal(canDropOnDay('2026-12-15',today,'mixed',true),false);
 console.log('PASS: dated queued work may return to available, but past dates remain invalid destinations');
+
+// Calendar can supply a slot-aware hit test while the default Plan Studio
+// hit tester and all scrolling/cleanup behaviour stay unchanged.
+let resolvedPoint=null;
+const custom=createDragScroller({getList:()=>list,host,onHover:d=>hovered.push(d),onCancel:()=>{},resolveTarget:(l,node,point)=>{
+  assert.equal(l,list);
+  resolvedPoint=point;
+  return today+':630';
+}});
+custom.start();
+custom.track(500,250);
+assert.deepEqual(resolvedPoint,{x:500,y:250});
+assert.equal(hovered.at(-1),today+':630');
+custom.dispose();
+assert.equal(frames.size,0);
+assert.equal(listeners.size,0);
+console.log('PASS: optional slot-aware hit testing keeps original scroller contract intact');
