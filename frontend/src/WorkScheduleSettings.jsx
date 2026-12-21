@@ -112,9 +112,11 @@ function HolidayReminderSettings({policy,editable,busy,onSave}){
   const dirty=enabled!==policy.enabled||days!==policy.working_days;
   return <form className="ws-reminder-settings" onSubmit={e=>{e.preventDefault();if(editable&&dirty)onSave({enabled,working_days:days});}}>
     <div className="ws-reminder-desc"><strong>Dashboard holiday announcements</strong><small>Based on each employee's scheduled working days and holiday calendar.</small></div>
-    <label className="ws-reminder-toggle"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={!editable||busy}/> Enabled</label>
-    <label className="ws-reminder-days"><span>Remind before</span><select className="cb-input" value={days} disabled={!editable||busy||!enabled} onChange={e=>setDays(Number(e.target.value))}>{[1,3,7].map(n=><option key={n} value={n}>{n} working {n===1?"day":"days"}</option>)}</select></label>
-    {editable&&<button className="cb-btn cb-btn-primary" disabled={busy||!dirty}>Save reminder</button>}
+    <div className="ws-reminder-controls">
+      <label className="ws-reminder-toggle"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={!editable||busy}/> Enabled</label>
+      <label className="ws-reminder-days"><span>Remind before</span><select className="cb-input" value={days} disabled={!editable||busy||!enabled} onChange={e=>setDays(Number(e.target.value))}>{[1,3,7].map(n=><option key={n} value={n}>{n} working {n===1?"day":"days"}</option>)}</select></label>
+      {editable&&<button className="cb-btn cb-btn-primary" disabled={busy||!dirty}>Save reminder</button>}
+    </div>
   </form>;
 }
 
