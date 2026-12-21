@@ -97,34 +97,55 @@ export function useQuickSwitch(options) {
 export default function QuickSwitchSetup({connection}) {
   const [open,setOpen] = useState(false);
   const [code,setCode] = useState("");
-  const [download,setDownload] = useState(null);
+  const [downloading,setDownloading] = useState(false);
+  const [downloadError,setDownloadError] = useState("");
+  const downloadRequest = useRef(null);
   const connected = connection.status === "Connected";
   const connecting = connection.status === "Connecting…";
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
+  useEffect(() => () => downloadRequest.current?.abort(), []);
+  function closeSetup() {
+    downloadRequest.current?.abort();
+    downloadRequest.current = null;
+    setDownloading(false);
+    setDownloadError("");
+    setOpen(false);
+    setCode("");
+  }
+  async function downloadInstaller() {
+    if (downloadRequest.current) return;
     const controller = new AbortController();
-    fetch("/api/quick-switch/installer", {method:"HEAD",cache:"no-store",signal:controller.signal}).then(r => {if (!cancelled) setDownload(r.ok);}).catch(()=>{if (!cancelled) setDownload(false);});
-    return () => {cancelled = true; controller.abort();};
-  },[open]);
+    downloadRequest.current = controller;
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const response = await fetch("/api/quick-switch/installer", {
+        method:"HEAD",cache:"no-store",signal:controller.signal
+      });
+      if (controller.signal.aborted) return;
+      if (!response.ok) throw new Error();
+      // The existing server endpoint selects the approved installer.
+      window.location.assign("/api/quick-switch/installer");
+    } catch (_) {
+      if (!controller.signal.aborted) setDownloadError("Windows installer currently unavailable. Please try again or contact your ClockBook administrator.");
+    } finally {
+      if (downloadRequest.current === controller) {
+        downloadRequest.current = null;
+        setDownloading(false);
+      }
+    }
+  }
   return <>
-    <button className="cb-btn cb-btn-sm" onClick={()=>{setDownload(null);setOpen(true);}} title="Set up the Windows Quick Switch companion"><Keyboard size={14}/>Quick Switch</button>
-    {open && <div className="cb-overlay" role="presentation" onClick={()=>{setOpen(false);setCode("");}}>
+    <button className="cb-btn cb-btn-sm" onClick={()=>setOpen(true)} title="Set up the Windows Quick Switch companion"><Keyboard size={14}/>Quick Switch</button>
+    {open && <div className="cb-overlay" role="presentation" onClick={closeSetup}>
       <section className="cb-modal" style={{maxWidth:440}} role="dialog" aria-modal="true" aria-label="Quick Switch setup" onClick={e=>e.stopPropagation()}>
-        <div className="cb-modal-head"><div className="cb-modal-title">ClockBook Quick Switch</div><button className="cb-btn cb-btn-sm" onClick={()=>{setOpen(false);setCode("");}} aria-label="Close"><X size={16}/></button></div>
+        <div className="cb-modal-head"><div className="cb-modal-title">ClockBook Quick Switch</div><button className="cb-btn cb-btn-sm" onClick={closeSetup} aria-label="Close"><X size={16}/></button></div>
         <div style={{padding:20,display:"grid",gap:12}}>
           <div className="cb-hint">Start, pause or switch your timer from Windows. Keep this ClockBook tab open and signed in.</div>
-          {!connected && <div style={{display:"grid",minHeight:40,minWidth:0}} aria-busy={download === null}>
-            {/* Keep the button and fallback in the same grid cell so the skeleton,
-                download and unavailable states reserve identical space. Hidden
-                content is not interactive or exposed to assistive technology. */}
-            <a className="cb-btn cb-btn-primary" href={download === true ? "/api/quick-switch/installer" : undefined}
-              aria-hidden={download !== true} tabIndex={download === true ? undefined : -1}
-              style={{gridArea:"1 / 1",minHeight:40,visibility:download === true ? "visible" : "hidden",whiteSpace:"normal",textDecoration:"none"}}>Download for Windows</a>
-            <div className="cb-hint" aria-hidden={download !== false}
-              style={{gridArea:"1 / 1",alignSelf:"center",margin:0,visibility:download === false ? "visible" : "hidden"}}>Windows installer currently unavailable. Contact your ClockBook administrator.</div>
-            {download === null && <div className="cb-skeleton-bar" style={{gridArea:"1 / 1",borderRadius:5}} role="status" aria-label="Checking the installer"/>}
-          </div>}
+          {!connected && <>
+            <button type="button" className="cb-btn cb-btn-primary" style={{minHeight:40}}
+              disabled={downloading} aria-busy={downloading} onClick={downloadInstaller}>Download for Windows</button>
+            {downloadError && <div className="cb-hint" role="status" style={{margin:0}}>{downloadError}</div>}
+          </>}
           <div><strong>Connection:</strong> {connection.status}</div>
           {!connected && !connecting && <>
           <div className="cb-hint">In the Windows system tray, open ClockBook Quick Switch and choose Pair browser. Paste the one-time code below. Allow local network access if your browser asks.</div>
