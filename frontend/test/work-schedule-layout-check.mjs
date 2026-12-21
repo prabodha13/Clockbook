@@ -63,3 +63,8 @@ assert.match(component,/Last employee lookup failed/);
 assert.match(css,/\.ws-overview\{display:grid/);
 assert.match(css,/\.ws-bulk-fields\{display:grid/);
 console.log('PASS: overview, revision history, scoped multi-selection and integration status');
+assert.match(component,/action:"delete_calendar",id:calendar/);
+assert.match(component,/calendarReferenced!==false/);
+assert.match(component,/setCalendarName\(savedCalendarName\|\|""\)/);
+assert.match(component,/every year will be permanently removed/);
+console.log('PASS: manual calendar deletion controls, protected reference state, selected name synchronisation');
