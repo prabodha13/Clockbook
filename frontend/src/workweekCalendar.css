@@ -269,3 +269,22 @@
 .ww-collapsed-backlog.ww-drop .ww-vertical-label{color:var(--green,#245740)}
 .ww-slot-editor .ww-return-available{margin-right:auto}
 @media(max-width:480px){.ww-slot-editor .ww-return-available{margin-right:0}}
+
+/* Availability fits the existing header rows; no extra calendar height. */
+.ww-time-recorded{flex-wrap:nowrap;justify-content:space-between;min-width:0}
+.ww-time-recorded-main{display:flex;align-items:baseline;gap:5px;min-width:0;overflow:hidden;white-space:nowrap}
+.ww-time-recorded-main small,.ww-time-estimated>small:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ww-capacity-value{font-size:11px;font-weight:650;white-space:nowrap;max-width:100%;flex:none;font-variant-numeric:tabular-nums}
+.ww-capacity-free{color:var(--green,#245c43)}
+.ww-capacity-low{color:#946012}
+.ww-capacity-over{color:#a83b35}
+.ww-capacity-unknown{color:var(--ink-faint)}
+.ww-capacity-skeleton{display:inline-block;width:43px;height:10px}
+.ww-time-estimated{min-width:0;white-space:nowrap}
+.ww-time-estimated .ww-time-progress{min-width:0}
+.ww-time-estimated .ww-capacity-busy{flex:none}
+
+@media (max-width:1000px){
+  .ww-time-recorded-main strong{font-size:14px}
+  .ww-capacity-value{font-size:10px}
+}

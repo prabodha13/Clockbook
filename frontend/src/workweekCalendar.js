@@ -150,3 +150,39 @@ export function actualStartLabel(task,day,zone){
     return 'Started '+dateText+parts.hour+':'+parts.minute;
   }catch{return '';}
 }
+
+// The server supplies the arithmetic; rendering never guesses free hours.
+export function planningCapacityLabel(row,status) {
+  const reasons={
+    'disconnected':'Connect Google Calendar to check available planning time.',
+    'own-only':'Availability is private to the signed-in employee’s My work calendar.',
+    'error':'Availability could not be refreshed; no free hours are assumed.',
+    'past':'Past day — no remaining planning time.',
+    'leave_unavailable':'Approved leave and holidays could not be verified.',
+    'leave_unverified':'Partial leave timing is unknown; remaining availability cannot be verified.',
+    'schedule_unverified':'Individual working hours are not configured; a weekly capacity alone cannot identify available time.',
+  };
+  if(status==='loading')return {label:'',busyLabel:'',loading:true,tone:'unknown',title:'Checking available planning time'};
+  if(!['ready','refreshing'].includes(status)||!row||!['ready','estimate'].includes(row.status)){
+    return {label:'— free',busyLabel:'— busy',tone:'unknown',title:reasons[!['ready','refreshing'].includes(status)?status:row?.status]||'Availability unavailable.'};
+  }
+  const estimated=row.status==='estimate'||row.unestimated_tasks>0;
+  const suffix=estimated?'*':'';
+  const time=estimateLabel(row.available_minutes);
+  const over=row.overplanned_minutes>0;
+  const label=(over?estimateLabel(row.overplanned_minutes)+' over':time+' free')+suffix;
+  const title=[
+    'Available for additional planning: '+time,
+    status==='refreshing'?'Refreshing availability; last successful calculation shown.':'',
+    'Net working time: '+estimateLabel(row.work_minutes),
+    'Elapsed working time: '+estimateLabel(row.elapsed_minutes),
+    'Calendar busy within working time: '+estimateLabel(row.busy_minutes),
+    'Remaining calendar busy time: '+estimateLabel(row.remaining_busy_minutes),
+    'Outstanding estimated work: '+estimateLabel(row.remaining_planned_minutes),
+    over?'Overplanned by '+estimateLabel(row.overplanned_minutes):'',
+    row.status==='estimate'?'* Leave and public holidays have not been verified (Calamari not connected).':'',
+    row.unestimated_tasks?'* '+row.unestimated_tasks+' unestimated task(s) are not deducted.':'',
+    'Based on the local 09:00–18:00 working day (12:15–13:15 lunch); excludes elapsed time today.',
+  ].filter(Boolean).join(' · ');
+  return {label,busyLabel:estimateLabel(row.busy_minutes)+' busy',tone:over?'over':row.available_minutes<=30?'low':'free',title};
+}

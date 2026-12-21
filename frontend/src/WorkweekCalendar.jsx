@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Lock,Plus,GripVertical,Bell,CalendarDays,CalendarClock,AlertCircle,ChevronUp,ChevronDown} from 'lucide-react';
-import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,meetingConflict,actualStartLabel,plannedRangeLabel,dragSchedulePreview,unscheduledPreview,readUnscheduledCollapsed,saveUnscheduledCollapsed} from './workweekCalendar.js';
+import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,planningCapacityLabel,meetingConflict,actualStartLabel,plannedRangeLabel,dragSchedulePreview,unscheduledPreview,readUnscheduledCollapsed,saveUnscheduledCollapsed} from './workweekCalendar.js';
 import {createDragScroller,dayFromTarget} from './mcpDragScroll.js';
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import {isActivePlannedTask} from './workweekDates.js';
@@ -9,7 +9,7 @@ const labelDate=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZ
 
 // The calendar uses the same queued tasks, scope, drag selection, audit and
 // move endpoint as the original board. No parallel task records or timers.
-export default function WorkweekCalendar({preferenceScope="",days,columns,queuedTasks=[],dragFromAvailable=()=>false,canDropSlot=()=>true,today,busy,groupingReady,initialLoading=false,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
+export default function WorkweekCalendar({preferenceScope="",days,columns,queuedTasks=[],dragFromAvailable=()=>false,canDropSlot=()=>true,today,busy,groupingReady,initialLoading=false,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",planningCapacity=null,capacityStatus="disconnected",localMinute=null}){
   const calendar=useRef(null),scroller=useRef(null),resizeCleanup=useRef(null),viewAnchor=useRef(null);
   const [target,setTarget]=useState(''),[editor,setEditor]=useState(null),[resize,setResize]=useState(null);
   // Start collapsed unless this signed-in viewer explicitly chose otherwise.
@@ -229,11 +229,12 @@ export default function WorkweekCalendar({preferenceScope="",days,columns,queued
       <div className="ww-time-head ww-time-axis-head">Time</div>
       {days.map(day=>{
         const totals=dailySummary?.[day],recorded=totals?.recorded_seconds,planned=totals?.estimated_minutes;
+        const capacity=planningCapacityLabel(planningCapacity?.[day],capacityStatus);
         const status=summaryError?'Recorded hours may be out of date':summaryLoading?'Loading recorded hours':'Recorded time attributed to the employee’s local work date';
         return <div key={'h'+day} className={'ww-time-head '+(day===ownToday?'ww-time-today':'')} title={status}>
           <div className="ww-time-day-title"><strong>{labelDate(day,{weekday:'long'})}</strong><small>{labelDate(day,{day:'numeric',month:'short'})}{day===today?' · Today':''}</small></div>
-          <div className="ww-time-recorded">{(summaryLoading||initialLoading)?<span className="cb-skeleton-bar ww-time-summary-skeleton"/>:<strong>{recordedLabel(recorded)}</strong>}<small>recorded{summaryError?(dailySummary?' · stale':' · unavailable'):''}</small></div>
-          <div className="ww-time-estimated"><small>{initialLoading?<span className="cb-skeleton-bar ww-loading-estimate"/>:Number.isFinite(planned)?estimateLabel(planned)+' planned':'— planned'}</small><div className="ww-time-progress" aria-label={planned>0?'Recorded versus planned estimate':'No scheduled estimate'}><span style={{width:planned>0&&Number.isFinite(recorded)?Math.min(100,recorded/(planned*60)*100)+'%':'0%'}}/></div></div>
+          <div className="ww-time-recorded"><span className="ww-time-recorded-main">{(summaryLoading||initialLoading)?<span className="cb-skeleton-bar ww-time-summary-skeleton"/>:<strong>{recordedLabel(recorded)}</strong>}<small>recorded{summaryError?(dailySummary?' · stale':' · unavailable'):''}</small></span><span className={'ww-capacity-value ww-capacity-'+capacity.tone} title={capacity.title} aria-label={capacity.title}>{capacity.loading?<span className="cb-skeleton-bar ww-capacity-skeleton" aria-label="Checking available time"/>:capacity.label}</span></div>
+          <div className="ww-time-estimated"><small>{initialLoading?<span className="cb-skeleton-bar ww-loading-estimate"/>:Number.isFinite(planned)?estimateLabel(planned)+' planned':'— planned'}</small><div className="ww-time-progress" aria-label={planned>0?'Recorded versus planned estimate':'No scheduled estimate'}><span style={{width:planned>0&&Number.isFinite(recorded)?Math.min(100,recorded/(planned*60)*100)+'%':'0%'}}/></div><small className="ww-capacity-busy" title={capacity.title}>{capacity.busyLabel}</small></div>
         </div>;
       })}
       <div className={'ww-time-no-label'+(untimedCollapsed?' ww-no-time-collapsed':'')}>
