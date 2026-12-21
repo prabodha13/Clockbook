@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Lightbulb, ChevronDown, ChevronUp, X, Sun } from "lucide-react";
-import { api } from "./api.js";
+import { Lightbulb, ChevronDown, ChevronUp, X, Sun, Megaphone } from "lucide-react";
+import { api, getToken } from "./api.js";
+import {holidayDateLabel,holidayRelativeLabel} from "./holidayAnnouncements.js";
 import "./dashboardEnhancements.css";
 
 export function userLocalClock(now, zone) {
@@ -16,6 +17,45 @@ export function userLocalClock(now, zone) {
 export function greetingForHour(hour) { return hour >= 5 && hour < 12 ? "Good morning" : hour >= 12 && hour < 17 ? "Good afternoon" : "Good evening"; }
 function hash(text) { let value = 2166136261; for (let i = 0; i < text.length; i++) value = Math.imul(value ^ text.charCodeAt(i), 16777619); return value >>> 0; }
 function keyFor(user, day, suffix) { return `clockbook:${user.tenant_id || "tenant"}:${user.id}:${day}:${suffix}`; }
+
+// Derived from the signed-in employee's calendar, not the dashboard's staff filter.
+export function HolidayAnnouncement({scope, dayKey}){
+  const [snapshot,setSnapshot]=useState(null),[expanded,setExpanded]=useState(false);
+  const key=scope+":"+dayKey;
+  useEffect(()=>{
+    let live=true,pending=false;
+    const token=getToken();
+    function load(){
+      if(pending||!live||!token||token!==getToken())return;
+      pending=true;
+      api.getHolidayAnnouncements().then(result=>{
+        if(live&&token===getToken())setSnapshot({key,...result});
+      }).catch(()=>{if(live&&token===getToken())setSnapshot(null);}).finally(()=>{pending=false;});
+    }
+    setExpanded(false);
+    load();
+    const timer=setInterval(load,5*60*1000);
+    function visible(){if(document.visibilityState==="visible")load();}
+    document.addEventListener("visibilitychange",visible);
+    return()=>{live=false;clearInterval(timer);document.removeEventListener("visibilitychange",visible);};
+  },[key]);
+  // The server's local date is authoritative. The scope/day key prevents old
+  // workspace responses flashing after sign-in, switching or midnight.
+  const holidays=snapshot?.key===key&&Array.isArray(snapshot.holidays)?snapshot.holidays:[];
+  if(!holidays.length)return null;
+  const today=snapshot.today;
+  return <aside className="cb-holiday-announcement" aria-label="Upcoming public holidays" role="status">
+    <div className="cb-holiday-icon"><Megaphone size={18} aria-hidden="true"/></div>
+    <div className="cb-holiday-body">
+      <strong className="cb-holiday-title">{holidays[0].date===today?(holidays.length===1?"Public holiday today":"Public holidays"):(holidays.length===1?"Upcoming public holiday":"Upcoming public holidays")}</strong>
+      <div className="cb-holiday-items">{(expanded?holidays:holidays.slice(0,2)).map(h=><div className="cb-holiday-item" key={h.date+":"+h.name+":"+h.duration}>
+        <span><strong>{h.name}</strong> · {holidayDateLabel(h.date,{weekday:true})} · {({full:"Full day",am:"First half",pm:"Second half"})[h.duration]}</span>
+        <span className="cb-holiday-relative">{holidayRelativeLabel(h.date,today,h.working_days_until)}</span>
+      </div>)}</div>
+      {holidays.length>2&&<button type="button" className="cb-holiday-more" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"Show less":"Show "+(holidays.length-2)+" more"}</button>}
+    </div>
+  </aside>;
+}
 
 export function PerspectiveCard({ user, clock }) {
   const [perspectives, setPerspectives] = useState([]);

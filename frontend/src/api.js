@@ -68,6 +68,7 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
+  getHolidayAnnouncements: () => request("/me/holiday-announcements", {cache:"no-store"}, 30000),
   getWorkSchedules: demo => request("/work-schedules?demo_admin="+Boolean(demo), {cache:"no-store"}),
   getCalamariHolidays: (member,year,demo,refresh) => request("/work-schedules/calamari-holidays?"+new URLSearchParams({member_id:member,year,demo_admin:Boolean(demo),refresh:Boolean(refresh)}), {cache:"no-store"}),
   saveWorkSchedules: (payload,demo) => request("/work-schedules?demo_admin="+Boolean(demo), {method:"POST",body:JSON.stringify(payload)}),

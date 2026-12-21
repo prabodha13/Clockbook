@@ -33,7 +33,7 @@ import QuickSwitchSetup, { useQuickSwitch } from "./QuickSwitch.jsx";
 import { quickSwitchRows, quickSwitchEligible, isWindowsQuickSwitchPlatform } from "./quickSwitch.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
-import { userLocalClock, greetingForHour, PerspectiveCard, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
+import { userLocalClock, greetingForHour, PerspectiveCard, HolidayAnnouncement, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
 import { SEASONS, SeasonalLogoHat, SnowfallPreview, SeasonalExperience, SeasonalCelebration, SeasonalSettings } from "./SeasonalCelebrations.jsx";
 
 const CLOCKBOOK_SPELLCHECK_WORDS = new Set([
@@ -2362,6 +2362,7 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
       </div>}
 
       {!focusTasks && <PerspectiveCard user={currentUser} clock={localClock}/>}
+      <HolidayAnnouncement scope={pageScope+":"+currentUser.id} dayKey={localClock.dayKey}/>
       <SeasonalExperience user={currentUser} workspaceId={workspaceId} logo={workspaceLogo} now={now} birthdayIsOpen={birthday.birthdayOpen}/>
       {birthday.birthdayOpen && <BirthdayCelebration firstName={firstName} onClose={birthday.dismissBirthday} workspaceLogo={workspaceLogo} wish={birthday.wish}/>}
       {canUseTeamView && viewFilter === "team" && (
