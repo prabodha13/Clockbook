@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {holidayDateLabel,holidayRelativeLabel,nextHolidayDate} from "../src/holidayAnnouncements.js";
+assert.equal(holidayDateLabel("2026-12-25"),"25 Dec 2026");
+assert.equal(holidayRelativeLabel("2026-12-28","2026-12-25",1),"1 working day away");
+assert.equal(holidayRelativeLabel("2026-12-28","2026-12-27",0),"Tomorrow");
+assert.equal(holidayRelativeLabel("2026-12-28","2026-12-28",0),"Today");
+assert.equal(nextHolidayDate(["2026-12-20","2026-12-29","2026-12-25"],"2026-12-21"),"2026-12-25");
+const app=readFileSync(new URL("../src/App.jsx",import.meta.url),"utf8");
+const card=readFileSync(new URL("../src/DashboardEnhancements.jsx",import.meta.url),"utf8");
+const settings=readFileSync(new URL("../src/WorkScheduleSettings.jsx",import.meta.url),"utf8");
+assert.match(app,/<PerspectiveCard[^\n]+\n\s*<HolidayAnnouncement/);
+assert.match(card,/if\(!holidays.length\)return null/);
+assert.match(card,/token===getToken\(\)/);
+assert.match(card,/expanded\?holidays:holidays.slice\(0,2\)/);
+assert.match(settings,/action:"holiday_reminder"/);
+assert.match(settings,/ws-upcoming-row/);
+console.log("PASS: holiday dates, relative labels, next holiday, scoped nonblocking Dashboard placement, configurable reminder and multi-day display");
