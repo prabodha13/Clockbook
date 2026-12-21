@@ -190,6 +190,13 @@ def schedule_usage(config, ident, today, live_members=None):
     return "historical" if referenced else "unused"
 
 
+def calendar_is_referenced(config, ident):
+    """All schedule revisions, including archived schedules, retain their calendar."""
+    return any(revision.get("calendar_id") == ident
+               for schedule in config["schedules"].values()
+               for revision in schedule["revisions"])
+
+
 def mutate_catalogue(config, action, payload, today, live_members=None):
     """Only called after workspace-wide management authorization."""
     if action == "schedule":
@@ -252,6 +259,13 @@ def mutate_catalogue(config, action, payload, today, live_members=None):
         if any(c["name"].casefold()==label.casefold() for k,c in config["calendars"].items() if k!=ident):
             raise ValueError("Calendar name already exists")
         config["calendars"][ident] = {"name":label,"entries":existing["entries"] if existing else {}}
+    elif action == "delete_calendar":
+        ident = payload["id"]
+        if ident not in config["calendars"]:
+            raise ValueError("Holiday calendar not found")
+        if calendar_is_referenced(config, ident):
+            raise ValueError("This calendar is referenced by a current, future or historical work schedule and cannot be deleted")
+        del config["calendars"][ident]
     elif action == "holidays":
         calendar = config["calendars"].get(payload["id"])
         if calendar is None:

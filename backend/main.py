@@ -5984,6 +5984,7 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
                 schedule_usage[ident] = work_schedules.schedule_usage(config, ident, schedule_day, live_members)
     return {"version": row.version if row else 0, "can_edit_catalogue": edit_catalogue,
             "schedule_usage": schedule_usage, "schedule_today": schedule_today,
+            "calendar_usage": {ident: work_schedules.calendar_is_referenced(config, ident) for ident in config["calendars"]} if edit_catalogue else {},
             "calamari_connected": _calamari_connected_for_workspace(db),
             "today": datetime.now(_member_zone(current_member)).date().isoformat(),
             "schedules": config["schedules"], "calendars": config["calendars"],
