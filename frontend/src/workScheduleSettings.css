@@ -128,3 +128,30 @@
   .ws-editor-body,.ws-editor-details{margin-left:0;margin-right:0;padding:0 10px}
   .ws-editor-footer{padding:10px}
 }
+
+/* Payment controls are independent from break eligibility for planning. */
+.ws-day-head,.ws-day{grid-template-columns:minmax(108px,.75fr) minmax(152px,1fr) minmax(300px,2fr) minmax(88px,.55fr)}
+.ws-break-type.cb-input{height:34px;width:82px;flex:none;box-sizing:border-box;font-size:12px;padding:5px 4px}
+.ws-paid-total{border-top:1px solid var(--line);padding-top:7px;color:var(--green)}
+.ws-paid-total span{color:var(--green);font-weight:600}
+.ws-archive-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft)}
+.ws-archive-toggle input{accent-color:var(--green)}
+.ws-schedule-card.is-archived{background:var(--paper)}
+.ws-archived-label{display:inline-block;margin-left:6px;padding:2px 5px;border:1px solid var(--line-strong);border-radius:4px;font-size:10px;font-weight:500;color:var(--ink-soft)}
+.ws-usage-hint{font-size:11px;color:var(--ink-faint);line-height:1.35}
+@container ws-editor (max-width:1120px){
+  .ws-editor-body{grid-template-columns:minmax(0,1fr)}
+}
+@container ws-editor (max-width:820px){
+  .ws-day-head,.ws-day{grid-template-columns:minmax(100px,.8fr) minmax(150px,1fr) minmax(275px,2fr) minmax(75px,.5fr);gap:8px}
+}
+@container ws-editor (max-width:750px){
+  .ws-day-head{display:none}
+  .ws-day{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px 16px;padding:12px}
+  .ws-day-label{grid-column:1}.ws-day-capacity{grid-column:2;grid-row:1;justify-self:end}
+  .ws-day-times,.ws-breaks{grid-column:1 / -1;display:grid;gap:4px}
+  .ws-mobile-field{display:block;font-size:11px;color:var(--ink-faint)}
+  .ws-day-capacity .ws-mobile-field{display:none}
+  .ws-day-off .ws-off-label{grid-column:1 / -1}.ws-off-break{display:none}
+  .ws-break-pair{flex-wrap:wrap}
+}
