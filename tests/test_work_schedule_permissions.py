@@ -1,0 +1,77 @@
+"""DB-backed authorization and Calamari integration checks (run in CI)."""
+from datetime import datetime, timedelta
+import pytest
+from fastapi import HTTPException
+import database, main, models
+from test_additional_admin_permissions import _tenant, _member
+
+
+def test_work_schedule_tenant_pod_demo_scope():
+    with database.SessionLocal() as db:
+        tenant=_tenant(db,"work-schedule-scope")
+        p1,p2=models.Pod(name="A"),models.Pod(name="B")
+        db.add_all([p1,p2]);db.commit()
+        owner=_member(db,tenant.id,"ws-owner@example.com","super_admin",p1.id)
+        other_owner=_member(db,tenant.id,"ws-other-owner@example.com","super_admin",p2.id)
+        admin=_member(db,tenant.id,"ws-admin@example.com","admin",p1.id)
+        staff=_member(db,tenant.id,"ws-staff@example.com","member",p1.id)
+        outsider=_member(db,tenant.id,"ws-outside@example.com","member",p2.id)
+        foreign_tenant=_tenant(db,"work-schedule-foreign")
+        foreign=_member(db,foreign_tenant.id,"ws-foreign@example.com")
+        db.info["tenant_id"]=tenant.id
+        db.info["actor_member_id"]=owner.id
+        with pytest.raises(HTTPException) as error:
+            main.get_work_schedules(current_member=admin,db=db)
+        assert error.value.status_code==403
+        admin.additional_permissions=[main.PERMISSION_MANAGE_WORK_SCHEDULES]
+        db.commit()
+        initial=main.get_work_schedules(current_member=owner,db=db)
+        today=initial["today"]
+        state=main.save_work_schedules({"action":"calendar","name":"Office","version":initial["version"]},current_member=owner,db=db)
+        cal=next(iter(state["calendars"]))
+        days=[{"start":540,"end":1080,"breaks":[[735,795]]}]*5+[None,None]
+        state=main.save_work_schedules({"action":"schedule","name":"Standard","timezone":str(main._member_zone(staff)),"from":today,"days":days,"calendar_id":cal,"version":state["version"]},current_member=owner,db=db)
+        sid=next(iter(state["schedules"]))
+        scoped=main.get_work_schedules(current_member=admin,db=db)
+        assert {m["id"] for m in scoped["members"]}=={admin.id,staff.id}
+        assert not scoped["can_edit_catalogue"]
+        demo=main.get_work_schedules(current_member=owner,db=db,demo_admin=True)
+        assert {m["id"] for m in demo["members"]}=={owner.id,admin.id,staff.id}
+        assert other_owner.id not in {m["id"] for m in demo["members"]}
+        for target in (outsider,foreign,other_owner):
+            with pytest.raises(HTTPException) as error:
+                main.save_work_schedules({"action":"assign","member_id":target.id,"schedule_id":sid,"from":today,"version":state["version"]},current_member=admin,db=db)
+            assert error.value.status_code==403
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules({"action":"calendar","name":"Denied","version":state["version"]},current_member=admin,db=db)
+        assert error.value.status_code==403
+        changed=main.save_work_schedules({"action":"assign","member_id":staff.id,"schedule_id":sid,"from":today,"version":state["version"]},current_member=admin,db=db)
+        assert next(m for m in changed["members"] if m["id"]==staff.id)["assignments"][0]["schedule_id"]==sid
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules({"action":"assign","member_id":staff.id,"schedule_id":None,"from":today,"version":state["version"]},current_member=admin,db=db)
+        assert error.value.status_code==409
+        with pytest.raises(HTTPException):
+            main.get_work_schedules(current_member=staff,db=db)
+
+
+def test_manual_holiday_calendar_does_not_add_calamari_holidays(monkeypatch):
+    import work_schedules as ws
+    from types import SimpleNamespace
+    from datetime import date
+    day=date(2027,1,4)
+    config=ws.empty()
+    ws.mutate_catalogue(config,"calendar",{"name":"Office"},day)
+    cal=next(iter(config["calendars"]))
+    days=[{"start":540,"end":780,"breaks":[]}]*7
+    ws.mutate_catalogue(config,"schedule",{"name":"Part time","timezone":"UTC","from":day.isoformat(),"days":days,"calendar_id":cal},day)
+    member=SimpleNamespace(id="self",email="self@example.com",timezone_name="UTC",weekly_capacity_hours=40,capacity_effective_from=None)
+    ws.assign(config,member,{"schedule_id":next(iter(config["schedules"])),"from":day.isoformat()},day)
+    calls=[]
+    monkeypatch.setattr(main,"_calamari_credentials",lambda db:("tenant","fake"))
+    def post(tenant,key,path,payload):
+        calls.append(path)
+        return [{"employeeEmail":member.email,"status":"APPROVED","absenceCategory":"TIMEOFF","from":day.isoformat(),"to":day.isoformat(),"entitlementAmountUnit":"DAYS","entitlementAmount":0.5}]
+    monkeypatch.setattr(main,"_calamari_post",post)
+    result,meta=main._calamari_daily_adjustments(None,[member],day,day,schedule_config=config)
+    assert result[member.id][day.isoformat()]==7200
+    assert calls==["leave/request/v1/find-advanced"]

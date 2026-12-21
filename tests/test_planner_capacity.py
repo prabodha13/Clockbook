@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'backend'))
 import planner_capacity as cap
+import work_schedules as ws
 import activity_trends as trends
 
 class Error(Exception):
@@ -77,7 +78,8 @@ class EndpointTests(unittest.TestCase):
         self.db=MagicMock()
         self.member=NS(tenant_id='tenant',id='self',google_refresh_token='connected',weekly_capacity_hours=40,role='member',pod_id=None,timezone_name='UTC',email='self@example.org')
         self.leave=Mock(return_value=({}, {}, 'ready'))
-        self.env=dict(date=date,datetime=FixedDateTime,timedelta=timedelta,timezone=timezone,HTTPException=Error,models=NS(TaskInstance=MagicMock()),planner_capacity=cap,trends=trends,_member_zone=lambda _:ZoneInfo('UTC'),_planner_capacity_leave=self.leave,parse_utc_naive=lambda v:datetime.fromisoformat(v.replace('Z','+00:00')).replace(tzinfo=None),_local_workday_utc_bounds=lambda d,m:(datetime.combine(d,datetime.min.time()),datetime.combine(d+timedelta(days=1),datetime.min.time())))
+        self.config=ws.empty()
+        self.env=dict(work_schedules=ws,_work_schedule_config=lambda *_:(None,self.config),date=date,datetime=FixedDateTime,timedelta=timedelta,timezone=timezone,HTTPException=Error,models=NS(TaskInstance=MagicMock()),planner_capacity=cap,trends=trends,_member_zone=lambda _:ZoneInfo('UTC'),_planner_capacity_leave=self.leave,parse_utc_naive=lambda v:datetime.fromisoformat(v.replace('Z','+00:00')).replace(tzinfo=None),_local_workday_utc_bounds=lambda d,m:(datetime.combine(d,datetime.min.time()),datetime.combine(d+timedelta(days=1),datetime.min.time())))
         column=self.env['models'].TaskInstance.execution_date
         column.__ge__.return_value='week_start'
         column.__le__.return_value='week_end'
@@ -99,7 +101,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(day['untracked_busy_minutes'],60)
         self.assertEqual(day['schedulable_minutes'],240)
         self.assertEqual(day['unestimated_tasks'],1)
-        self.leave.assert_called_once_with(self.db,self.member,WEEK,WEEK+timedelta(days=6))
+        self.leave.assert_called_once_with(self.db,self.member,WEEK,WEEK+timedelta(days=6),None)
     def test_submitted_and_unplanned_recorded_time_counts(self):
         self.rows.return_value=[
             (None,None,[{'start':'2026-12-21T09:00:00Z','end':'2026-12-21T10:00:00Z'}],'submitted'),
@@ -163,6 +165,49 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(day['uncertainty'],'schedule_unverified')
         self.assertEqual(day['available_minutes'],240)
         self.assertIsNone(day['schedulable_minutes'])
+    def configure(self, days, holiday=None):
+        ws.mutate_catalogue(self.config, "calendar", {"name":"Office"}, WEEK)
+        calendar_id=next(iter(self.config["calendars"]))
+        if holiday:
+            ws.mutate_catalogue(self.config,"holidays",{"id":calendar_id,"entries":[holiday]},WEEK)
+        ws.mutate_catalogue(self.config,"schedule",{"name":"Standard","timezone":"UTC","from":WEEK.isoformat(),"days":days,"calendar_id":calendar_id},WEEK)
+        ws.assign(self.config,self.member,{"from":WEEK.isoformat(),"schedule_id":next(iter(self.config["schedules"]))},WEEK)
+
+    def test_configured_lunch_part_time_and_weekend(self):
+        hours={"start":540,"end":1080,"breaks":[[735,795]]}
+        self.configure([hours,{"start":540,"end":780,"breaks":[]},None,None,None,hours,None])
+        self.payload["busy"][WEEK.isoformat()]=[[735,795],[900,960]]
+        result=self.get(self.payload,self.member,self.db)["days"]
+        self.assertEqual(result[WEEK.isoformat()]["available_minutes"],420)
+        self.assertEqual(result[WEEK.isoformat()]["busy_minutes"],60)
+        self.assertEqual(result["2026-12-22"]["available_minutes"],240)
+        self.assertEqual(result["2026-12-26"]["scheduled_minutes"],480)
+        self.assertEqual(result["2026-12-23"]["available_minutes"],0)
+
+    def test_holiday_and_approved_leave_overlap(self):
+        day="2026-12-22"
+        self.configure([{"start":540,"end":1080,"breaks":[[720,780]]}]*5+[None]*2,
+                       {"date":day,"name":"Holiday","duration":"am"})
+        self.leave.return_value=({day:14400},{day:[(datetime(2026,12,22,9),datetime(2026,12,22,14))]},"ready")
+        row=self.get(self.payload,self.member,self.db)["days"][day]
+        self.assertEqual(row["holiday_minutes"],240)
+        self.assertEqual(row["leave_minutes"],0)
+        self.assertEqual(row["available_minutes"],240)
+
+    def test_full_holiday_without_google_or_calamari(self):
+        day="2026-12-22"
+        self.configure([{"start":540,"end":1080,"breaks":[[735,795]]}]*5+[None]*2,
+                       {"date":day,"name":"Holiday","duration":"full"})
+        self.leave.return_value=({},{}, "disconnected")
+        self.member.google_refresh_token=None
+        self.payload["calendar_verified"]=False
+        data=self.get(self.payload,self.member,self.db)["days"]
+        self.assertEqual(data[day]["available_minutes"],0)
+        self.assertEqual(data[day]["status"],"ready")
+        self.assertEqual(data[day]["holiday_name"],"Holiday")
+        self.assertTrue(data[WEEK.isoformat()]["calendar_unverified"])
+        self.assertIsNone(data[WEEK.isoformat()]["schedulable_minutes"])
+
     def test_invalid_snapshot_disconnected_and_scope(self):
         # No owner ID is accepted or used; the query selects authenticated member.
         self.payload['owner_id']='another'
