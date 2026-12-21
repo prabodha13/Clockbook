@@ -5939,7 +5939,7 @@ function SettingsView({
       {canManageRecoveryNotifications && activeWorkspaceId && (
         <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
           <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">Recovery notifications</div></div></div>
-          <div style={SETTINGS_BODY_STYLE}><RecoveryNotificationSettings key={`recovery-notifications:${activeWorkspaceId}:${viewMode}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"}/></div>
+          <div style={SETTINGS_BODY_STYLE}><RecoveryNotificationSettings key={`recovery-notifications:${activeWorkspaceId}:${viewMode}`}/></div>
         </div>
       )}
 
