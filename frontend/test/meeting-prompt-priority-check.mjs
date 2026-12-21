@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {meetingPromptBlocked,meetingReminderExpired} from '../src/meetingPromptPriority.js';
+import {meetingPromptBlocked,meetingReminderExpired,meetingTimeLabel,reserveMeetingTab,finishMeetingJoin,closeMeetingTab} from '../src/meetingPromptPriority.js';
 
 const ready={away:null,recoveryAlert:null,recoveryDialog:false,recoveryGap:null,newTask:false,locked:false,resumeCount:null,timerPending:null,completion:null};
 assert.equal(meetingPromptBlocked(ready),false);
@@ -35,4 +35,14 @@ assert.match(app,/\{idleNoTrackAlert && !sleepAlert && noTrackSnoozeUntil <= Dat
 assert.match(app,/if \(taskToResume\) setTimeout\(\(\) => requestStart\(taskToResume\), 0\);/);
 assert.match(app,/const nextMeetingAlert[\s\S]{0,450}writeSessionJson\(PENDING_MEETING_STORAGE_KEY, nextMeetingAlert\);\s*setMeetingAlert\(nextMeetingAlert\);/);
 assert.match(app,/api\.relayNotification\(alertText\)/);
+assert.equal(meetingTimeLabel({startsAt:'2026-12-21T09:00:00Z',endsAt:'2026-12-21T10:00:00Z'},'Asia/Colombo'),'14:30–15:30');
+assert.equal(meetingTimeLabel({},'Asia/Colombo'),'');
+for (const href of ['javascript:alert(1)','http://meet.google.com/abc','https://meet.google.com.evil.test/abc','https://evil.test@meet.google.com/abc']) {
+  assert.equal(reserveMeetingTab(href,{open(){throw Error('must never open');}}),null);
+  assert.equal(finishMeetingJoin(null,href),false);
+}
+assert.match(meetingStart,/await startTask\(created.id, null\) !== true/);
+assert.match(app,/meetUrl: googleMeetHref\(meeting.meet_url\)/);
+assert.match(app,/joinHref=\{meetingTrackPrompt.meetUrl\}/);
+console.log('PASS: meeting times, validated Google Meet URLs and confirmed timer start');
 console.log('PASS: meeting notice and picker yield to Away, recovery and resume; pending reminder preserved, stale expiry, live running task and normal delivery');
