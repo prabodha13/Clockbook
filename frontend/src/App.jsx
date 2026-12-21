@@ -1,8 +1,9 @@
 import GoogleCalendarPage from "./GoogleCalendarPage.jsx";
+import {googleMeetHref} from "./calendarView.js";
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import PlannerReminder from './PlannerReminder.jsx';
 import RecoveryNotificationSettings from "./RecoveryNotificationSettings.jsx";
-import {meetingPromptBlocked,meetingReminderExpired} from "./meetingPromptPriority.js";
+import {meetingPromptBlocked,meetingReminderExpired,reserveMeetingTab,closeMeetingTab,finishMeetingJoin,meetingTimeLabel} from "./meetingPromptPriority.js";
 import {validRecoveryRepeat,recoveryRepeatDelivery,recoveryNotificationOptions,canRepeatRecoveryNotification} from "./recoveryNotifications.js";
 import {clockLabel,parseClock,durationFromParts,meetingConflict,MEETING_CONFLICT_MESSAGE} from './workweekCalendar.js';
 import Workweek,{PlannerLoadingSkeleton} from "./Workweek.jsx";
@@ -12237,24 +12238,53 @@ function ForgottenTimeRecoveryModal({
   );
 }
 
-function MeetingClientPickerModal({ meetingSummary, clients, onClose, onConfirm }) {
+function MeetingClientPickerModal({ meetingSummary, clients, joinHref = null, onClose, onConfirm }) {
   const [meetingKind, setMeetingKind] = useState("client");
   const [clientId, setClientId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [joinFallback, setJoinFallback] = useState(false);
+  const safeJoinHref = googleMeetHref(joinHref);
+  async function confirmMeeting() {
+    if (busy || joinFallback) return;
+    setBusy(true);
+    const tab = safeJoinHref ? reserveMeetingTab(safeJoinHref) : null;
+    try {
+      const started = await onConfirm({ clientId: meetingKind === "client" ? (clientId || null) : null, internal: meetingKind === "internal" });
+      if (started !== true) { closeMeetingTab(tab); setBusy(false); return; }
+      if (safeJoinHref && !finishMeetingJoin(tab, safeJoinHref)) {
+        setJoinFallback(true);
+        setBusy(false);
+        return;
+      }
+      onClose();
+    } catch (_) {
+      closeMeetingTab(tab);
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="cb-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="cb-overlay" onMouseDown={(e) => { if (!busy && e.target === e.currentTarget) onClose(); }}>
       <div className="cb-modal">
         <div className="cb-modal-head">
           <div className="cb-modal-title">Track "{meetingSummary}"</div>
-          <button className="cb-icon-btn" onClick={onClose}><X size={16} /></button>
+          <button className="cb-icon-btn" disabled={busy} onClick={onClose}><X size={16} /></button>
         </div>
+        {joinFallback ? <>
+          <div className="cb-modal-body" role="status">
+            Your meeting timer has started. The meeting tab could not be opened automatically.
+          </div>
+          <div className="cb-modal-foot">
+            <button className="cb-btn cb-btn-ghost" onClick={onClose}>Close</button>
+            <a className="cb-btn cb-btn-primary" href={safeJoinHref} target="_blank" rel="noopener noreferrer">Open Google Meet</a>
+          </div>
+        </> : <>
         <div className="cb-modal-body">
           <div className="cb-field">
             <label className="cb-label">Meeting type</label>
             <div className="cb-tabs" style={{ width: "fit-content" }}>
-              <button type="button" className={`cb-tab ${meetingKind === "client" ? "active" : ""}`} onClick={() => setMeetingKind("client")}>Client meeting</button>
-              <button type="button" className={`cb-tab ${meetingKind === "internal" ? "active" : ""}`} onClick={() => { setMeetingKind("internal"); setClientId(""); }}>Internal meeting</button>
+              <button type="button" disabled={busy} className={`cb-tab ${meetingKind === "client" ? "active" : ""}`} onClick={() => setMeetingKind("client")}>Client meeting</button>
+              <button type="button" disabled={busy} className={`cb-tab ${meetingKind === "internal" ? "active" : ""}`} onClick={() => { setMeetingKind("internal"); setClientId(""); }}>Internal meeting</button>
             </div>
           </div>
           {meetingKind === "client" ? (
@@ -12278,51 +12308,56 @@ function MeetingClientPickerModal({ meetingSummary, clients, onClose, onConfirm 
           )}
         </div>
         <div className="cb-modal-foot">
-          <button className="cb-btn cb-btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="cb-btn cb-btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>
           <button
             className="cb-btn cb-btn-primary" disabled={busy}
-            onClick={async () => { setBusy(true); try { await onConfirm({ clientId: meetingKind === "client" ? (clientId || null) : null, internal: meetingKind === "internal" }); } catch (_) { setBusy(false); } }}
+            onClick={confirmMeeting}
           >
-            Start tracking
+            {busy ? "Starting..." : safeJoinHref ? "Track & join meeting" : "Start tracking"}
           </button>
         </div>
+        </>}
       </div>
     </div>
   );
 }
 
-function MeetingAlertModal({ alert, onDismiss, onPause, onTrackMeeting }) {
+function MeetingAlertModal({ alert, timezone, onDismiss, onPause, onTrackMeeting }) {
   const [busy, setBusy] = useState(false);
   const hasRunningTask = !!alert?.task;
   const isUpcoming = Date.parse(alert?.startsAt || "") > Date.now();
+  const timeLabel = meetingTimeLabel(alert, timezone);
+  const joinHref = googleMeetHref(alert?.meetUrl);
   return (
     <div className="cb-overlay">
       <div className="cb-modal">
         <div className="cb-modal-head">
           <div className="cb-modal-title">You have a meeting starting</div>
         </div>
-        <div className="cb-modal-body">
-          <div style={{ lineHeight: 1.5 }}>
-            <strong>{alert.summary}</strong> {isUpcoming ? "is scheduled to start shortly." : "looks like it's happening right now on your calendar."} {hasRunningTask ? (
-              <>
-                Want to pause the timer for <strong>{alert.task.client_name}: {alert.task.name}</strong> while you're in it,
-                or track the meeting itself instead?
-              </>
-            ) : (
-              <>Would you like ClockBook to start tracking the meeting?</>
-            )}
+        <div className="cb-modal-body cb-meeting-reminder-body">
+          <strong className="cb-meeting-reminder-name">{alert.summary}</strong>
+          <div className="cb-meeting-reminder-timing">
+            {timeLabel && <span><Clock size={14}/> {timeLabel}</span>}
+            <span className="cb-meeting-reminder-status">{isUpcoming ? "Starting shortly" : "In progress"}</span>
           </div>
+          {hasRunningTask ? <>
+            <div className="cb-meeting-reminder-current">
+              <small>Currently tracking</small>
+              <strong>{alert.task.name}</strong>
+              <small>{alert.task.client_name}</small>
+            </div>
+            <div>Would you like to switch to this meeting?</div>
+          </> : <div>Would you like ClockBook to start tracking the meeting?</div>}
         </div>
-        <div className="cb-modal-foot" style={{ flexWrap: "wrap" }}>
-          <button className="cb-btn" disabled={busy} onClick={onDismiss}>{hasRunningTask ? "Keep it running" : "Not now"}</button>
-          {hasRunningTask && (
-            <button className="cb-btn" disabled={busy} onClick={async () => { setBusy(true); await onPause(); }}>
-              Just pause
-            </button>
-          )}
+        <div className="cb-modal-foot cb-meeting-reminder-actions">
           <button className="cb-btn cb-btn-primary" disabled={busy} onClick={onTrackMeeting}>
-            {hasRunningTask ? "Track this meeting instead" : "Track this meeting"}
+            {joinHref && <Video size={15}/>}
+            {joinHref ? "Track & join meeting" : hasRunningTask ? "Track this meeting instead" : "Track this meeting"}
           </button>
+          <div className="cb-meeting-reminder-secondary">
+            <button className="cb-btn" disabled={busy} onClick={onDismiss}>{hasRunningTask ? "Keep it running" : "Not now"}</button>
+            {hasRunningTask && <button className="cb-btn" disabled={busy} onClick={async () => { setBusy(true); try { await onPause(); } finally { setBusy(false); } }}>Just pause</button>}
+          </div>
         </div>
       </div>
     </div>
@@ -13041,6 +13076,8 @@ export default function App() {
   // account change (password reset, role change, deletion), move back to Login cleanly.
   useEffect(() => {
     function handleSessionRevoked() {
+      clearMeetingAlert();
+      setMeetingTrackPrompt(null);
       clearNavigation();
       setView("dashboard");
       setNavigationReady(false);
@@ -13110,6 +13147,8 @@ export default function App() {
       // workspace switch starts fresh; refreshes and redeploys within the same workspace keep it.
       clearNoTrackCountdownStart();
       const result = await api.switchWorkspace(tenantId);
+      clearMeetingAlert();
+      setMeetingTrackPrompt(null);
       quickSwitch.disconnect();
       clearNavigation();
       setToken(result.token);
@@ -13317,7 +13356,8 @@ export default function App() {
     setNavigationReady(false);
     writeSessionJson(PENDING_RECOVERY_STORAGE_KEY, null);
     writeSessionJson(PENDING_AWAY_STORAGE_KEY, null);
-    writeSessionJson(PENDING_MEETING_STORAGE_KEY, null);
+    clearMeetingAlert();
+    setMeetingTrackPrompt(null);
     try {
       sessionStorage.removeItem(NO_TRACK_PENDING_KEY);
       clearNoTrackCountdownStart();
@@ -14305,12 +14345,14 @@ export default function App() {
     const iv = setInterval(async () => {
       if (!currentUser || !currentUser.google_calendar_connected) return;
       const task = runningTaskRef.current || null;
+      const token = getToken();
       try {
         const { meeting } = await api.getMeetingNow();
+        if (token !== getToken() || currentUserRef.current?.id !== currentUser.id) return;
         if (meeting && !promptedMeetingIdsRef.current.has(meeting.id)) {
           promptedMeetingIdsRef.current.add(meeting.id);
           savePromptedMeetingIds(promptedMeetingIdsRef.current);
-          const nextMeetingAlert = { task, summary: meeting.summary, meetingId: meeting.id, startsAt: meeting.starts_at, endsAt: meeting.ends_at, raisedAt: Date.now() };
+          const nextMeetingAlert = { task, summary: meeting.summary, meetingId: meeting.id, startsAt: meeting.starts_at, endsAt: meeting.ends_at, meetUrl: googleMeetHref(meeting.meet_url), memberId: currentUser.id, tenantId: currentUser.tenant_id, raisedAt: Date.now() };
           writeSessionJson(PENDING_MEETING_STORAGE_KEY, nextMeetingAlert);
           setMeetingAlert(nextMeetingAlert);
           const meetingTiming = Date.parse(meeting.starts_at || "") > Date.now()
@@ -14325,6 +14367,7 @@ export default function App() {
           } catch (err) {
             sentViaSlack = false;
           }
+          if (token !== getToken() || currentUserRef.current?.id !== currentUser.id) return;
           if (!sentViaSlack && "Notification" in window && Notification.permission === "granted") {
             try {
               const n = new Notification("Clockbook", {
@@ -15091,10 +15134,15 @@ export default function App() {
     // A deferred prompt may have been raised before recovery resumed another
     // timer. Use the live running task, never the stale captured snapshot.
     const { summary, meetingId } = meetingTrackPrompt;
+    const token = getToken(), memberId = currentUser?.id;
+    const sameSession = () => token === getToken() && memberId === currentUserRef.current?.id;
+    const requireSession = () => { if (!sameSession()) throw new Error("Your session changed. Open the meeting again."); };
     const existingTask = runningTaskRef.current || null;
     const client = clientId ? clients.find((c) => c.id === clientId) : null;
     try {
-      if (existingTask?.id) await pauseTask(existingTask.id);
+      requireSession();
+      if (existingTask?.id && await pauseTask(existingTask.id) !== true) throw new Error("Could not confirm that the current timer paused.");
+      requireSession();
       const created = await api.createTask({
         client_id: internal ? "" : (client ? client.id : ""),
         client_name: internal ? "" : (client ? client.name : ""),
@@ -15102,14 +15150,18 @@ export default function App() {
         task_type: internal ? "Non-billable: Colleague Meeting" : "",
         source_calendar_event_id: meetingId || null,
       });
+      requireSession();
       setTasks((prev) => [created, ...prev]);
-      await startTask(created.id, null);
+      if (await startTask(created.id, null) !== true) throw new Error("Could not confirm that the meeting timer started.");
+      requireSession();
       showToast(internal ? `Now tracking internal meeting "${summary}"` : `Now tracking "${summary}"`);
+      return true;
     } catch (err) {
-      showToast(err.message, true);
+      if (sameSession()) {
+        showToast(err.message, true);
+        setMeetingTrackPrompt(null);
+      }
       throw err;
-    } finally {
-      setMeetingTrackPrompt(null);
     }
   }
 
@@ -15167,7 +15219,8 @@ export default function App() {
   // The notification remains delivered and persisted even while hidden.
   // Expire a pending reminder after its scheduled meeting ends, but preserve
   // an already chosen meeting's picker (including manual calendar tracking).
-  const staleMeetingAlert = !!meetingAlert && meetingReminderExpired(meetingAlert, now);
+  const staleMeetingAlert = !!meetingAlert && (meetingReminderExpired(meetingAlert, now) ||
+    (!!currentUser && !!meetingAlert.memberId && (meetingAlert.memberId !== currentUser.id || meetingAlert.tenantId !== currentUser.tenant_id)));
   useEffect(() => {
     if (staleMeetingAlert) clearMeetingAlert();
   }, [staleMeetingAlert, meetingAlert]);
@@ -15868,6 +15921,7 @@ export default function App() {
         <div style={meetingPopupsBlocked || meetingTrackPrompt ? {display:"none"} : undefined}>
           <MeetingAlertModal
             alert={{...meetingAlert, task: myRunningTask || null}}
+            timezone={currentUser?.timezone_name}
             onDismiss={clearMeetingAlert}
             onPause={async () => {
               const running = runningTaskRef.current;
@@ -15887,6 +15941,7 @@ export default function App() {
         <div style={meetingPopupsBlocked ? {display:"none"} : undefined}>
           <MeetingClientPickerModal
             meetingSummary={meetingTrackPrompt.summary} clients={clients}
+            joinHref={meetingTrackPrompt.meetUrl}
             onClose={() => setMeetingTrackPrompt(null)}
             onConfirm={trackMeetingAsTask}
           />
