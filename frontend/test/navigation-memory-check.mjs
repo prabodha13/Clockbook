@@ -50,7 +50,7 @@ for (const tab of ['week','studio','karbon','planned']) {
   assert.equal(readNavigation(scope,storage).plannerWeek,'2026-12-21');
   saveNavigation(scope,{plannerTab:'week'},storage);
   assert.equal(readNavigation(scope,storage).plannerWeek,'2026-12-21');
-  for (const page of ['dashboard','clients','settings','planner']) {
+  for (const page of ['dashboard','clients','settings','planner','work-schedules']) {
     saveNavigation(scope,{page:'workweek',plannerTab:tab,plannerWeek:'2026-12-21'},storage);
     saveNavigation(scope,{page},storage);
     assert.equal(readNavigation(scope,storage).plannerTab,'week');
@@ -94,8 +94,14 @@ for(const s of [other,otherUser,'']) {
   assert.equal(readNavigation(s,storage).sidebarCollapsed,true);
 }
 for(const page of ['dashboard','workweek','templates','clients','calendar','insights','export','learning','staff']) assert.equal(allowedNavigationPage(page),true);
-for(const page of ['planner','reports','settings','reconcile','invalid']) assert.equal(allowedNavigationPage(page),false);
+for(const page of ['planner','reports','settings','reconcile','work-schedules','invalid']) assert.equal(allowedNavigationPage(page),false);
 assert.equal(allowedNavigationPage('planner',{isAdmin:true}),true);
+assert.equal(allowedNavigationPage('work-schedules',{isAdmin:true}),false);
+assert.equal(allowedNavigationPage('work-schedules',{canManageWorkSchedules:true}),false);
+assert.equal(allowedNavigationPage('work-schedules',{isAdmin:true,canManageWorkSchedules:true}),true);
+saveNavigation(scope,{page:'work-schedules'},storage);
+assert.equal(readNavigation(scope,storage).page,'work-schedules');
+assert.equal(readNavigation(other,storage).page,'dashboard');
 assert.equal(allowedNavigationPage('settings',{alwaysShowSettings:true}),true);
 assert.equal(allowedNavigationPage('reports',{canViewReports:true}),true);
 assert.equal(allowedNavigationPage('reconcile',{karbonConnected:true}),true);
@@ -133,3 +139,13 @@ assert.match(app,/className="cb-mapping-picker"/);
 assert.match(app,/className="cb-mapping-popover"/);
 assert.match(app,/className="cb-tmpl-card cb-integrations-card"/);
 console.log('PASS: aligned equal-height controls, non-displacing picker and integration card overflow');
+// Work schedules uses a distinct sidebar glyph and a single permission-gated page.
+const sidebar=app.slice(app.indexOf('function Sidebar('),app.indexOf('function WorkspaceLogo('));
+const navItems=Array.from(sidebar.matchAll(/id: "([^"]+)", label: "[^"]+", icon: (\w+)/g),m=>({id:m[1],icon:m[2]}));
+assert.equal(new Set(navItems.map(item=>item.icon)).size,navItems.length);
+assert.equal(navItems.findIndex(item=>item.id==='work-schedules'),navItems.findIndex(item=>item.id==='calendar')+1);
+assert.equal(navItems.find(item=>item.id==='work-schedules').icon,'AlarmClock');
+assert.match(sidebar,/canManageWorkSchedules \? \[\{ id: "work-schedules"/);
+assert.match(app,/view === "work-schedules" && canManageWorkSchedules/);
+assert.equal((app.match(/<WorkScheduleSettings /g)||[]).length,1);
+console.log('PASS: unique sidebar icons, placement after Calendar, and one permission-gated Work schedules page');
