@@ -2,7 +2,7 @@
 // One record per browser tab, bound to the authenticated member and workspace.
 const KEY = 'clockbook.navigation.v1';
 const COMMON = ['dashboard', 'workweek', 'templates', 'clients', 'calendar', 'insights', 'export', 'learning', 'staff'];
-const PAGES = [...COMMON, 'planner', 'settings', 'reports', 'reconcile'];
+const PAGES = [...COMMON, 'planner', 'settings', 'reports', 'reconcile', 'work-schedules'];
 const TABS = ['week', 'planned', 'karbon', 'studio'];
 
 export function navigationScope(member, workspaceId) {
@@ -10,9 +10,10 @@ export function navigationScope(member, workspaceId) {
   return member?.id && tenant ? JSON.stringify([tenant, member.id]) : '';
 }
 
-export function allowedNavigationPage(page, {isAdmin=false, alwaysShowSettings=false, canViewReports=false, karbonConnected=false}={}) {
+export function allowedNavigationPage(page, {isAdmin=false, alwaysShowSettings=false, canViewReports=false, canManageWorkSchedules=false, karbonConnected=false}={}) {
   return COMMON.includes(page) ||
     (page === 'planner' && isAdmin) ||
+    (page === 'work-schedules' && isAdmin && canManageWorkSchedules) ||
     (page === 'settings' && (isAdmin || alwaysShowSettings)) ||
     (page === 'reports' && canViewReports) ||
     (page === 'reconcile' && karbonConnected);

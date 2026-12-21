@@ -104,8 +104,6 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   const calendarIndex=useMemo(()=>indexQueuedPlannerWork(work,[...JSON.parse(idsKey),...JSON.parse(recordedIdsKey)],[member.id]),[work,idsKey,recordedIdsKey,member.id]);
   const calendarColumns=calendarColumnsWithRecordedWork(columns,recordedCalendar.filter(t=>matchesDashboardSearch(t,query,calendarIndex.get(t.id))));
   const forcedWeekend=days.slice(5).includes(today) || days.slice(5).some(day=>columns[day].length>0||(calendarView&&calendarColumns[day].some(isActivePlannedTask)));
-  const showWeekend=weekends || forcedWeekend;
-  const boardDays=showWeekend?days:days.slice(0,5);
   const showWeek=!plannedView&&!karbonView&&!proposalView;
   const showCalendar=calendarView&&showWeek;
   const calendarKey=JSON.stringify([pageScope,member.id,week]);
@@ -123,10 +121,16 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   const capacityBusy=useMemo(()=>Object.fromEntries(days.map(day=>[day,
     (calendarEvents[day]||[]).map(event=>[event.start_minute,event.end_minute])
       .sort((a,b)=>a[0]-b[0]||a[1]-b[1])])),[calendarSnapshot.data,week]);
-  const capacityKey=JSON.stringify([calendarKey,capacityBusy]);
-  const capacity=useWorkweekSnapshot({key:capacityKey,enabled:showCalendar&&ownCalendar&&calendarStatus==='ready'&&!!calendarSnapshot.data?.connected,
-    changeKey:summaryChangeKey,load:()=>api.getWorkweekPlanningCapacity(week,capacityBusy),interval:60000});
-  const capacityStatus=calendarStatus!=='ready'?calendarStatus:capacity.error?'error':capacity.data?(capacity.loading?'refreshing':'ready'):'loading';
+  const verifiedCalendar=calendarStatus==='ready'&&!!calendarSnapshot.data?.connected;
+  const canPreview=ownCalendar&&(verifiedCalendar||calendarStatus==='disconnected'||calendarStatus==='error');
+  const previewBusy=verifiedCalendar?capacityBusy:Object.fromEntries(days.map(day=>[day,[]]));
+  const capacityKey=JSON.stringify([calendarKey,verifiedCalendar,previewBusy]);
+  const capacity=useWorkweekSnapshot({key:capacityKey,enabled:showCalendar&&canPreview,
+    changeKey:summaryChangeKey,load:()=>api.getWorkweekPlanningCapacity(week,previewBusy,verifiedCalendar),interval:60000});
+  const capacityStatus=!canPreview?calendarStatus:capacity.error?'error':capacity.data?(capacity.loading?'refreshing':'ready'):'loading';
+  const scheduledWeekend=days.slice(5).some(day=>capacity.data?.days?.[day]?.scheduled_minutes>0);
+  const showWeekend=weekends||forcedWeekend||scheduledWeekend;
+  const boardDays=showWeekend?days:days.slice(0,5);
   const localMinute=localMinuteOfDay(now,member.timezone_name);
   const focusedTask=showCalendar&&focusedTaskId?boardDays.flatMap(d=>calendarColumns[d]||[]).find(t=>t.id===focusedTaskId&&(t.status==='todo'||t.status==='paused')&&t.execution_date>=today):null;
   const focusSeconds=focusedTask?Math.max(0,Math.floor(Number(trackedSeconds(focusedTask))||0)):0;
@@ -256,7 +260,7 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   <div className="ww-toolbar ww-compact-toolbar">
     <PlannerWeekNavigation week={week} today={today} onNavigate={navigateWeek}/>
     <div className="ww-compact-tools"><div className="ww-search"><Search size={15}/><input aria-label="Search work" placeholder="Search client or task" value={query} onChange={e=>setQuery(e.target.value)}/></div>{isAdmin&&eligible.length>0&&<select className="ww-input ww-owner-select" aria-label="Employee" value={member.id} disabled={busy} onChange={e=>changeOwner(e.target.value)}><option value={currentUser.id}>My work</option>{eligible.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>}
-      <PlannerDropdown className="ww-layout-dropdown" tour label={<>{calendarView?<Calendar size={15}/>:<LayoutGrid size={15}/>}<span>{calendarView?'Calendar':'Board'}</span></>}>{close=><><small className="ww-menu-heading">Layout</small>{[[true,'Calendar'],[false,'Board']].map(([value,name])=><button key={name} type="button" className="ww-menu-choice" aria-pressed={calendarView===value} onClick={()=>{setFocusedTaskId(null);setCalendarView(value);if(plannedView)selectSection('week');close();}}>{name}{calendarView===value&&<span>✓</span>}</button>)}<div className="ww-menu-divider"/><small className="ww-menu-heading">Display</small><label className="ww-menu-check"><input type="checkbox" checked={showWeekend} disabled={forcedWeekend} onChange={e=>setWeekends(e.target.checked)}/>Show weekends</label><label className="ww-menu-check"><input type="checkbox" checked={fullDay} onChange={e=>setFullDay(e.target.checked)} disabled={!calendarView}/>Full day (24 hours)</label></>}</PlannerDropdown>
+      <PlannerDropdown className="ww-layout-dropdown" tour label={<>{calendarView?<Calendar size={15}/>:<LayoutGrid size={15}/>}<span>{calendarView?'Calendar':'Board'}</span></>}>{close=><><small className="ww-menu-heading">Layout</small>{[[true,'Calendar'],[false,'Board']].map(([value,name])=><button key={name} type="button" className="ww-menu-choice" aria-pressed={calendarView===value} onClick={()=>{setFocusedTaskId(null);setCalendarView(value);if(plannedView)selectSection('week');close();}}>{name}{calendarView===value&&<span>✓</span>}</button>)}<div className="ww-menu-divider"/><small className="ww-menu-heading">Display</small><label className="ww-menu-check"><input type="checkbox" checked={showWeekend} disabled={forcedWeekend||scheduledWeekend} onChange={e=>setWeekends(e.target.checked)}/>Show weekends</label><label className="ww-menu-check"><input type="checkbox" checked={fullDay} onChange={e=>setFullDay(e.target.checked)} disabled={!calendarView}/>Full day (24 hours)</label></>}</PlannerDropdown>
     </div>
   </div>
   {error&&<div role="alert" className="ww-error">{error}</div>}

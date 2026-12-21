@@ -156,7 +156,7 @@ html, body, #root {
    established gutters, type and controls; cap long lists and charts on ultra-wide
    monitors instead of stretching them indefinitely. Form-led views stay bounded. */
 @media (min-width: 761px) {
-  .cb-content:is([data-view="dashboard"], [data-view="planner"], [data-view="clients"], [data-view="export"], [data-view="reconcile"], [data-view="reports"], [data-view="staff"], [data-view="templates"], [data-view="learning"], [data-view="settings"]) {
+  .cb-content:is([data-view="dashboard"], [data-view="planner"], [data-view="clients"], [data-view="export"], [data-view="reconcile"], [data-view="reports"], [data-view="staff"], [data-view="templates"], [data-view="learning"], [data-view="settings"], [data-view="work-schedules"]) {
     max-width: 2400px;
   }
   .cb-content:is([data-view="workweek"], [data-view="calendar"]) { max-width: none; }
@@ -168,7 +168,7 @@ html, body, #root {
 .cb-content[data-view="templates"] form.cb-tmpl-card { max-width: 1508px; }
 /* Settings cards fill the workspace; individual forms retain useful widths.
    Intrinsic wrapping follows available content width, including sidebar changes. */
-.cb-settings-page { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.cb-work-schedules-page, .cb-settings-page { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .cb-settings-page :is(.cb-input,.cb-select,.cb-textarea) { min-width: 0; max-width: 100%; }
 .cb-settings-page :is(.cb-btn,.cb-tmpl-head) { max-width: 100%; white-space: normal; flex-wrap: wrap; }
 .cb-settings-page .cb-client-account-row { min-width: 0; flex-wrap: wrap; gap: 6px; }

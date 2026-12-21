@@ -68,6 +68,8 @@ async function request(path, options = {}, timeoutMs = 0) {
 }
 
 export const api = {
+  getWorkSchedules: demo => request("/work-schedules?demo_admin="+Boolean(demo), {cache:"no-store"}),
+  saveWorkSchedules: (payload,demo) => request("/work-schedules?demo_admin="+Boolean(demo), {method:"POST",body:JSON.stringify(payload)}),
   getMcpProposalAccess: () => request("/mcp/proposals/available", {cache:"no-store"}, 8000),
   getPendingMcpProposals: (details=false) => request(`/mcp/proposals/pending?details=${details}`, {cache:"no-store"}, 12000),
   stageMcpPlan: payload => request("/mcp/proposals/plan", {method:"POST",body:JSON.stringify(payload)}, 45000),
@@ -277,7 +279,7 @@ export const api = {
   },
   updateLearningReportCategory: (id, category) => request(`/learning/report/${id}/category`, { method: "PATCH", body: JSON.stringify({ category }) }),
   getWorkweekCalendar: week => request(`/workweek/calendar?week_start=${encodeURIComponent(week)}`, {cache:"no-store"}, 25000),
-  getWorkweekPlanningCapacity: (week,busy) => request("/workweek/planning-capacity", {method:"POST",body:JSON.stringify({week_start:week,busy}),cache:"no-store"}, 90000),
+  getWorkweekPlanningCapacity: (week,busy,calendar_verified=true) => request("/workweek/planning-capacity", {method:"POST",body:JSON.stringify({week_start:week,busy,calendar_verified}),cache:"no-store"}, 90000),
   getWorkweekSummary: (ownerId, week) => request(`/workweek/summary?owner_id=${encodeURIComponent(ownerId)}&week_start=${encodeURIComponent(week)}`, {cache:"no-store"}, 15000),
   moveWorkweek: payload => request("/workweek", {method:"PATCH",body:JSON.stringify(payload)}),
   moveActiveWorkweekSlot: payload => request("/workweek/active-slot", {method:"PATCH",body:JSON.stringify(payload)}),

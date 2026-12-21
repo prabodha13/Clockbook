@@ -2,6 +2,7 @@ import GoogleCalendarPage from "./GoogleCalendarPage.jsx";
 import {googleMeetHref} from "./calendarView.js";
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import PlannerReminder from './PlannerReminder.jsx';
+import WorkScheduleSettings from "./WorkScheduleSettings.jsx";
 import RecoveryNotificationSettings from "./RecoveryNotificationSettings.jsx";
 import {meetingPromptBlocked,meetingReminderExpired,reserveMeetingTab,closeMeetingTab,finishMeetingJoin,meetingTimeLabel} from "./meetingPromptPriority.js";
 import {validRecoveryRepeat,recoveryRepeatDelivery,recoveryNotificationOptions,canRepeatRecoveryNotification} from "./recoveryNotifications.js";
@@ -23,7 +24,7 @@ import {
   CheckCircle2, Check, StickyNote, ClipboardList, LogOut, Settings, RotateCcw,
   Calendar as CalendarIcon, Video, Edit3, Ban, MoreVertical, HeartHandshake, Search, HelpCircle,
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
-  PanelLeftClose, PanelLeftOpen, Workflow, BarChart3, CalendarDays,
+  PanelLeftClose, PanelLeftOpen, Workflow, BarChart3, CalendarDays, AlarmClock,
 } from "lucide-react";
 import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
 import McpSettings, {McpEnrollmentNotice} from "./McpSettings.jsx";
@@ -1171,6 +1172,7 @@ const ACCESS_PERMISSION = {
   VIEW_TRACKED_TIME: "view_tracked_time",
   ACTIVITY_TRENDS: "view_activity_time_trends",
   MANAGE_UTILISATION: "manage_utilisation_targets",
+  MANAGE_WORK_SCHEDULES: "manage_work_schedules",
   TIME_INTEGRITY_AUDIT: "view_time_integrity_audit",
   CONNECTION_DIAGNOSTICS: "view_connection_diagnostics",
 };
@@ -1197,7 +1199,7 @@ function reportModesForMember(member) {
   return modes;
 }
 
-function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, alwaysShowSettings = false, karbonConnected = false, pageScope = "" }) {
+function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canViewReports = false, canManageWorkSchedules = false, alwaysShowSettings = false, karbonConnected = false, pageScope = "" }) {
   const [collapsed, setCollapsed] = useState(() => readNavigation(pageScope).sidebarCollapsed);
   const [tooltip, setTooltip] = useState(null);
   function toggleSidebar() {
@@ -1234,6 +1236,7 @@ function Sidebar({ now, timezoneName, view, setView, isAdmin, isSuperAdmin, canV
     { id: "templates", label: "Templates", icon: ListTree },
     { id: "clients", label: "Clients", icon: Building2 },
     { id: "calendar", label: "Calendar", icon: CalendarDays },
+    ...(canManageWorkSchedules ? [{ id: "work-schedules", label: "Work schedules", icon: AlarmClock }] : []),
     { id: "insights", label: "Insights", icon: BarChart3 },
     { id: "export", label: "Export", icon: FileSpreadsheet },
     ...(karbonConnected ? [{ id: "reconcile", label: "Karbon Check", icon: CheckCircle2 }] : []),
@@ -5568,6 +5571,7 @@ function SettingsView({
                   <div style={{ fontSize: 13.5, fontWeight: 750, margin: "18px 0 6px" }}>Team & Staff</div>
                   {selected.role !== "admin" && <div className="cb-hint" style={{ marginBottom: 6 }}>Elevated administration permissions can only be granted to Admins.</div>}
                   {checkbox(ACCESS_PERMISSION.MANAGE_PODS, "Manage pods", "Create/delete pods and reassign people only within existing Admin pod scope.", true)}
+                  {checkbox(ACCESS_PERMISSION.MANAGE_WORK_SCHEDULES, "Manage work schedules & holidays", "Manage shared schedules and holiday calendars when workspace-wide. Pod-restricted Admins can assign existing schedules within their pod.", true)}
                   {checkbox(ACCESS_PERMISSION.MANAGE_UTILISATION, "Manage Utilisation Targets", "Manage targets and dashboard visibility. Pod-restricted admins can manage ordinary staff in their pod only. Unrestricted admins can also manage admins, including themselves; Super Admin targets additionally require Manage Super Admins.", true)}
                   {checkbox(ACCESS_PERMISSION.ASSIGN_PODS_ACROSS_PODS, "Assign pods across workspace", "Change other non-Super-Admin employees’ pods across the workspace. Does not allow changing your own pod or grant access to other staff settings or reports.", true)}
                   {checkbox(ACCESS_PERMISSION.CHANGE_OWN_POD, "Change own pod", "Change only your own pod assignment. Does not grant permission to reassign anyone else.", true)}
@@ -13453,8 +13457,9 @@ export default function App() {
   const staffUtilisationHistory = useStaffUtilisationHistory(currentUser?.id, activeWorkspaceId, authState === "ready" && isAdmin && hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_UTILISATION), view === "staff", realIsSuperAdmin && effectiveRole === "admin", effectiveCurrentUser?.pod_id);
   const allowedReportModes = reportModesForMember(effectiveCurrentUser);
   const canViewReports = allowedReportModes.length > 0;
+  const canManageWorkSchedules = !!activeWorkspaceId && isAdmin && hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_WORK_SCHEDULES);
   const pageScope = navigationScope(currentUser, activeWorkspaceId);
-  const navigationPermissions = {isAdmin, alwaysShowSettings:realIsSuperAdmin, canViewReports, karbonConnected:integrationStatus.karbon_connected};
+  const navigationPermissions = {isAdmin, alwaysShowSettings:realIsSuperAdmin, canViewReports, canManageWorkSchedules, karbonConnected:integrationStatus.karbon_connected};
   const viewAllowed = allowedNavigationPage(view, navigationPermissions);
   // Restore after both authentication and integration access are known. Avoid flashing Dashboard.
   useEffect(() => {
@@ -13462,7 +13467,7 @@ export default function App() {
     const saved = readNavigation(pageScope).page;
     setView(currentUser.staff_tour_completed && allowedNavigationPage(saved, navigationPermissions) ? saved : "dashboard");
     setNavigationReady(true);
-  }, [authState, currentUser, dataLoading, integrationStatus.loaded, pageScope, navigationReady, isAdmin, realIsSuperAdmin, canViewReports, integrationStatus.karbon_connected]);
+  }, [authState, currentUser, dataLoading, integrationStatus.loaded, pageScope, navigationReady, isAdmin, realIsSuperAdmin, canViewReports, canManageWorkSchedules, integrationStatus.karbon_connected]);
   useEffect(() => {
     if (authState !== "ready" || !navigationReady || !integrationStatus.loaded || !pageScope) return;
     if (!viewAllowed) { setView("dashboard"); return; }
@@ -15539,7 +15544,7 @@ export default function App() {
   return (
     <div className={`cb-root${view === "planner" ? " cb-planner-root" : ""}`} spellCheck={false}>
       <div className="cb-shell">
-        <Sidebar key={pageScope} pageScope={pageScope} now={now} timezoneName={currentUser.timezone_name} view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
+        <Sidebar key={pageScope} pageScope={pageScope} now={now} timezoneName={currentUser.timezone_name} view={view} setView={setView} isAdmin={isAdmin} isSuperAdmin={effectiveIsSuperAdmin} canViewReports={canViewReports} canManageWorkSchedules={canManageWorkSchedules} alwaysShowSettings={realIsSuperAdmin} karbonConnected={integrationStatus.karbon_connected} />
         <div className="cb-main">
           <TopBar
             currentUser={effectiveCurrentUser}
@@ -15626,6 +15631,19 @@ export default function App() {
                 members={members}
                 currentUser={effectiveCurrentUser}
               />
+            )}
+            {view === "work-schedules" && canManageWorkSchedules && (
+              <section className="cb-work-schedules-page">
+                <div className="cb-page-head">
+                  <div>
+                    <div className="cb-page-title cb-serif">Work schedules &amp; holidays</div>
+                    <div className="cb-page-sub">Manage working hours, breaks, public holidays and employee assignments.</div>
+                  </div>
+                </div>
+                <div className="cb-tmpl-card" style={SETTINGS_BODY_STYLE}>
+                  <WorkScheduleSettings key={`work-schedules:${pageScope}:${superAdminViewMode}`} demoAdmin={realIsSuperAdmin && effectiveRole === "admin"} timezone={currentUser.timezone_name}/>
+                </div>
+              </section>
             )}
             {view === "insights" && (
               <InsightsView
