@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {hasPlannedStart,estimate,clockLabel,parseClock,plannedMinutes,visibleTimeRange,layoutSlots,taskColour,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,localMinuteOfDay,meetingConflict,actualStartLabel,unscheduledPreview} from '../src/workweekCalendar.js';
+import {hasPlannedStart,estimate,clockLabel,parseClock,plannedMinutes,visibleTimeRange,layoutSlots,taskColour,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,localMinuteOfDay,meetingConflict,actualStartLabel,unscheduledPreview,readUnscheduledCollapsed,saveUnscheduledCollapsed} from '../src/workweekCalendar.js';
 const rows=[{id:'a',planned_start_minute:540,estimated_minutes:90},{id:'b',planned_start_minute:600,estimated_minutes:120},{id:'c',planned_start_minute:720},{id:'d',planned_start_minute:null,estimated_minutes:60}];
 assert.equal(hasPlannedStart({planned_start_minute:0}),true);
 assert.equal(hasPlannedStart(rows[3]),false);
@@ -144,7 +144,27 @@ assert.match(calendar,/!compact&&<small>\{time\}<\/small>/);
 assert.match(css,/\.ww-time-calendar-event-compact\{display:flex;align-items:center;padding:0 4px\}/);
 console.log('PASS: short Google Calendar overlays use readable single-line labels and complete event title/time tooltips');
 
-assert.match(calendar,/\[untimedCollapsed,setUntimedCollapsed\]=useState\(false\)/);
+// The UI preference is browser-persistent and isolated by viewer/workspace.
+const preferences=new Map();
+const storage={getItem:key=>preferences.get(key)??null,setItem:(key,value)=>preferences.set(key,value)};
+const scope=JSON.stringify(['workspace-a','viewer-a']),otherViewer=JSON.stringify(['workspace-a','viewer-b']),otherWorkspace=JSON.stringify(['workspace-b','viewer-a']);
+assert.equal(readUnscheduledCollapsed(scope,storage),true);
+assert.equal(readUnscheduledCollapsed('',storage),true);
+saveUnscheduledCollapsed(scope,false,storage);
+assert.equal(readUnscheduledCollapsed(scope,storage),false);
+assert.equal(readUnscheduledCollapsed(otherViewer,storage),true);
+assert.equal(readUnscheduledCollapsed(otherWorkspace,storage),true);
+saveUnscheduledCollapsed(scope,true,storage);
+assert.equal(readUnscheduledCollapsed(scope,storage),true);
+const unavailable={getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}};
+assert.equal(readUnscheduledCollapsed(scope,unavailable),true);
+assert.doesNotThrow(()=>saveUnscheduledCollapsed(scope,false,unavailable));
+assert.match(calendar,/useState\(\(\)=>\(\{scope:preferenceScope,collapsed:readUnscheduledCollapsed\(preferenceScope\)\}\)\)/);
+assert.match(calendar,/saveUnscheduledCollapsed\(preferenceScope,collapsed\)/);
+assert.match(calendar,/setUntimedCollapsed\(!untimedCollapsed\)/);
+assert.match(weekSource,/<WorkweekCalendar preferenceScope=\{pageScope\}/);
+assert.match(calendar,/rows.length\} \{rows.length===1\?'task':'tasks'\}/);
+console.log('PASS: Unscheduled defaults collapsed, retains explicit preference across reload/sign-in and isolates users/workspaces');
 assert.match(calendar,/aria-expanded=\{!untimedCollapsed\}/);
 assert.match(calendar,/onClick=\{toggleUntimed\}/);
 assert.match(calendar,/\},\[days.length,untimedCollapsed,expandedMode,fittedHourHeight===null\]\)/);
