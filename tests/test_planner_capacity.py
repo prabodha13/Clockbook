@@ -40,6 +40,19 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(row['remaining_busy_minutes'],60)
         self.assertEqual(row['available_minutes'],210)
 
+    def test_reconciles_workload_without_elapsed_not_recorded(self):
+        row=cap.day_capacity(cap.OFFICE,[],991,0,recorded_seconds=315*60)
+        self.assertEqual(row['available_minutes'],165)
+        self.assertEqual(row['schedulable_minutes'],89)
+        self.assertEqual(row['recorded_minutes']+row['available_minutes'],480)
+
+    def test_recorded_meeting_is_not_double_counted(self):
+        row=cap.day_capacity(cap.OFFICE,[(540,660),(630,690)],690,30,
+                             recorded_seconds=120*60,recorded_ranges=[(540,660)])
+        self.assertEqual(row['busy_minutes'],150)
+        self.assertEqual(row['untracked_busy_minutes'],30)
+        self.assertEqual(row['available_minutes'],300)
+
     def test_cancelled_meeting_releases_capacity(self):
         self.assertEqual(cap.day_capacity(cap.OFFICE,[],0,60)['available_minutes']-
                          cap.day_capacity(cap.OFFICE,[(840,900)],0,60)['available_minutes'],60)
@@ -62,7 +75,7 @@ class EndpointTests(unittest.TestCase):
             for arg in fn.args.args: arg.annotation=None
             fn.args.defaults=[]
         self.db=MagicMock()
-        self.member=NS(tenant_id='tenant',id='self',google_refresh_token='connected',weekly_capacity_hours=40,timezone_name='UTC',email='self@example.org')
+        self.member=NS(tenant_id='tenant',id='self',google_refresh_token='connected',weekly_capacity_hours=40,role='member',pod_id=None,timezone_name='UTC',email='self@example.org')
         self.leave=Mock(return_value=({}, {}, 'ready'))
         self.env=dict(date=date,datetime=FixedDateTime,timedelta=timedelta,timezone=timezone,HTTPException=Error,models=NS(TaskInstance=MagicMock()),planner_capacity=cap,trends=trends,_member_zone=lambda _:ZoneInfo('UTC'),_planner_capacity_leave=self.leave,parse_utc_naive=lambda v:datetime.fromisoformat(v.replace('Z','+00:00')).replace(tzinfo=None),_local_workday_utc_bounds=lambda d,m:(datetime.combine(d,datetime.min.time()),datetime.combine(d+timedelta(days=1),datetime.min.time())))
         column=self.env['models'].TaskInstance.execution_date
@@ -81,9 +94,31 @@ class EndpointTests(unittest.TestCase):
         self.payload['busy'][WEEK.isoformat()]=[[540,600],[840,900]]
         day=self.get(self.payload,self.member,self.db)['days'][WEEK.isoformat()]
         self.assertEqual(day['remaining_planned_minutes'],60)
-        self.assertEqual(day['available_minutes'],240)
+        self.assertEqual(day['available_minutes'],300)
+        self.assertEqual(day['recorded_minutes'],60)
+        self.assertEqual(day['untracked_busy_minutes'],60)
+        self.assertEqual(day['schedulable_minutes'],240)
         self.assertEqual(day['unestimated_tasks'],1)
         self.leave.assert_called_once_with(self.db,self.member,WEEK,WEEK+timedelta(days=6))
+    def test_submitted_and_unplanned_recorded_time_counts(self):
+        self.rows.return_value=[
+            (None,None,[{'start':'2026-12-21T09:00:00Z','end':'2026-12-21T10:00:00Z'}],'submitted'),
+            (WEEK,90,[{'start':'2026-12-21T10:00:00Z','end':'2026-12-21T10:30:00Z'}],'submitted'),
+            (WEEK,30,[],'todo'),
+        ]
+        day=self.get(self.payload,self.member,self.db)['days'][WEEK.isoformat()]
+        self.assertEqual(day['recorded_minutes'],90)
+        self.assertEqual(day['remaining_planned_minutes'],30)
+        self.assertEqual(day['available_minutes'],360)
+
+    def test_short_leave_deducted_from_quota_even_if_timing_missing(self):
+        key='2026-12-22'
+        self.leave.return_value=({key:7200},{key:[None]},'ready')
+        day=self.get(self.payload,self.member,self.db)['days'][key]
+        self.assertEqual(day['work_minutes'],360)
+        self.assertEqual(day['available_minutes'],360)
+        self.assertIsNone(day['calendar_free_windows'])
+
     def test_cancellation_and_decline_feed(self):
         event=dict(id='meeting',start={'dateTime':'2026-12-22T14:00:00Z'},end={'dateTime':'2026-12-22T15:00:00Z'})
         normal=self.env['_planner_busy_events_by_day']([event],self.member,WEEK)
@@ -97,7 +132,12 @@ class EndpointTests(unittest.TestCase):
     def test_unknown_leave_no_invented_capacity(self):
         key='2026-12-22'
         self.leave.return_value=({key:14400},{key:[None]},'ready')
-        self.assertEqual(self.get(self.payload,self.member,self.db)['days'][key],{'status':'leave_unverified'})
+        day=self.get(self.payload,self.member,self.db)['days'][key]
+        self.assertEqual(day['status'],'estimate')
+        self.assertEqual(day['uncertainty'],'leave_unverified')
+        self.assertEqual(day['work_minutes'],240)
+        self.assertEqual(day['available_minutes'],240)
+        self.assertIsNone(day['schedulable_minutes'])
         self.leave.return_value=({}, {}, 'error')
         self.assertEqual(self.get(self.payload,self.member,self.db)['days'][key],{'status':'leave_unavailable'})
     def test_verified_partial_leave_excludes_overlapping_meetings(self):
@@ -119,14 +159,17 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(days['2026-12-26']['available_minutes'],0)
         self.member.weekly_capacity_hours=20
         self.leave.return_value=({}, {}, 'ready')
-        self.assertEqual(self.get(self.payload,self.member,self.db)['days'][key]['status'],'schedule_unverified')
+        day=self.get(self.payload,self.member,self.db)['days'][key]
+        self.assertEqual(day['uncertainty'],'schedule_unverified')
+        self.assertEqual(day['available_minutes'],240)
+        self.assertIsNone(day['schedulable_minutes'])
     def test_invalid_snapshot_disconnected_and_scope(self):
         # No owner ID is accepted or used; the query selects authenticated member.
         self.payload['owner_id']='another'
         self.get(self.payload,self.member,self.db)
         args=self.db.query.return_value.filter.call_args.args
-        self.assertEqual(len(args),5)
-        self.assertEqual(args[:4],("tenant_scope","owner_scope","week_start","week_end"))
+        self.assertEqual(len(args),2)
+        self.assertEqual(args,("tenant_scope","owner_scope"))
         self.env["models"].TaskInstance.owner_id.__eq__.assert_called_with("self")
         self.env["models"].TaskInstance.tenant_id.__eq__.assert_called_with("tenant")
         self.payload['busy'][WEEK.isoformat()]=[[0,1441]]
