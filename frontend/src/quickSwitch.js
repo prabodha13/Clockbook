@@ -31,3 +31,12 @@ export function parseQuickSwitchRequest(raw) {
     return null;
   } catch (_) { return null; }
 }
+
+// Tour visibility is a convenience only, not an authorisation decision.
+export function isWindowsQuickSwitchPlatform(nav) {
+  if (!nav || /Windows Phone/i.test(nav.userAgent || "")) return false;
+  const hinted = nav.userAgentData?.platform;
+  if (hinted) return hinted.toLowerCase() === "windows" && nav.userAgentData?.mobile !== true;
+  return /^(Win32|Win64|Windows)$/i.test(nav.platform || "") ||
+    /Windows NT/i.test(nav.userAgent || "");
+}

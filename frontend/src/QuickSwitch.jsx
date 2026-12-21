@@ -203,12 +203,19 @@ export function useQuickSwitch(options) {
   }
   return {status, connect, disconnect};
 }
-export default function QuickSwitchSetup({connection}) {
+export default function QuickSwitchSetup({connection, openRequest = 0}) {
   const [open,setOpen] = useState(false);
   const [code,setCode] = useState("");
   const [downloading,setDownloading] = useState(false);
   const [downloadError,setDownloadError] = useState("");
   const downloadRequest = useRef(null);
+  const lastOpenRequest = useRef(openRequest);
+  useEffect(() => {
+    if (lastOpenRequest.current !== openRequest) {
+      lastOpenRequest.current = openRequest;
+      setOpen(true);
+    }
+  }, [openRequest]);
   const connected = connection.status === "Connected";
   const connecting = connection.status === "Connecting…";
   useEffect(() => () => downloadRequest.current?.abort(), []);
@@ -244,7 +251,7 @@ export default function QuickSwitchSetup({connection}) {
     }
   }
   return <>
-    <button className="cb-btn cb-btn-sm" onClick={()=>setOpen(true)} title="Set up the Windows Quick Switch companion"><Keyboard size={14}/>Quick Switch</button>
+    <button className="cb-btn cb-btn-sm" data-tour="quick-switch" onClick={()=>setOpen(true)} title="Set up the Windows Quick Switch companion"><Keyboard size={14}/>Quick Switch</button>
     {open && <div className="cb-overlay" role="presentation" onClick={closeSetup}>
       <section className="cb-modal" style={{maxWidth:440}} role="dialog" aria-modal="true" aria-label="Quick Switch setup" onClick={e=>e.stopPropagation()}>
         <div className="cb-modal-head"><div className="cb-modal-title">ClockBook Quick Switch</div><button className="cb-btn cb-btn-sm" onClick={closeSetup} aria-label="Close"><X size={16}/></button></div>

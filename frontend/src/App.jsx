@@ -26,7 +26,7 @@ import KarbonPlannerSettings from "./KarbonPlannerSettings.jsx";
 import McpSettings, {McpEnrollmentNotice} from "./McpSettings.jsx";
 import { api, downloadCsvFile, fetchCsvText, getToken, setToken, clearToken } from "./api.js";
 import QuickSwitchSetup, { useQuickSwitch } from "./QuickSwitch.jsx";
-import { quickSwitchRows, quickSwitchEligible } from "./quickSwitch.js";
+import { quickSwitchRows, quickSwitchEligible, isWindowsQuickSwitchPlatform } from "./quickSwitch.js";
 import { createKarbonPilotBridge, checkPilotLocalLease } from "./karbonPilotBridge.js";
 import { ENGLISH_WORDS_RAW } from "./spellcheckDictionary.js";
 import { userLocalClock, greetingForHour, PerspectiveCard, BirthdayCelebration, useBirthday, BirthdayPreferences, PerspectiveManager, BirthdayWishManager } from "./DashboardEnhancements.jsx";
@@ -12607,7 +12607,7 @@ function savePromptedMeetingIds(set) {
 }
 
 
-function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnected = false, onConnectCalendar, onRequestNotifications, personalUtilisationVisible = false, automationsVisible = false }) {
+function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnected = false, onConnectCalendar, onRequestNotifications, personalUtilisationVisible = false, automationsVisible = false, quickSwitchVisible = false, onOpenQuickSwitch }) {
   const [notificationPermission, setNotificationPermission] = useState(() => {
     if (!("Notification" in window)) return "unsupported";
     return Notification.permission;
@@ -12726,7 +12726,14 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
       target: '[data-tour-nav="planner"]',
       placement: "right",
     }] : []),
-    {
+    quickSwitchVisible ? {
+      title: "Meet Quick Switch",
+      body: "Start, pause, resume and switch between tasks from Windows without returning to ClockBook. Setup is optional and requires the desktop companion. Keep ClockBook open and signed in.",
+      target: '[data-tour="quick-switch"]',
+      placement: "below",
+      actionLabel: "Set up Quick Switch",
+      actionKind: "quick-switch",
+    } : {
       title: "You are ready",
       body: "You can replay this tour at any time using the Tour button in the top bar.",
       target: null,
@@ -12798,6 +12805,10 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
   const isLast = stepIndex === steps.length - 1;
 
   async function runStepAction() {
+    if (step.actionKind === "quick-switch" && onOpenQuickSwitch) {
+      onOpenQuickSwitch();
+      return;
+    }
     if (step.actionKind === "calendar" && onConnectCalendar) {
       try {
         sessionStorage.setItem("clockbook_guided_tour_resume_step", String(Math.min(resumeSteps.findIndex(item => item.title === step.title) + 1, resumeSteps.length - 1)));
@@ -12814,13 +12825,15 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
   }
 
   const tooltipWidth = Math.min(390, Math.max(280, window.innerWidth - 32));
-  const tooltipHeightEstimate = 220;
+  const isQuickSwitchStep = step.actionKind === "quick-switch";
+  const tooltipHeightEstimate = isQuickSwitchStep ? 370 : 220;
   let tooltipStyle = {
     position: "fixed", zIndex: 10002, width: tooltipWidth, maxWidth: "calc(100vw - 32px)",
     background: "var(--surface, #fff)", color: "var(--ink, #1f2a24)", border: "1px solid var(--line, #d8ded9)",
     borderRadius: 14, padding: 18, boxShadow: "0 16px 48px rgba(20, 32, 25, .22)",
+    ...(isQuickSwitchStep ? {maxHeight:"calc(100vh - 32px)", overflowY:"auto", boxSizing:"border-box"} : {}),
   };
-  if (targetRect) {
+  if (targetRect && !(isQuickSwitchStep && window.innerHeight < 480)) {
     const gap = 14;
     const margin = 16;
     const clampLeft = (value) => Math.min(Math.max(margin, value), Math.max(margin, window.innerWidth - tooltipWidth - margin));
@@ -12886,6 +12899,22 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
         </div>
         <div className="cb-serif" style={{ fontSize: 21, fontWeight: 700, marginBottom: 8 }}>{step.title}</div>
         <div style={{ fontSize: 14, lineHeight: 1.55, color: "var(--ink-soft, #58635d)", marginBottom: 18 }}>{step.body}</div>
+        {isQuickSwitchStep && (
+          <div style={{display:"grid",gap:10,marginBottom:18}}>
+            <div style={{background:"var(--paper)",border:"1px solid var(--line)",borderRadius:8,padding:12,display:"grid",gap:9,fontSize:13}}>
+              <div style={{fontWeight:600}}>Default shortcuts</div>
+              {[[["Ctrl","Alt","Space"],"Open Quick Switch"],[["Ctrl","Alt","X"],"Hide Quick Switch"]].map(([keys,label]) => (
+                <div key={label} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap"}}>
+                  <span style={{display:"inline-flex",alignItems:"center",gap:4,flexWrap:"wrap"}}>
+                    {keys.map((key,index) => <Fragment key={key}>{index > 0 && <span aria-hidden="true">+</span>}<kbd style={{background:"var(--surface)",border:"1px solid var(--line-strong)",borderRadius:4,padding:"3px 6px",fontFamily:"inherit",fontWeight:600}}>{key}</kbd></Fragment>)}
+                  </span>
+                  <span>{label}</span>
+                </div>
+              ))}
+            </div>
+            <div className="cb-hint" style={{margin:0,fontSize:12,lineHeight:1.5}}>Download the companion if approved by your IT team, then pair using the one-time code in its Windows system tray menu. You can set this up later from Quick Switch in the top bar.</div>
+          </div>
+        )}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
           <button
             type="button"
@@ -12895,10 +12924,10 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
               font: "inherit", fontSize: 13, cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2,
             }}
           >
-            Skip tour
+            {isQuickSwitchStep ? "Maybe later" : "Skip tour"}
           </button>
           <div style={{ display: "flex", gap: 8, marginLeft: "auto", flexWrap: "wrap", justifyContent: "flex-end" }}>
-            {step.actionLabel && (
+            {step.actionLabel && !isQuickSwitchStep && (
               <button
                 type="button"
                 onClick={runStepAction}
@@ -12926,14 +12955,14 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
             )}
             <button
               type="button"
-              onClick={() => isLast ? onClose() : moveStep(1)}
+              onClick={() => isQuickSwitchStep ? runStepAction() : isLast ? onClose() : moveStep(1)}
               style={{
                 minHeight: 36, padding: "8px 14px", borderRadius: 8, border: "1px solid var(--green, #245c43)",
                 background: "var(--green, #245c43)", color: "#fff", font: "inherit", fontSize: 13, fontWeight: 700,
                 cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 5,
               }}
             >
-              {isLast ? "Finish" : <>Next <ChevronRight size={14} /></>}
+              {isQuickSwitchStep ? step.actionLabel : isLast ? "Finish" : <>Next <ChevronRight size={14} /></>}
             </button>
           </div>
         </div>
@@ -13064,6 +13093,7 @@ export default function App() {
   const [meetingTrackPrompt, setMeetingTrackPrompt] = useState(null);
   const [alertsBannerDismissed, setAlertsBannerDismissed] = useState(false);
   const [showGuidedTour, setShowGuidedTour] = useState(false);
+  const [quickSwitchSetupRequest, setQuickSwitchSetupRequest] = useState(0);
   const [duplicateTabBlocked, setDuplicateTabBlocked] = useState(false);
   const [localInstanceLeaseEpoch, setLocalInstanceLeaseEpoch] = useState(0);
   const localTabIdRef = useRef((() => {
@@ -13138,6 +13168,12 @@ export default function App() {
     } catch (err) {
       showToast("Tour closed, but ClockBook could not save that preference. It may appear again next login.", true);
     }
+  }
+
+  function openQuickSwitchFromTour() {
+    // Complete the existing tour, then open the same setup modal as the top-bar button.
+    closeGuidedTour();
+    setQuickSwitchSetupRequest(value => value + 1);
   }
 
   function restartGuidedTour() {
@@ -15722,7 +15758,7 @@ export default function App() {
             showDemoModeControls={showDemoModeControls}
             onToggleDemoModeControls={toggleSuperAdminDemoControls}
             timerActionPending={timerActionPending}
-            quickSwitchSetup={<QuickSwitchSetup connection={quickSwitch} />}
+            quickSwitchSetup={<QuickSwitchSetup connection={quickSwitch} openRequest={quickSwitchSetupRequest} />}
           />
           <McpEnrollmentNotice key={`${activeWorkspaceId}:${currentUser.id}`} workspaceId={activeWorkspaceId} memberId={currentUser.id}/>
           {"Notification" in window && Notification.permission === "default" && !alertsBannerDismissed && (
@@ -15867,6 +15903,8 @@ export default function App() {
           karbonConnected={!!integrationStatus.karbon_connected}
           personalUtilisationVisible={!!(personalUtilisation?.enabled && personalUtilisation?.data?.today && personalUtilisation?.data?.week)}
           automationsVisible={isAdmin}
+          quickSwitchVisible={isWindowsQuickSwitchPlatform(navigator)}
+          onOpenQuickSwitch={openQuickSwitchFromTour}
           onConnectCalendar={connectGoogleCalendar}
           onRequestNotifications={requestBrowserNotifications}
         />
