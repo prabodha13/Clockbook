@@ -5,10 +5,65 @@ import uuid
 import planner_capacity as pc
 
 KEY = "work_schedule_config_v1"
+REMINDER_HORIZON_DAYS = 90
 
 
 def empty():
     return {"schedules": {}, "calendars": {}, "assignments": {}}
+
+
+def holiday_reminder_settings(config):
+    return config.get("holiday_reminder", {"enabled": True, "working_days": 1})
+
+
+def validate_reminder_settings(payload):
+    if type(payload.get("enabled")) is not bool or type(payload.get("working_days")) is not int or payload["working_days"] not in (1, 3, 7):
+        raise ValueError("Choose 1, 3 or 7 working days")
+    return {"enabled": payload["enabled"], "working_days": payload["working_days"]}
+
+
+def reminder_days(config, member_id, today):
+    """Bounded local-date search; effective assignments may change inside it."""
+    for i in range(REMINDER_HORIZON_DAYS + 1):
+        day = today + timedelta(days=i)
+        yield day, schedule_for(config, member_id, day)
+
+
+def upcoming_holiday_announcements(config, member_id, today, calamari_entries=()):
+    """Count the scheduled working days before each holiday (including today).
+    Full holidays do not count as working days; a half holiday still does.
+    Skip holidays on otherwise non-working days. Manual calendars replace,
+    not augment, the Calamari source on each effective date.
+    """
+    policy = holiday_reminder_settings(config)
+    if not policy["enabled"]:
+        return []
+    by_date = {}
+    for row in calamari_entries:
+        by_date.setdefault(row["date"], []).append(row)
+    working_days = 0
+    result = []
+    for day, schedule in reminder_days(config, member_id, today):
+        if working_days > policy["working_days"]:
+            break
+        working = bool(work_windows(schedule, day)) if schedule else day.weekday() < 5
+        if not working:
+            continue
+        key = day.isoformat()
+        manual = schedule and schedule.get("calendar_id")
+        if manual:
+            holiday = public_holiday(config, schedule, day)
+            entries = [holiday] if holiday else []
+        else:
+            entries = by_date.get(key, [])
+        for entry in entries:
+            result.append({"date": key, "name": entry["name"], "duration": entry["duration"],
+                           "source": "manual" if manual else "calamari",
+                           "working_days_until": working_days})
+        durations = {row["duration"] for row in entries}
+        if "full" not in durations and not {"am", "pm"} <= durations:
+            working_days += 1
+    return result
 
 
 def iso_day(value):
@@ -199,7 +254,9 @@ def calendar_is_referenced(config, ident):
 
 def mutate_catalogue(config, action, payload, today, live_members=None):
     """Only called after workspace-wide management authorization."""
-    if action == "schedule":
+    if action == "holiday_reminder":
+        config["holiday_reminder"] = validate_reminder_settings(payload)
+    elif action == "schedule":
         label = name(payload["name"])
         ident = payload.get("id") or new_id()
         existing = config["schedules"].get(ident)

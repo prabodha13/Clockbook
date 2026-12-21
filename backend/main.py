@@ -5984,6 +5984,7 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
                 schedule_usage[ident] = work_schedules.schedule_usage(config, ident, schedule_day, live_members)
     return {"version": row.version if row else 0, "can_edit_catalogue": edit_catalogue,
             "schedule_usage": schedule_usage, "schedule_today": schedule_today,
+            "holiday_reminder": work_schedules.holiday_reminder_settings(config),
             "calendar_usage": {ident: work_schedules.calendar_is_referenced(config, ident) for ident in config["calendars"]} if edit_catalogue else {},
             "calamari_connected": _calamari_connected_for_workspace(db),
             "today": datetime.now(_member_zone(current_member)).date().isoformat(),
@@ -5991,6 +5992,54 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
             "members": [{"id": m.id, "name": m.name, "timezone": str(_member_zone(m)),
                          "today": datetime.now(_member_zone(m)).date().isoformat(),
                          "assignments": config["assignments"].get(m.id, [])} for m in people]}
+
+
+def _calamari_reminder_entries(db, member, today):
+    """One bounded, employee-specific request; failures are cached briefly.
+    Never expose the API key or a previous successful result after a failure.
+    """
+    credentials = _calamari_credentials(db)
+    email = (member.email or "").strip().lower()
+    if not credentials or not email:
+        return []
+    end = today + timedelta(days=work_schedules.REMINDER_HORIZON_DAYS)
+    fingerprint = hashlib.sha256(json.dumps(credentials).encode()).hexdigest()
+    key = ("announcement", member.tenant_id, member.id, email, today, fingerprint)
+    with _schedule_holiday_cache_lock:
+        cached = _schedule_holiday_cache.get(key)
+        if cached and time.monotonic() < cached[0]:
+            _schedule_holiday_cache.move_to_end(key)
+            return cached[1]
+    try:
+        rows = _calamari_post(*credentials, "holiday/v1/find", {"employee": email,
+                              "from": today.isoformat(), "to": end.isoformat()})
+        entries = work_schedules.calamari_holiday_entries(rows, today, end)
+        ttl = 600
+    except (HTTPException, ValueError, TypeError, KeyError):
+        entries, ttl = [], 120
+    with _schedule_holiday_cache_lock:
+        _schedule_holiday_cache[key] = (time.monotonic() + ttl, entries)
+        _schedule_holiday_cache.move_to_end(key)
+        while len(_schedule_holiday_cache) > 512:
+            _schedule_holiday_cache.popitem(last=False)
+    return entries
+
+
+@app.get("/api/me/holiday-announcements")
+def get_my_holiday_announcements(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    # Only the authenticated employee; no client-supplied member/tenant identifiers.
+    _, config = _work_schedule_config(db, current_member)
+    today = datetime.now(_member_zone(current_member)).date()
+    if not work_schedules.holiday_reminder_settings(config)["enabled"]:
+        return {"today": today.isoformat(), "holidays": []}
+    entries = []
+    if any(not (schedule and schedule.get("calendar_id")) for _, schedule in work_schedules.reminder_days(config, current_member.id, today)):
+        try:
+            entries = _calamari_reminder_entries(db, current_member, today)
+        except HTTPException:
+            # Manual calendars and timers still work if the integration is unavailable.
+            pass
+    return {"today": today.isoformat(), "holidays": work_schedules.upcoming_holiday_announcements(config, current_member.id, today, entries)}
 
 
 @app.get("/api/work-schedules/calamari-holidays")
