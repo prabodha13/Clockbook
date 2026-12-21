@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Lock,Plus,GripVertical,Bell,CalendarDays,CalendarClock,AlertCircle,ChevronUp,ChevronDown} from 'lucide-react';
-import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,meetingConflict,actualStartLabel,plannedRangeLabel,dragSchedulePreview,unscheduledPreview} from './workweekCalendar.js';
+import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,meetingConflict,actualStartLabel,plannedRangeLabel,dragSchedulePreview,unscheduledPreview,readUnscheduledCollapsed,saveUnscheduledCollapsed} from './workweekCalendar.js';
 import {createDragScroller,dayFromTarget} from './mcpDragScroll.js';
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import {isActivePlannedTask} from './workweekDates.js';
@@ -9,12 +9,17 @@ const labelDate=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZ
 
 // The calendar uses the same queued tasks, scope, drag selection, audit and
 // move endpoint as the original board. No parallel task records or timers.
-export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAvailable=()=>false,canDropSlot=()=>true,today,busy,groupingReady,initialLoading=false,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
+export default function WorkweekCalendar({preferenceScope="",days,columns,queuedTasks=[],dragFromAvailable=()=>false,canDropSlot=()=>true,today,busy,groupingReady,initialLoading=false,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
   const calendar=useRef(null),scroller=useRef(null),resizeCleanup=useRef(null),viewAnchor=useRef(null);
   const [target,setTarget]=useState(''),[editor,setEditor]=useState(null),[resize,setResize]=useState(null);
-  // Keep the compact row visible by default. A day can reveal all its cards
-  // without introducing a second scroll container or changing the schedule.
-  const [untimedCollapsed,setUntimedCollapsed]=useState(false);
+  // Start collapsed unless this signed-in viewer explicitly chose otherwise.
+  // Task refreshes never write or reset the preference.
+  const [untimedPreference,setUntimedPreference]=useState(()=>({scope:preferenceScope,collapsed:readUnscheduledCollapsed(preferenceScope)}));
+  const untimedCollapsed=untimedPreference.scope===preferenceScope?untimedPreference.collapsed:readUnscheduledCollapsed(preferenceScope);
+  function setUntimedCollapsed(collapsed){
+    setUntimedPreference({scope:preferenceScope,collapsed});
+    saveUnscheduledCollapsed(preferenceScope,collapsed);
+  }
   const expansionScope=member.id+':'+days[0];
   const [expansion,setExpansion]=useState({scope:'',days:[]});
   const expandedDays=expansion.scope===expansionScope?expansion.days:[];
@@ -30,7 +35,7 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
   }
   function toggleUntimed(){
     if(!untimedCollapsed)setExpansion({scope:expansionScope,days:[]});
-    setUntimedCollapsed(v=>!v);
+    setUntimedCollapsed(!untimedCollapsed);
   }
   const dropAllowedRef=useRef(canDropSlot);dropAllowedRef.current=canDropSlot;
   const [fittedHourHeight,setFittedHourHeight]=useState(null);

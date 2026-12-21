@@ -14,6 +14,18 @@ export function slotMinuteAtOffset(offset,start,end,hourHeight){
 export const hasPlannedStart=t=>Number.isInteger(t?.planned_start_minute)&&t.planned_start_minute>=0&&t.planned_start_minute<MINUTES_PER_DAY;
 // A bounded preview keeps the shared date-only row compact even with many
 // tasks or all-day events. Expansion is display-only; the source arrays stay intact.
+// Store only the viewer's explicit display preference, not tasks or dates.
+const UNSCHEDULED_PREFERENCE_KEY='clockbook.planner.unscheduled.v1:';
+export function readUnscheduledCollapsed(scope,storage){
+  if(!scope)return true;
+  try{return (storage??window.localStorage).getItem(UNSCHEDULED_PREFERENCE_KEY+scope)!=='expanded';}
+  catch{return true;}
+}
+export function saveUnscheduledCollapsed(scope,collapsed,storage){
+  if(!scope)return;
+  try{(storage??window.localStorage).setItem(UNSCHEDULED_PREFERENCE_KEY+scope,collapsed?'collapsed':'expanded');}
+  catch{}
+}
 export const UNSCHEDULED_PREVIEW_LIMIT=3;
 export function unscheduledPreview(rows,events,expanded=false){
   const visibleRows=expanded?rows:rows.slice(0,UNSCHEDULED_PREVIEW_LIMIT);
