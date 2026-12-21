@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const component=readFileSync(new URL('../src/WorkScheduleSettings.jsx',import.meta.url),'utf8');
+const css=readFileSync(new URL('../src/workScheduleSettings.css',import.meta.url),'utf8');
+assert.match(component,/className="ws-calendar-controls"><label>Holiday calendar/);
+assert.match(component,/className="ws-calendar-form" onSubmit=/);
+assert.match(css,/\.ws-calendar-controls,\.ws-calendar-form\{[^}]*align-items:flex-end[^}]*flex-wrap:wrap/);
+assert.match(css,/\.ws-calendar-controls \.cb-input,\.ws-calendar-form>\.cb-btn\{height:38px;box-sizing:border-box\}/);
+assert.match(css,/\.ws-calendar-controls>label\{flex:0 1 340px/);
+console.log('PASS: holiday calendar controls share bottom alignment and 38px height; wrapping and compact width retained');
