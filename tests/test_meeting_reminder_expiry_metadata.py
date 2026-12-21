@@ -29,7 +29,7 @@ def test_meeting_reminder_returns_end_time_without_changing_eligibility(monkeypa
             raise_for_status=lambda:None,json=lambda:{'items':events}))
         result=main.get_meeting_now(member,db)
         assert result=={'connected':True,'meeting':{'id':'active','summary':'Current meeting',
-                       'starts_at':stamp(start),'ends_at':stamp(end)}}
+                       'starts_at':stamp(start),'ends_at':stamp(end),'meet_url':'https://meet.example/active'}}
         assert db.query(models.TaskInstance).count()==0
         client=models.Client(name='Meeting client')
         db.add(client);db.flush()
@@ -38,3 +38,22 @@ def test_meeting_reminder_returns_end_time_without_changing_eligibility(monkeypa
         db.commit()
         # Existing duplicate suppression remains in effect.
         assert main.get_meeting_now(member,db)=={'connected':True,'meeting':None}
+
+
+def test_meeting_reminder_returns_video_entry_point(monkeypatch):
+    with database.SessionLocal() as db:
+        tenant=_tenant(db,'meeting-link-entry-point')
+        member=_member(db,tenant.id,'meeting-link-entry-point@example.com')
+        member.google_refresh_token='test-only'
+        db.commit()
+        now=datetime.utcnow()
+        stamp=lambda value:value.isoformat()+'Z'
+        event={'id':'entry-point','summary':'Video meeting',
+               'conferenceData':{'entryPoints':[{'entryPointType':'phone','uri':'tel:+123'},
+                   {'entryPointType':'video','uri':'https://meet.google.com/abc-defg-hij'}]},
+               'start':{'dateTime':stamp(now+timedelta(minutes=1))},
+               'end':{'dateTime':stamp(now+timedelta(minutes=30))}}
+        monkeypatch.setattr(main,'get_google_access_token',lambda *_:'test-token')
+        monkeypatch.setattr(main.httpx,'get',lambda *args,**kwargs:SimpleNamespace(
+            raise_for_status=lambda:None,json=lambda:{'items':[event]}))
+        assert main.get_meeting_now(member,db)['meeting']['meet_url']=='https://meet.google.com/abc-defg-hij'
