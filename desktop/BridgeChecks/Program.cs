@@ -57,6 +57,19 @@ static async Task WaitDisconnected(Bridge bridge)
     for (int i=0; i<50 && bridge.Connected; i++) await Task.Delay(20);
     await Task.Delay(100);
 }
+// Layout regressions run on the same Windows runner before signing the installer.
+Require(QuickSwitchLayout.TimerHeight(34,76,false,false,false)==34,"idle timer uses compact height");
+Require(QuickSwitchLayout.TimerHeight(34,76,true,false,false)==76,"running timer expands");
+Require(QuickSwitchLayout.TimerHeight(34,76,false,true,true)==76,"confirmation refresh keeps timer panel stable");
+Require(QuickSwitchLayout.TimerHeight(34,76,false,false,true)==34,"paused timer releases list space");
+Require(QuickSwitchLayout.RowHeight(32,15,2,8,51)==57,"task row reserves two title lines and detail");
+Require(QuickSwitchLayout.RowHeight(400,100,2,8,51)==255,"WinForms row height limit");
+Require(QuickSwitchLayout.WrapTitle("Short title",s=>s.Length<=20)==("Short title",""),"short task title remains on one line");
+Require(QuickSwitchLayout.WrapTitle("Checking Karbon and clearing comments",s=>s.Length<=20)==("Checking Karbon and","clearing comments"),"long task title wraps on a word boundary");
+Require(QuickSwitchLayout.WrapTitle("12345678901234567890",s=>s.Length<=10)==("1234567890","1234567890"),"unbroken task title wraps");
+Require(QuickSwitchLayout.WrapTitle("A😀BC",s=>s.Length<=3)==("A😀","BC"),"task title never splits a surrogate pair");
+Require(QuickSwitchLayout.WrapTitle("A\r\nB",s=>s.Length<=4)==("A  B",""),"embedded newline is rendered safely");
+Require(QuickSwitchLayout.TimeLabel(3660)=="1h 01m" && QuickSwitchLayout.TimeLabel(0)=="0m","compact recorded time labels");
 Require(await Rejected(async () => {using var client=await Open(origin);}),"no unsolicited connections before pairing");
 string code = bridge.NewCode();
 Require(code.Length == 64,"256-bit one-time code");

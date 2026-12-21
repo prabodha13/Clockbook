@@ -40,7 +40,15 @@ internal sealed class Companion : Form
     readonly Label message = new() { Dock = DockStyle.Fill, ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Margin = System.Windows.Forms.Padding.Empty };
     readonly Button action = new() { Text = "Select a task", Dock = DockStyle.Fill, Enabled = false };
     readonly Label help = new() { Text = "↑ ↓  Navigate     Enter  Confirm     Esc  Hide", Dock = DockStyle.Fill, ForeColor = Muted, Font = new Font("Segoe UI", 9), TextAlign = ContentAlignment.MiddleLeft, Margin = System.Windows.Forms.Padding.Empty };
+    readonly Font rowTitleFont = new("Segoe UI Semibold", 10);
     readonly Font rowDetailFont = new("Segoe UI", 9);
+    readonly ToolTip rowTip = new() { InitialDelay = 500, ReshowDelay = 200, AutoPopDelay = 10000 };
+    static readonly Color SelectedRow = Color.FromArgb(214, 233, 220);
+    const TextFormatFlags RowTextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+    int compactTrackingHeight, expandedTrackingHeight;
+    bool trackingExpanded;
+    string hoverTip = "";
+
     string serviceMessage = "";
     int uiDpi = 96;
     bool applyingLayout;
@@ -86,6 +94,9 @@ internal sealed class Companion : Form
         search.AccessibleName = "Search client or task"; results.AccessibleName = "Eligible tasks";
         search.TabIndex=0; results.TabIndex=1; action.TabIndex=2; currently.TabIndex=3; pause.TabIndex=0; title.TabIndex=4;
         results.DrawItem += DrawRow; results.SelectedIndexChanged += (_, _) => { if (!updatingRows) UpdateButtons(); };
+        results.MouseMove += (_, e) => UpdateRowTip(e.Location);
+        results.MouseLeave += (_, _) => ClearRowTip();
+        results.MouseWheel += (_, _) => ClearRowTip();
         results.DoubleClick += (_, _) => Act(results.SelectedItem as TaskRow);
         action.Click += (_, _) => Act(results.SelectedItem as TaskRow); pause.Click += (_, _) => Act(running,true);
         search.TextChanged += (_, _) => { dirty = true; awaitingQuery = true; queued = null; UpdateButtons(); };
@@ -137,20 +148,30 @@ internal sealed class Companion : Form
         // Owner-drawn rows and native controls must scale together, including 150/200% displays.
         using var g = CreateGraphics();
         int line = TextRenderer.MeasureText(g,"Ag",Font).Height;
-        int detail = TextRenderer.MeasureText(g,"Ag",rowDetailFont).Height;
+        int detail = TextRenderer.MeasureText(g,"Ag",rowDetailFont,new Size(int.MaxValue,int.MaxValue),RowTextFlags).Height;
+        int titleLine = TextRenderer.MeasureText(g,"Ag",rowTitleFont,new Size(int.MaxValue,int.MaxValue),RowTextFlags).Height;
+        int trackingLine = TextRenderer.MeasureText(g,"Ag",tracking.Font).Height;
         int header = TextRenderer.MeasureText(g,"Ag",caption.Font).Height;
-        Padding = new Padding(D(14));
-        int[] heights = { Math.Max(D(42),header+D(10)), Math.Max(D(94),line*3+D(16)),
-            Math.Max(D(62),detail+search.PreferredHeight+D(10)), Math.Max(D(30),detail+D(8)),
-            0,Math.Max(D(58),detail*3+D(8)),Math.Max(D(44),line+D(12)),Math.Max(D(32),detail+D(8)) };
+        Padding = new Padding(D(12));
+        compactTrackingHeight = Math.Max(D(34),trackingLine+D(12));
+        expandedTrackingHeight = Math.Max(D(76),trackingLine*4+D(12));
+        int timerHeight = QuickSwitchLayout.TimerHeight(compactTrackingHeight,expandedTrackingHeight,running!=null,awaitingRefresh,trackingExpanded);
+        trackingExpanded = timerHeight == expandedTrackingHeight;
+        int searchLabelHeight = Math.Max(D(17),detail);
+        int[] heights = { Math.Max(D(34),header+D(8)), timerHeight,
+            Math.Max(D(46),searchLabelHeight+search.PreferredHeight+D(9)), Math.Max(D(24),detail+D(6)),
+            0,Math.Max(D(34),detail*2+D(4)),Math.Max(D(36),line+D(10)),Math.Max(D(25),detail+D(6)) };
         for (int i=0;i<heights.Length;i++) if(i!=4) layout.RowStyles[i].Height=heights[i];
-        caption.Padding = new Padding(D(12),0,D(8),0);
-        currently.Padding = new Padding(D(10)); pause.Width = Math.Max(D(90),TextRenderer.MeasureText(g,"Pause",pause.Font).Width+D(20));
-        searchPanel.Padding = new Padding(0,D(8),0,0);
-        searchLabel.Height = Math.Max(D(21),detail);
-        search.Height = search.PreferredHeight; action.Margin = new Padding(0,D(3),0,D(3));
-        results.ItemHeight = Math.Min(255,Math.Max(D(64),line+detail+D(14)));
-        int fixedHeight = heights.Sum()+Padding.Vertical;
+        caption.Padding = new Padding(D(10),0,D(8),0);
+        currently.Padding = new Padding(D(8),D(5),D(8),D(5));
+        pause.Width = Math.Max(D(78),TextRenderer.MeasureText(g,"Pause",pause.Font).Width+D(16));
+        searchPanel.Padding = new Padding(0,D(6),0,0);
+        searchLabel.Height = searchLabelHeight;
+        search.Height = search.PreferredHeight; action.Margin = new Padding(0,D(2),0,D(2));
+        results.ItemHeight = QuickSwitchLayout.RowHeight(titleLine*2,detail,D(2),D(8),D(51));
+        // Reserve enough minimum space even when a timer starts. Changing timer
+        // state only changes this row, never the user's chosen window bounds.
+        int fixedHeight = heights.Sum()+Padding.Vertical+expandedTrackingHeight-timerHeight;
         int chromeW = Width - ClientSize.Width, chromeH = Height - ClientSize.Height;
         int availableW = Math.Max(1,work.Width-D(12)-chromeW), availableH = Math.Max(1,work.Height-D(12)-chromeH);
         int minW = Math.Min(availableW,Math.Max(D(420),TextRenderer.MeasureText(g,caption.Text,caption.Font).Width+Padding.Horizontal+D(22)));
@@ -219,6 +240,7 @@ internal sealed class Companion : Form
         if (key == Keys.Escape) { HideWindow(); return true; }
         if ((search.Focused || results.Focused) && (key == Keys.Up || key == Keys.Down))
         {
+            ClearRowTip();
             if (results.Items.Count > 0) results.SelectedIndex = Math.Clamp(results.SelectedIndex + (key == Keys.Up ? -1 : 1), 0, results.Items.Count - 1);
             return true;
         }
@@ -233,9 +255,10 @@ internal sealed class Companion : Form
         Clear(); search.Text = "";
         var screen = Screen.FromHandle(previousWindow);
         var point = new Point(prefs.X,prefs.Y);
-        if (!Screen.AllScreens.Any(s => s.WorkingArea.Contains(new Rectangle(point, Size))))
+        var savedScreen = prefs.X == -1 && prefs.Y == -1 ? null : Screen.AllScreens.FirstOrDefault(s => s.WorkingArea.Contains(point));
+        if (savedScreen == null)
             point = new Point(screen.WorkingArea.Left + (screen.WorkingArea.Width - Width) / 2, screen.WorkingArea.Top + (screen.WorkingArea.Height - Height) / 3);
-        Location = point; Show(); ApplyDpiLayout(DeviceDpi,Screen.FromHandle(Handle).WorkingArea); Activate(); search.Focus();
+        Location = point; Show(); ApplyDpiLayout(DeviceDpi,(savedScreen ?? Screen.FromHandle(Handle)).WorkingArea); Activate(); search.Focus();
         if (!bridge.Connected) SetMessage("Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray.");
         else { SetMessage("Loading your tasks…"); RequestRead(true); }
     }
@@ -341,7 +364,18 @@ internal sealed class Companion : Form
         settings.Controls.Add(keys,0,3); settings.Controls.Add(save,0,4); save.Dock=DockStyle.Bottom; dialog.Controls.Add(settings); dialog.AcceptButton=save; PrepareDialog(dialog,380,220); dialogOpen = true; try { dialog.ShowDialog(); } finally { dialogOpen = false; }
     }
     Preferences LoadPreferences() { try { return JsonSerializer.Deserialize<Preferences>(File.ReadAllText(prefPath)) ?? new(); } catch { return new(); } }
-    void Save() { try { if (Visible && !applyingLayout) prefs = prefs with {X=Left,Y=Top,Width=(int)Math.Round(ClientSize.Width*96.0/uiDpi),Height=(int)Math.Round(ClientSize.Height*96.0/uiDpi)}; Directory.CreateDirectory(Path.GetDirectoryName(prefPath)!); File.WriteAllText(prefPath,JsonSerializer.Serialize(prefs)); } catch {} }
+    void Save()
+    {
+        string tmp = prefPath + ".tmp";
+        try
+        {
+            if (Visible && !applyingLayout) prefs = prefs with {X=Left,Y=Top,Width=(int)Math.Round(ClientSize.Width*96.0/uiDpi),Height=(int)Math.Round(ClientSize.Height*96.0/uiDpi)};
+            Directory.CreateDirectory(Path.GetDirectoryName(prefPath)!);
+            File.WriteAllText(tmp,JsonSerializer.Serialize(prefs));
+            File.Move(tmp,prefPath,true);
+        }
+        catch { try { File.Delete(tmp); } catch {} }
+    }
     void SetMessage(string value) { serviceMessage = value; message.Text = value; }
     void UpdateSelectionMessage()
     {
@@ -354,6 +388,7 @@ internal sealed class Companion : Form
     {
         pending = null; pendingAction = false; queued = null; awaitingRefresh = false; awaitingQuery = false;
         snapshotAt = default; confirmedUntil = default;
+        ClearRowTip();
         running = null; previousTaskId = null; results.Items.Clear(); tracking.Text = "No timer available"; dirty = false; UpdateButtons();
     }
     // A passive read must not change the appearance of the action buttons.
@@ -368,6 +403,7 @@ internal sealed class Companion : Form
         if (pause.Enabled != canPause) pause.Enabled = canPause;
         if (action.Enabled != canAct) action.Enabled = canAct;
         if (pause.Visible != (running != null)) pause.Visible = running != null;
+        UpdateTrackingLayout();
         Color pauseColor = canPause ? Color.White : Soft, actionColor = canAct ? Green : Line, textColor = canAct ? Color.White : Muted;
         if (pause.BackColor != pauseColor) pause.BackColor = pauseColor;
         if (action.BackColor != actionColor) action.BackColor = actionColor;
@@ -437,6 +473,7 @@ internal sealed class Companion : Form
             if (changed)
             {
                 int scroll = results.TopIndex;
+                ClearRowTip();
                 updatingRows = true; results.BeginUpdate();
                 try
                 {
@@ -509,30 +546,64 @@ internal sealed class Companion : Form
         if (pending == null && bridge.Connected && (dirty || (DateTime.UtcNow-lastRead).TotalSeconds >= 4)) RequestRead(false);
         UpdateTracking(); UpdateButtons();
     }
+    void UpdateTrackingLayout()
+    {
+        if (compactTrackingHeight == 0 || applyingLayout) return;
+        int next = QuickSwitchLayout.TimerHeight(compactTrackingHeight,expandedTrackingHeight,running!=null,awaitingRefresh,trackingExpanded);
+        if (layout.RowStyles[1].Height == next) return;
+        trackingExpanded = next == expandedTrackingHeight;
+        layout.RowStyles[1].Height = next;
+    }
+    void ClearRowTip()
+    {
+        if (hoverTip.Length == 0) return;
+        hoverTip = "";
+        rowTip.Hide(results);
+        rowTip.SetToolTip(results, "");
+    }
+    void UpdateRowTip(Point point)
+    {
+        int index = results.IndexFromPoint(point);
+        if (sessionLocked || !Visible || !bridge.Connected || index < 0 || results.Items[index] is not TaskRow row)
+        { ClearRowTip(); return; }
+        string tip = row.name + "\r\n" + row.client;
+        if (hoverTip == tip) return;
+        ClearRowTip();
+        hoverTip = tip;
+        rowTip.SetToolTip(results, tip);
+    }
     void DrawRow(object? sender, DrawItemEventArgs e)
     {
         if (e.Index < 0 || e.Index >= results.Items.Count || results.Items[e.Index] is not TaskRow row) return;
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        using var bg = new SolidBrush(selected ? Soft : Color.White);
+        using var bg = new SolidBrush(selected ? SelectedRow : Color.White);
         e.Graphics.FillRectangle(bg,e.Bounds);
-        using var separator = new Pen(Line);
-        e.Graphics.DrawLine(separator,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right,e.Bounds.Bottom-1);
-        if (selected) { using var accent = new SolidBrush(Green); e.Graphics.FillRectangle(accent,e.Bounds.Left,e.Bounds.Top,D(3),e.Bounds.Height); }
-        var font = results.Font;
-        int pad=D(12), actionWidth=Math.Max(D(104),TextRenderer.MeasureText(e.Graphics,"Unavailable",rowDetailFont).Width+D(4)), inner=Math.Max(1,e.Bounds.Width-pad*2-actionWidth);
-        int line=TextRenderer.MeasureText(e.Graphics,"Ag",font).Height, detailHeight=TextRenderer.MeasureText(e.Graphics,"Ag",rowDetailFont).Height;
-        int top=e.Bounds.Y+Math.Max(D(3),(e.Bounds.Height-line-detailHeight-D(3))/2);
-        TextRenderer.DrawText(e.Graphics,row.name,font,new Rectangle(e.Bounds.X+pad,top,inner,line),Ink,TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
-        string detail = (row.id == previousTaskId ? "Previously active · " : "") + row.client + (row.status == "paused" ? $" · {row.elapsed/60}m" : "");
-        TextRenderer.DrawText(e.Graphics,detail,rowDetailFont,new Rectangle(e.Bounds.X+pad,top+line+D(3),inner,detailHeight),Muted,TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding);
+        using var separator = new Pen(selected ? Color.FromArgb(177,205,186) : Line);
+        e.Graphics.DrawLine(separator,e.Bounds.Left,e.Bounds.Bottom-1,e.Bounds.Right-1,e.Bounds.Bottom-1);
+        if (selected) { using var accent = new SolidBrush(Green); e.Graphics.FillRectangle(accent,e.Bounds.Left,e.Bounds.Top,D(4),e.Bounds.Height-1); }
+        int WidthOf(string value, Font font) => TextRenderer.MeasureText(e.Graphics,value,font,new Size(int.MaxValue,int.MaxValue),RowTextFlags).Width;
+        int pad=D(10), actionWidth=Math.Max(D(82),WidthOf("Unavailable",rowDetailFont)+D(4));
+        int inner=Math.Max(1,e.Bounds.Width-pad*2-actionWidth-D(6));
+        int line=TextRenderer.MeasureText(e.Graphics,"Ag",rowTitleFont,new Size(int.MaxValue,int.MaxValue),RowTextFlags).Height;
+        int detailHeight=TextRenderer.MeasureText(e.Graphics,"Ag",rowDetailFont,new Size(int.MaxValue,int.MaxValue),RowTextFlags).Height;
+        var (first,second)=QuickSwitchLayout.WrapTitle(row.name,value=>WidthOf(value,rowTitleFont)<=inner);
+        int titleHeight = line * (second.Length == 0 ? 1 : 2);
+        int top=e.Bounds.Y+Math.Max(D(2),(e.Bounds.Height-titleHeight-detailHeight-D(2))/2);
+        var flags = RowTextFlags | TextFormatFlags.EndEllipsis;
+        TextRenderer.DrawText(e.Graphics,first,rowTitleFont,new Rectangle(e.Bounds.X+pad,top,inner,line),Ink,flags);
+        if (second.Length > 0)
+            TextRenderer.DrawText(e.Graphics,second,rowTitleFont,new Rectangle(e.Bounds.X+pad,top+line,inner,line),Ink,flags);
+        string detail = row.client + (row.status != "todo" || row.elapsed > 0 ? $" · {QuickSwitchLayout.TimeLabel(row.elapsed)}" : "") +
+            (row.id == previousTaskId ? " · Last active" : "");
+        TextRenderer.DrawText(e.Graphics,detail,rowDetailFont,new Rectangle(e.Bounds.X+pad,top+titleHeight+D(2),inner,detailHeight),Muted,flags);
         string right = row.blocked ? "Unavailable" : row.Action;
-        TextRenderer.DrawText(e.Graphics,right,rowDetailFont,new Rectangle(e.Bounds.Right-pad-actionWidth,e.Bounds.Top,actionWidth,e.Bounds.Height),row.blocked?Muted:Green,TextFormatFlags.Right|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(e.Graphics,right,rowDetailFont,new Rectangle(e.Bounds.Right-pad-actionWidth,e.Bounds.Top,actionWidth,e.Bounds.Height),row.blocked?Muted:Green,flags|TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
         if ((e.State & DrawItemState.Focus)!=0) e.DrawFocusRectangle();
     }
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (!exited && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HideWindow(); return; }
         Save(); timer.Stop(); SystemEvents.SessionSwitch -= SessionChanged; SystemEvents.PowerModeChanged -= PowerChanged;
-        if (registered) UnregisterHotKey(Handle,HotkeyId); if (hideRegistered) UnregisterHotKey(Handle,HideHotkeyId); tray.Visible = false; tray.Dispose(); bridge.Dispose(); appIcon?.Dispose(); rowDetailFont.Dispose(); base.OnFormClosing(e);
+        if (registered) UnregisterHotKey(Handle,HotkeyId); if (hideRegistered) UnregisterHotKey(Handle,HideHotkeyId); tray.Visible = false; tray.Dispose(); bridge.Dispose(); appIcon?.Dispose(); rowTip.Dispose(); rowTitleFont.Dispose(); rowDetailFont.Dispose(); base.OnFormClosing(e);
     }
 }
