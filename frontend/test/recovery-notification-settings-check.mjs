@@ -28,7 +28,21 @@ assert.match(app,/MANAGE_RECOVERY_NOTIFICATIONS: "manage_recovery_notifications"
 assert.match(app,/canManageRecoveryNotifications = \(realIsSuperAdmin && viewMode === "super_admin"\) \|\| \(currentUser\?\.role === "admin" && hasAdditionalPermission\(currentUser, ACCESS_PERMISSION\.MANAGE_RECOVERY_NOTIFICATIONS\)\)/);
 assert.match(app,/checkbox\(ACCESS_PERMISSION\.MANAGE_RECOVERY_NOTIFICATIONS,[^\n]+, true\)/);
 assert.match(app,/canManageRecoveryNotifications && activeWorkspaceId/);
-assert.match(app,/<RecoveryNotificationSettings[^\n]+readOnly=\{realIsSuperAdmin && viewMode !== "super_admin"\}/);
+// The effective user already contains the demo profile's granted permissions.
+assert.doesNotMatch(app,/<RecoveryNotificationSettings[^\n]+readOnly=/);
+assert.match(app,/realIsSuperAdmin && effectiveRole === "admin" \? \{\s*additional_permissions: demoAdminPermissions,/);
+assert.match(ui,/function RecoveryNotificationSettings\(\{readOnly=false\}\)/);
+const gate=app.match(/const canManageRecoveryNotifications = ([^;]+);/)[1];
+const permission="manage_recovery_notifications";
+const canEdit=(realIsSuperAdmin,viewMode,currentUser)=>Function("realIsSuperAdmin","viewMode","currentUser","hasAdditionalPermission","ACCESS_PERMISSION","return "+gate)(
+  realIsSuperAdmin,viewMode,currentUser,(m,p)=>m?.additional_permissions?.includes(p)===true,{MANAGE_RECOVERY_NOTIFICATIONS:permission});
+assert.equal(canEdit(true,"super_admin",{role:"super_admin"}),true);
+for(const realIsSuperAdmin of [true,false]){
+  assert.equal(canEdit(realIsSuperAdmin,"admin",{role:"admin",additional_permissions:[permission]}),true);
+  assert.equal(canEdit(realIsSuperAdmin,"admin",{role:"admin",additional_permissions:[]}),false);
+  assert.equal(canEdit(realIsSuperAdmin,"member",{role:"member",additional_permissions:[permission]}),false);
+}
+console.log("PASS: granted demo Admin permissions enable the same editable recovery controls; ungranted Admins and member mode remain denied");
 assert.match(app,/const NO_TRACK_THRESHOLD_MS = 10 \* 60 \* 1000;/);
 assert.match(app,/const CHECK_MS = 15000;/);
 assert.match(app,/if \(idleNoTrackAlertRef\.current\) return;/);
