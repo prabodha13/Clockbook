@@ -13329,6 +13329,7 @@ export default function App() {
       // workspace switch starts fresh; refreshes and redeploys within the same workspace keep it.
       clearNoTrackCountdownStart();
       const result = await api.switchWorkspace(tenantId);
+      quickSwitch.disconnect();
       clearNavigation();
       setToken(result.token);
       // Reloading after a workspace switch deliberately clears all tenant-owned UI state,
@@ -13523,6 +13524,7 @@ export default function App() {
   }
 
   async function handleLogout() {
+    quickSwitch.disconnect();
     try {
       await api.logout();
     } catch (err) {
@@ -15409,8 +15411,8 @@ export default function App() {
     });
   };
   const quickSwitch = useQuickSwitch({
-    scope: authState === "ready" && !duplicateTabBlocked && currentUser && !dataLoading && !loadError
-      ? JSON.stringify([activeWorkspaceId, currentUser.id, effectiveRole]) : "",
+    scope: authState === "ready" && !duplicateTabBlocked && currentUser && activeWorkspaceId && !dataLoading && !loadError
+      ? JSON.stringify([activeWorkspaceId, currentUser.id, effectiveRole, localTabIdRef.current]) : "",
     token: quickSwitchToken,
     canConnect: () => !!quickSwitchToken && getToken() === quickSwitchToken && !duplicateTabBlocked && authState === "ready",
     ready: () => !isScreenLockedRef.current && !karbonFormBlocked && !karbonFormPreview && !sleepAlertRef.current &&

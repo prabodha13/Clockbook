@@ -6,57 +6,166 @@ const BRIDGE = "ws://127.0.0.1:47391/quick-switch";
 const ORIGIN = "https://clockbook.up.railway.app";
 const PAIR_CODE = /^[A-Fa-f0-9]{64}$/;
 const ERROR = "ClockBook is not ready. Open ClockBook and resolve any pending checks.";
+// Only a reload of the same signed-in tab can use this separate credential.
+const RESUME_STORAGE = "clockbook-quick-switch-resume-v2";
+function clearResume() { try { sessionStorage.removeItem(RESUME_STORAGE); } catch (_) {} }
+function readResume() {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(RESUME_STORAGE) || "null");
+    return value && PAIR_CODE.test(value.key || "") && PAIR_CODE.test(value.binding || "") ? value : null;
+  } catch (_) { return null; }
+}
+function saveResume(binding, key) {
+  try { sessionStorage.setItem(RESUME_STORAGE, JSON.stringify({binding,key})); } catch (_) {}
+}
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
+function newKey() { return hex(crypto.getRandomValues(new Uint8Array(32))); }
+async function sessionBinding(scope, token) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([scope,token])))));
+}
+function isReload() {
+  try { return performance.getEntriesByType("navigation")[0]?.type === "reload"; } catch (_) { return false; }
+}
 export function useQuickSwitch(options) {
   const live = useRef(options);
   live.current = options;
   const socket = useRef(null);
+  const operation = useRef(0);
+  const retry = useRef(null);
+  const pairedVersion = useRef(0);
+  const identity = useRef(null);
+  const reload = useRef(isReload());
   const [status, setStatus] = useState("Disconnected");
-  function disconnect() {
+  function stopTransport(forget) {
+    operation.current++;
+    clearTimeout(retry.current);
     const old = socket.current;
     socket.current = null;
+    if (forget) {
+      clearResume();
+      reload.current = false;
+      if (old?.readyState === WebSocket.OPEN && pairedVersion.current === 2) {
+        try { old.send('{"v":2,"type":"forget"}'); } catch (_) {}
+      }
+    }
+    pairedVersion.current = 0;
     if (old) old.close();
+  }
+  function disconnect() {
+    stopTransport(true);
     setStatus("Disconnected");
   }
+  function eligible(scope, token) {
+    return !!scope && !!token && live.current.scope === scope && live.current.token === token &&
+      live.current.canConnect() && window.top === window && location.origin === ORIGIN;
+  }
   useEffect(() => {
-    const close = () => disconnect();
-    window.addEventListener("pagehide", close);
-    window.addEventListener("clockbook-session-revoked", close);
-    window.addEventListener("offline", close);
+    // A reload and a tab close both close the transport. Only a reload can
+    // resume, and the companion enforces a short grace period independently.
+    const hide = () => stopTransport(false);
+    const show = event => { if (event.persisted) disconnect(); };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
+    window.addEventListener("clockbook-session-revoked", disconnect);
+    window.addEventListener("offline", disconnect);
     return () => {
-      window.removeEventListener("pagehide", close);
-      window.removeEventListener("clockbook-session-revoked", close);
-      window.removeEventListener("offline", close);
-      disconnect();
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+      window.removeEventListener("clockbook-session-revoked", disconnect);
+      window.removeEventListener("offline", disconnect);
+      stopTransport(false);
     };
-  }, [options.scope, options.token]);
-  function connect(value) {
-    const code = value.trim();
-    if (!PAIR_CODE.test(code) || !live.current.scope || !live.current.canConnect() || window.top !== window ||
-        location.origin !== ORIGIN) { setStatus("Pairing unavailable. Check the code and ClockBook session."); return; }
-    disconnect();
-    const scope = live.current.scope, token = live.current.token;
-    let ws;
-    try { ws = new WebSocket(BRIDGE); } catch (_) { setStatus("Could not connect to the companion."); return; }
-    socket.current = ws;
+  }, []);
+  useEffect(() => {
+    const {scope,token} = options;
+    if (!token) { disconnect(); identity.current = null; return; }
+    // During initial loading, wait for the verified user/workspace scope.
+    if (!scope || !eligible(scope,token)) {
+      if (identity.current) { disconnect(); identity.current = null; }
+      return;
+    }
+    if (identity.current) {
+      if (identity.current.scope !== scope || identity.current.token !== token) disconnect();
+      identity.current = {scope,token};
+      return;
+    }
+    identity.current = {scope,token};
+    const saved = reload.current ? readResume() : null;
+    reload.current = false;
+    if (!saved) { clearResume(); return; }
+    const op = ++operation.current;
+    // Never allow a saved credential to cross a login or workspace change.
     setStatus("Connecting…");
+    (async () => {
+      try {
+        const binding = await sessionBinding(scope, token);
+        if (operation.current !== op || !eligible(scope,token)) return;
+        if (binding !== saved.binding) { disconnect(); return; }
+        const attempt = n => {
+          if (operation.current !== op || !eligible(scope,token)) return;
+          let next;
+          try { next = newKey(); } catch (_) { disconnect(); return; }
+          openSocket({v:2,type:"resume",key:saved.key,next}, binding, scope, token, op, () => {
+            if (n < 4) retry.current = setTimeout(() => attempt(n+1), 400 * (n+1));
+            else { clearResume(); setStatus("Disconnected. Open the companion to pair again."); }
+          });
+        };
+        attempt(0);
+      } catch (_) { if (operation.current === op) disconnect(); }
+    })();
+  }, [options.scope, options.token]);
+  async function connect(value) {
+    const code = value.trim(), {scope,token} = live.current;
+    if (!PAIR_CODE.test(code) || !eligible(scope,token)) {
+      setStatus("Pairing unavailable. Check the code and ClockBook session."); return;
+    }
+    disconnect();
+    const op = operation.current;
+    setStatus("Connecting…");
+    let binding, next;
+    try { binding = await sessionBinding(scope, token); next = newKey(); } catch (_) {}
+    if (operation.current !== op || !eligible(scope,token)) return;
+    const failure = () => { clearResume(); setStatus("Disconnected. Open the companion to pair again."); };
+    const legacy = () => openSocket({v:1,type:"pair",code}, null, scope, token, op, failure);
+    if (binding && next) {
+      // Older companions reject the v2 handshake without consuming the code.
+      // Retry once with the original v1 handshake for a rolling deployment.
+      openSocket({v:2,type:"pair",code,next}, binding, scope, token, op, () => {
+        retry.current = setTimeout(legacy, 400);
+      });
+    } else legacy();
+  }
+  function openSocket(handshake, binding, scope, token, op, failed) {
+    if (operation.current !== op || !eligible(scope,token)) return;
+    let ws;
+    try { ws = new WebSocket(BRIDGE); } catch (_) { failed(); return; }
+    socket.current = ws;
     let paired = false, busy = false, snapshot = null;
     let seen = new Set(), epoch = 0, snapshotExpires = 0, lastRefresh = 0;
-    const current = () => socket.current === ws && live.current.scope === scope &&
-      live.current.token === token && live.current.canConnect() && ws.readyState === WebSocket.OPEN;
+    const current = () => socket.current === ws && operation.current === op &&
+      eligible(scope,token) && ws.readyState === WebSocket.OPEN;
     const ready = () => current() && live.current.ready();
     const send = data => { if (current()) { try {ws.send(JSON.stringify({v: 1, ...data}));} catch (_) {ws.close();} } };
     const deadline = setTimeout(() => { if (!paired && socket.current === ws) ws.close(); }, 12000);
-    ws.onopen = () => { if (current()) send({type:"pair", code}); else ws.close(); };
+    ws.onopen = () => { if (current()) { try { ws.send(JSON.stringify(handshake)); } catch (_) { ws.close(); } } else ws.close(); };
     ws.onclose = () => {
       clearTimeout(deadline); snapshot = null; seen.clear();
-      if (socket.current === ws) {socket.current = null; setStatus("Disconnected. Open the companion to pair again.");}
+      if (socket.current !== ws || operation.current !== op) return;
+      socket.current = null;
+      pairedVersion.current = 0;
+      if (!paired && eligible(scope,token)) failed();
+      else { clearResume(); setStatus("Disconnected. Open the companion to pair again."); }
     };
     ws.onerror = () => { if (socket.current === ws) ws.close(); };
     ws.onmessage = async ({data}) => {
       if (!current()) { ws.close(); return; }
       if (!paired) {
-        if (data !== '{"v":1,"type":"paired"}') { ws.close(); return; }
-        paired = true; clearTimeout(deadline); setStatus("Connected"); return;
+        if (data !== JSON.stringify({v:handshake.v,type:"paired"})) { ws.close(); return; }
+        paired = true;
+        pairedVersion.current = handshake.v;
+        clearTimeout(deadline);
+        if (handshake.v === 2) saveResume(binding,handshake.next);
+        setStatus("Connected"); return;
       }
       const request = parseQuickSwitchRequest(data);
       if (!request || seen.has(request.id) || seen.size >= 10000) { ws.close(); return; }
