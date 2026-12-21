@@ -5983,10 +5983,56 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
                 schedule_usage[ident] = work_schedules.schedule_usage(config, ident, schedule_day, live_members)
     return {"version": row.version if row else 0, "can_edit_catalogue": edit_catalogue,
             "schedule_usage": schedule_usage,
+            "calamari_connected": _calamari_connected_for_workspace(db),
             "today": datetime.now(_member_zone(current_member)).date().isoformat(),
             "schedules": config["schedules"], "calendars": config["calendars"],
             "members": [{"id": m.id, "name": m.name, "timezone": str(_member_zone(m)),
                          "assignments": config["assignments"].get(m.id, [])} for m in people]}
+
+
+@app.get("/api/work-schedules/calamari-holidays")
+def get_work_schedule_calamari_holidays(member_id: str, year: int, demo_admin: bool = False, refresh: bool = False,
+    current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    scope, _ = _work_schedule_admin_scope(db, current_member, demo_admin)
+    member = scope.filter(models.Member.id == member_id).first()
+    if not member:
+        raise HTTPException(403, "You cannot manage that person")
+    if not 1900 <= year <= 2100:
+        raise HTTPException(422, "Choose a valid year")
+    try:
+        credentials = _calamari_credentials(db)
+    except HTTPException:
+        raise HTTPException(502, "Calamari connection needs attention")
+    if not credentials:
+        raise HTTPException(503, "Calamari is not connected")
+    email = (member.email or "").strip().lower()
+    if not email:
+        raise HTTPException(422, "This employee has no email address to match in Calamari")
+    # Cache by tenant, employee identity and credential hash, never by a browser-supplied email.
+    credential_fingerprint = hashlib.sha256(json.dumps(credentials).encode()).hexdigest()
+    key = (current_member.tenant_id, member.id, email, year, credential_fingerprint)
+    with _schedule_holiday_cache_lock:
+        cached = _schedule_holiday_cache.get(key)
+        if cached and time.monotonic() - cached[0] < (30 if refresh else 300):
+            _schedule_holiday_cache.move_to_end(key)
+            return cached[1]
+    try:
+        start, end = date(year, 1, 1), date(year, 12, 31)
+        rows = _calamari_post(*credentials, "holiday/v1/find", {"employee": email, "from": start.isoformat(), "to": end.isoformat()})
+        entries = work_schedules.calamari_holiday_entries(rows, start, end)
+    except HTTPException as exc:
+        if "INVALID_EMPLOYEE" in str(exc.detail):
+            raise HTTPException(422, "Employee could not be matched in Calamari")
+        raise HTTPException(502, "Could not refresh Calamari holidays. Check the connection and Holidays API permission.")
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(502, "Calamari returned unexpected holiday data. Try again later.")
+    result = {"entries": entries, "synced_at": datetime.now(timezone.utc).isoformat()}
+    with _schedule_holiday_cache_lock:
+        _schedule_holiday_cache[key] = (time.monotonic(), result)
+        _schedule_holiday_cache.move_to_end(key)
+        while len(_schedule_holiday_cache) > 512:
+            _schedule_holiday_cache.popitem(last=False)
+    return result
 
 
 @app.post("/api/work-schedules")
@@ -10770,6 +10816,9 @@ def apply_locked_time_reconciliation(
 # membership/tenant keyed, and never serialises absence details or integration errors.
 from collections import OrderedDict
 from threading import Lock
+
+_schedule_holiday_cache = OrderedDict()
+_schedule_holiday_cache_lock = Lock()
 _personal_leave_cache = OrderedDict()
 _personal_leave_cache_lock = Lock()
 

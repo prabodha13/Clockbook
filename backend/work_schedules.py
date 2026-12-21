@@ -304,3 +304,24 @@ def assign(config, member, payload, today):
     rows = [r for r in rows if r["from"]!=day.isoformat()]
     rows.append({"from":day.isoformat(),"schedule_id":ident})
     config["assignments"][member.id] = sorted(rows,key=lambda r:r["from"])
+
+def calamari_holiday_entries(rows, start, end):
+    """Normalise the documented holiday response, clipped to the chosen year.
+    Do not silently report an empty calendar for malformed provider data."""
+    if not isinstance(rows, list):
+        raise ValueError("Invalid holiday response")
+    entries = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid holiday response")
+        first, last = iso_day(row.get("start")), iso_day(row.get("end"))
+        title = row.get("name")
+        half = row.get("halfDay")
+        period = row.get("halfdayPeriod")
+        if first > last or not isinstance(title, str) or not title.strip() or type(half) is not bool or (half and period not in ("AM", "PM")):
+            raise ValueError("Invalid holiday response")
+        cursor = max(start, first)
+        while cursor <= min(end, last):
+            entries.add((cursor.isoformat(), title.strip()[:250], period.lower() if half else "full"))
+            cursor += timedelta(days=1)
+    return [{"date": d, "name": n, "duration": duration} for d,n,duration in sorted(entries)]
