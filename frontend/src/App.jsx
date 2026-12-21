@@ -15949,7 +15949,7 @@ export default function App() {
         </div>
       )}
       <LocalSpellcheckAssist />
-      {currentUser&&<PlannerReminder key={activeWorkspaceId+":"+currentUser.id} user={currentUser} workspace={activeWorkspaceId} tasks={tasks} now={now} blocked={!!karbonFormBlocked||effectiveRole!==currentUser.role||!!karbonFormPreview} onStart={requestStart} runningTask={myRunningTask}/>}
+      {currentUser&&<PlannerReminder key={activeWorkspaceId+":"+currentUser.id} user={currentUser} workspace={activeWorkspaceId} tasks={tasks} now={now} blocked={!!karbonFormBlocked||meetingPopupsBlocked||!!karbonFormPreview} canStart={effectiveRole===currentUser.role} onStart={requestStart} runningTask={myRunningTask}/>}
       {toast && <div className={`cb-toast ${toast.isError ? "error" : ""}`}>{toast.msg}</div>}
     </div>
   );
