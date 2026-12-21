@@ -5974,7 +5974,15 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
     scope, edit_catalogue = _work_schedule_admin_scope(db, current_member, demo_admin)
     row, config = _work_schedule_config(db, current_member)
     people = scope.order_by(models.Member.name).all()
+    schedule_usage = {}
+    if edit_catalogue:
+        live_members = {m.id for m in db.query(models.Member.id).filter(models.Member.tenant_id==current_member.tenant_id).all()}
+        for ident, schedule in config["schedules"].items():
+            if not schedule.get("archived"):
+                schedule_day = datetime.now(ZoneInfo(schedule["revisions"][-1]["timezone"])).date()
+                schedule_usage[ident] = work_schedules.schedule_usage(config, ident, schedule_day, live_members)
     return {"version": row.version if row else 0, "can_edit_catalogue": edit_catalogue,
+            "schedule_usage": schedule_usage,
             "today": datetime.now(_member_zone(current_member)).date().isoformat(),
             "schedules": config["schedules"], "calendars": config["calendars"],
             "members": [{"id": m.id, "name": m.name, "timezone": str(_member_zone(m)),
@@ -5997,7 +6005,15 @@ def save_work_schedules(payload: dict, demo_admin: bool = False, current_member:
         else:
             if not edit_catalogue:
                 raise HTTPException(403, "Workspace-wide permission is required to change shared schedules or calendars")
-            work_schedules.mutate_catalogue(config, action, payload, datetime.now(_member_zone(current_member)).date())
+            today = datetime.now(_member_zone(current_member)).date()
+            live_members = None
+            if action == "delete_schedule":
+                schedule = config["schedules"].get(payload.get("id"))
+                if schedule:
+                    today = datetime.now(ZoneInfo(schedule["revisions"][-1]["timezone"])).date()
+                # Check all tenant members including people outside the demo view.
+                live_members = {m.id for m in db.query(models.Member.id).filter(models.Member.tenant_id==current_member.tenant_id).all()}
+            work_schedules.mutate_catalogue(config, action, payload, today, live_members)
         value = json.dumps(config, separators=(",", ":"))
         if len(value.encode()) > 2_000_000:
             raise ValueError("Work schedule configuration limit reached")
@@ -6117,6 +6133,7 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
         if configured is not None:
             schedule, full_windows, holiday_remaining, holiday = configured
             gross = work_schedules.total(full_windows)
+            paid_break, unpaid_break = work_schedules.break_minutes(schedule, day)
             holiday_minutes = gross - work_schedules.total(holiday_remaining)
             approved = min(gross, max(0, leave.get(key, 0)/60))
             if leave_status == "error" and holiday_remaining:
@@ -6138,6 +6155,9 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
                 "holiday_minutes": round(holiday_minutes),
                 "holiday_name": holiday["name"] if holiday else None,
                 "scheduled_minutes": round(gross),
+                "paid_scheduled_minutes": round(gross+paid_break),
+                "paid_break_minutes": paid_break,
+                "unpaid_break_minutes": unpaid_break,
                 "working_windows": [list(r) for r in full_windows] if zone_matches else None,
                 "status": "estimate" if uncertainty else "ready",
                 "uncertainty": uncertainty,

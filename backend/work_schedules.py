@@ -53,7 +53,21 @@ def validate_days(days):
             raise ValueError("Breaks cannot overlap")
         if sum(y-x for x,y in clean) >= b-a:
             raise ValueError("A working day must have some working time")
-        result.append({"start": a, "end": b, "breaks": [list(x) for x in clean]})
+        paid = row.get("paid_breaks", [])
+        if not isinstance(paid,list) or len(paid)>len(clean):
+            raise ValueError("Paid breaks must match configured breaks")
+        paid_pairs = []
+        for pair in paid:
+            if not isinstance(pair,list) or len(pair)!=2:
+                raise ValueError("Invalid paid break")
+            interval = (minute(pair[0]),minute(pair[1]))
+            if interval not in clean or interval in paid_pairs:
+                raise ValueError("Paid breaks must match configured breaks")
+            paid_pairs.append(interval)
+        saved = {"start": a, "end": b, "breaks": [list(x) for x in clean]}
+        if paid_pairs:
+            saved["paid_breaks"] = [list(x) for x in sorted(paid_pairs)]
+        result.append(saved)
     return result
 
 
@@ -73,6 +87,18 @@ def schedule_for(config, member_id, day):
 def work_windows(schedule, day):
     row = schedule["days"][day.weekday()]
     return pc.subtract_ranges([(row["start"], row["end"])], row["breaks"]) if row else []
+
+
+def break_minutes(schedule, day):
+    """Return paid and unpaid break minutes without changing working windows.
+    Old schedules have no paid_breaks key, so their existing breaks remain unpaid.
+    """
+    row = schedule["days"][day.weekday()]
+    if not row:
+        return 0, 0
+    paid = sum(b-a for a,b in row.get("paid_breaks", []))
+    all_breaks = sum(b-a for a,b in row["breaks"])
+    return paid, all_breaks-paid
 
 
 def total(windows):
@@ -148,7 +174,23 @@ def new_id():
     return uuid.uuid4().hex
 
 
-def mutate_catalogue(config, action, payload, today):
+def schedule_usage(config, ident, today, live_members=None):
+    """Classify deletion using every assignment, not just the visible staff list."""
+    referenced = False
+    for member_id, rows in config["assignments"].items():
+        if not any(r["schedule_id"] == ident for r in rows):
+            continue
+        referenced = True
+        if live_members is not None and member_id not in live_members:
+            continue
+        current = effective(rows, today)
+        if (current and current["schedule_id"] == ident) or any(
+                r["schedule_id"] == ident and r["from"] > today.isoformat() for r in rows):
+            return "in_use"
+    return "historical" if referenced else "unused"
+
+
+def mutate_catalogue(config, action, payload, today, live_members=None):
     """Only called after workspace-wide management authorization."""
     if action == "schedule":
         label = name(payload["name"])
@@ -156,6 +198,8 @@ def mutate_catalogue(config, action, payload, today):
         existing = config["schedules"].get(ident)
         if payload.get("id") and not existing:
             raise ValueError("Schedule not found")
+        if existing and existing.get("archived"):
+            raise ValueError("Archived schedules cannot be edited")
         if not existing and len(config["schedules"])>=100:
             raise ValueError("Schedule limit reached")
         tz = payload["timezone"]
@@ -185,6 +229,18 @@ def mutate_catalogue(config, action, payload, today):
             raise ValueError("Schedule revision limit reached")
         revisions.append({"from":when.isoformat(),"timezone":tz,"days":validate_days(payload["days"]),"calendar_id":calendar})
         config["schedules"][ident] = {"name":label,"revisions":revisions}
+    elif action == "delete_schedule":
+        ident = payload["id"]
+        schedule = config["schedules"].get(ident)
+        if not schedule or schedule.get("archived"):
+            raise ValueError("Schedule not found or already archived")
+        usage = schedule_usage(config, ident, today, live_members)
+        if usage == "in_use":
+            raise ValueError("Reassign employees and remove future assignments before deleting this schedule")
+        if usage == "historical":
+            schedule["archived"] = True
+        else:
+            del config["schedules"][ident]
     elif action == "calendar":
         label = name(payload["name"])
         ident = payload.get("id") or new_id()
@@ -235,6 +291,8 @@ def assign(config, member, payload, today):
     ident = payload.get("schedule_id") or None
     if ident:
         schedule = config["schedules"].get(ident)
+        if schedule and schedule.get("archived"):
+            raise ValueError("Archived schedules cannot be assigned")
         revision = effective(schedule["revisions"],day) if schedule else None
         if not revision:
             raise ValueError("Schedule is not effective on that date")
