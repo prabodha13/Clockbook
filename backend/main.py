@@ -1987,7 +1987,10 @@ def get_meeting_now(current_member: models.Member = Depends(get_current_member),
             ).first()
             if already_tracked:
                 continue
-            return {"connected": True, "meeting": {"id": event.get("id"), "summary": event.get("summary") or "Meeting", "starts_at": start_dt.isoformat() + "Z", "ends_at": end_dt.isoformat() + "Z"}}
+            meet_url = event.get("hangoutLink") or next(
+                (ep.get("uri") for ep in (event.get("conferenceData") or {}).get("entryPoints", [])
+                 if ep.get("entryPointType") == "video" and ep.get("uri")), None)
+            return {"connected": True, "meeting": {"id": event.get("id"), "summary": event.get("summary") or "Meeting", "starts_at": start_dt.isoformat() + "Z", "ends_at": end_dt.isoformat() + "Z", "meet_url": meet_url}}
 
     return {"connected": True, "meeting": None}
 
