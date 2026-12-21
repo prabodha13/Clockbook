@@ -11,7 +11,7 @@ assert len(sidebar)>150
 seasonal=(frontend/'src'/'SeasonalCelebrations.jsx').read_text()
 hat=seasonal[seasonal.index('export function SeasonalLogoHat('):seasonal.index('const storageKey =')].replace('export function','function',1)
 assert 'className="cb-content" data-view={view}' in app
-for selector in ['cb-learning-library-filters','cb-learning-report-filters']:
+for selector in ['cb-learning-library-filters','cb-learning-report-filters','cb-settings-page','cb-settings-setup','cb-settings-inline-form']:
     assert f'className="{selector}"' in app
 entry="""import React, {useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -33,7 +33,13 @@ function Harness(){
       <div className="cb-flat-list"><div className="cb-row cb-task-row"><div className="cb-row-main"><div className="cb-row-task">Bookkeeping review</div><div className="cb-row-meta">Bookkeeper · Billable: Bookkeeping & VAT</div></div><span className="cb-badge">Paused</span><span className="cb-row-time">13m</span><div className="cb-row-actions"><button className="cb-icon-btn cb-task-action-timer">▶</button><button id="complete-task" className="cb-btn cb-btn-sm cb-task-action-complete">Complete</button></div></div></div></>}
       {view==='templates' && <><form className="cb-tmpl-card" style={{padding:16}}><div className="cb-field-row"><div className="cb-field"><label className="cb-label">Field</label><input className="cb-input"/></div><div className="cb-field"><label className="cb-label">Template name</label><input className="cb-input"/></div></div></form><div className="cb-tmpl-card" id="template-list"><div className="cb-tmpl-head"><span>Standard bookkeeping</span><span>8 tasks</span></div><div className="cb-tmpl-task-block"><div className="cb-tmpl-task-row"><input className="cb-input" defaultValue="Bank reconciliation"/><select className="cb-select"><option>Bookkeeper</option></select><select className="cb-select"><option>Bookkeeping & VAT</option></select><button className="cb-icon-btn">+</button></div></div></div></>}
       {view==='learning' && <><div style={{padding:14,border:'1px solid var(--line)',marginBottom:14}}><div className="cb-learning-library-filters"><div><label className="cb-label">Keyword search</label><input className="cb-input" placeholder="Search topic or what was learned"/></div><div><label className="cb-label">Major Category</label><select className="cb-select"><option>All categories</option></select></div></div></div><div style={{padding:14,border:'1px solid var(--line)',marginBottom:14}}><div className="cb-learning-report-filters">{['From','To','Person','Category','Keyword'].map(label=><div key={label}><label className="cb-label">{label}</label><input className="cb-input"/></div>)}</div></div><div className="cb-table-wrap" id="learning-list"><table className="cb-table" style={{tableLayout:'fixed',minWidth:1430,width:'100%'}}><thead><tr>{['Person','Date','Duration','Category','Topic','What I learned','TDM references','Article references'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody><tr><td>Example employee</td><td>18 Dec</td><td>1h</td><td>Bookkeeping</td><td>Reconciliation</td><td>Learning record</td><td>-</td><td>-</td></tr></tbody></table></div></>}
-      {view==='settings' && <div className="cb-field" style={{maxWidth:460}}><label className="cb-label">Example settings field</label><input className="cb-input" id="settings-field"/></div>}
+      {view==='settings' && <div className="cb-settings-page">
+        <div className="cb-tmpl-card" id="settings-card"><div className="cb-tmpl-head">Workspace settings</div><div style={{padding:'12px 16px'}}>
+          <div className="cb-field" style={{maxWidth:460}}><label className="cb-label">Example settings field</label><input className="cb-input" id="settings-field"/></div>
+          <form className="cb-settings-form-row cb-settings-workspace-form" style={{maxWidth:820}}>{['Workspace name','Slug'].map(label=><div key={label}><label className="cb-label">{label}</label><input className="cb-input"/></div>)}<button className="cb-btn" type="button">Create workspace</button></form>
+        </div></div>
+        <div className="cb-tmpl-card"><div className="cb-settings-setup" style={{padding:'12px 16px'}}>{['Roles','Task types','Tracked numbers'].map((label,i)=><div key={label} className={'cb-settings-setup-column'+(i===1?' cb-settings-task-types':'')}><div className="cb-label">{label}</div><div className="cb-client-account-row"><div>Long example setting with a lengthy readable description</div><button className="cb-btn cb-btn-sm" type="button">Period settings</button></div><form className="cb-settings-inline-form"><input className="cb-input"/><button className="cb-btn cb-btn-sm" type="button">Add</button></form></div>)}</div></div>
+      </div>}
     </div></div></main>
   </div></div>;
 }
@@ -179,11 +185,24 @@ with sync_playwright() as p:
     assert get_width(page.locator('.cb-content'))==1952
     assert get_width(page.locator('.cb-insights-content'))==1900
     page.get_by_role('button',name='Settings',exact=True).click()
-    assert get_width(page.locator('.cb-content'))==1560
+    assert get_width(page.locator('.cb-content'))==min(get_width(main),2400)
     assert get_width(page.locator('#settings-field'))==460
     expand.click()
-    assert get_width(page.locator('.cb-content'))==1560
+    assert get_width(page.locator('.cb-content'))==min(get_width(main),2400)
     assert get_width(page.locator('#settings-field'))==460
+    # Cards follow the workspace while editable fields remain bounded.
+    for width in (1920, 1024, 800, 390):
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.locator('#settings-card').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        assert page.locator('.cb-settings-setup').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        assert page.locator('.cb-settings-page').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        assert get_width(page.locator('#settings-field'))<=460
+        columns=page.locator('.cb-settings-setup-column')
+        if width==1920:
+            assert abs(columns.nth(0).bounding_box()['y']-columns.nth(2).bounding_box()['y'])<=1
+        if width==390:
+            assert columns.nth(2).bounding_box()['y']>columns.nth(0).bounding_box()['y']
+    page.set_viewport_size({'width':2560,'height':1080})
     assert color('.cb-sidebar','backgroundColor')=='rgb(255, 255, 255)'
     assert color('.cb-brand-mark','backgroundColor')=='rgb(36, 92, 67)'
     # At a short desktop height, the authorised nav remains scrollable and its
