@@ -6,10 +6,10 @@ const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8
 const app = read('App.jsx'), panel = read('PersonalUtilisation.jsx');
 const tour = app.slice(app.indexOf('function GuidedTour('), app.indexOf('const PENDING_RECOVERY_STORAGE_KEY'));
 const logic = tour.slice(tour.indexOf('  const steps = ['), tour.indexOf('\n  useEffect(() => {'));
-function render(enabled, active, saved = null, karbonConnected = false, automationsVisible = false) {
+function render(enabled, active, saved = null, karbonConnected = false, automationsVisible = false, quickSwitchVisible = false) {
   let next = null;
   const result = vm.runInNewContext(logic + '\n({titles: steps.map(s => s.title), current: step.title, resumeTitles: resumeSteps.map(s => s.title), bodies: steps.map(s => s.body), moveStep})', {
-    personalUtilisationVisible: enabled, calendarConnected: false, karbonConnected, automationsVisible, notificationPermission: 'default',
+    personalUtilisationVisible: enabled, calendarConnected: false, karbonConnected, automationsVisible, quickSwitchVisible, notificationPermission: 'default',
     sessionStorage: {getItem: () => saved, removeItem() {}},
     useState: initial => typeof initial === 'function' ? [active ?? initial(), value => {next = value;}] : [initial, () => {}],
   });
@@ -48,3 +48,21 @@ for (const admin of [false, true]) {
 }
 assert.match(app, /automationsVisible=\{isAdmin\}/);
 console.log('Planner and administrator tour checks passed');
+
+for (const windows of [false, true]) {
+  const result = render(false, null, null, true, true, windows);
+  assert.equal(result.titles.at(-1), windows ? 'Meet Quick Switch' : 'You are ready');
+  assert.equal(result.titles.includes('Meet Quick Switch'), windows);
+  const resume = result.titles.indexOf('Allow notifications');
+  assert.equal(render(true, null, String(resume), true, true, windows).current, 'Allow notifications');
+}
+assert.match(tour, /target: '\[data-tour="quick-switch"\]'/);
+assert.match(tour, /isQuickSwitchStep \? "Maybe later" : "Skip tour"/);
+assert.match(tour, /isQuickSwitchStep \? runStepAction\(\)/);
+assert.match(tour, /onOpenQuickSwitch\(\);/);
+assert.match(app, /quickSwitchVisible=\{isWindowsQuickSwitchPlatform\(navigator\)\}/);
+assert.match(app, /function openQuickSwitchFromTour\(\) \{[\s\S]*?closeGuidedTour\(\);[\s\S]*?setQuickSwitchSetupRequest\(value => value \+ 1\);/);
+const quickSwitch = read('QuickSwitch.jsx');
+assert.match(quickSwitch, /data-tour="quick-switch"/);
+assert.match(quickSwitch, /lastOpenRequest.current !== openRequest[\s\S]*?setOpen\(true\)/);
+console.log('Windows-only final Quick Switch step and optional setup checks passed');

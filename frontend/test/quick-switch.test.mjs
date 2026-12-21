@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quickSwitchRows,quickSwitchEligible,parseQuickSwitchRequest} from '../src/quickSwitch.js';
+import {quickSwitchRows,quickSwitchEligible,parseQuickSwitchRequest,isWindowsQuickSwitchPlatform} from '../src/quickSwitch.js';
 import {matchesDashboardSearch} from '../src/dashboardTodoGroups.js';
 const day = '2026-12-18';
 const t = (id, status, x={}) => ({id,status,owner_id:'me',execution_date:day,client_name:'Acme',name:id,segments:[],...x});
@@ -34,4 +34,11 @@ test('prior-day recorded task is blocked and never preselected', () => {
   assert.equal(s.previous,null);
   assert.equal(s.rows[0].reason,'Submit previous day in ClockBook');
   assert.equal(s.rows[0].blocked,true);
+});
+
+test('Quick Switch tour is visible on Windows only',()=>{
+  assert.equal(isWindowsQuickSwitchPlatform({userAgentData:{platform:'Windows',mobile:false}}),true);
+  assert.equal(isWindowsQuickSwitchPlatform({platform:'Win32'}),true);
+  assert.equal(isWindowsQuickSwitchPlatform({userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}),true);
+  for(const nav of [undefined,{platform:'MacIntel'},{platform:'Linux x86_64'},{userAgent:'Windows Phone 10.0; Windows NT 10.0'},{userAgentData:{platform:'Windows',mobile:true}},{userAgentData:{platform:'Android'},platform:'Win32'}]) assert.equal(isWindowsQuickSwitchPlatform(nav),false);
 });
