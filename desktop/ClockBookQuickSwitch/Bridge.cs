@@ -17,13 +17,35 @@ internal sealed class Bridge : IDisposable
     readonly SemaphoreSlim sendGate = new(1);
     WebApplication? app;
     WebSocket? active;
+    bool authenticated;
     byte[]? code;
     DateTime expires;
+    byte[]? resumeHash;
+    DateTime resumeUntil;
+    readonly TimeSpan resumeGrace;
+    internal Bridge(TimeSpan? resumeGrace = null) { this.resumeGrace = resumeGrace ?? TimeSpan.FromSeconds(90); }
     int connecting;
     bool locked;
     public event Action<string>? Message;
     public event Action? Disconnected;
-    public bool Connected { get { lock (gate) return active?.State == WebSocketState.Open; } }
+    public bool Connected { get { lock (gate) return authenticated && active?.State == WebSocketState.Open; } }
+    public bool ReconnectPending { get { lock (gate) return !locked && (active != null || ResumeValid()); } }
+    bool ResumeValid()
+    {
+        if (resumeHash == null) return false;
+        if (resumeUntil >= DateTime.UtcNow) return true;
+        ClearResume(); return false;
+    }
+    void ClearResume()
+    {
+        if (resumeHash != null) CryptographicOperations.ZeroMemory(resumeHash);
+        resumeHash = null; resumeUntil = default;
+    }
+    static byte[]? DecodeKey(string? value)
+    {
+        if (value?.Length != 64) return null;
+        try { return Convert.FromHexString(value); } catch (FormatException) { return null; }
+    }
 
     public async Task Start()
     {
@@ -55,12 +77,12 @@ internal sealed class Bridge : IDisposable
     // An unused or in-progress pairing code cannot survive the lock.
     public void SetLocked(bool value)
     {
-        lock (gate) { locked = value; if (value) ClearCode(); }
+        lock (gate) { locked = value; if (value) { ClearCode(); if (active == null) ClearResume(); } }
     }
     void ClearCode() { if (code != null) CryptographicOperations.ZeroMemory(code); code = null; }
     public void Disconnect()
     {
-        lock (gate) { ClearCode(); active?.Abort(); active = null; }
+        lock (gate) { ClearCode(); ClearResume(); active?.Abort(); active = null; authenticated = false; }
         Disconnected?.Invoke();
     }
     async Task Handle(HttpContext ctx)
@@ -74,29 +96,62 @@ internal sealed class Bridge : IDisposable
         bool owns = false;
         try
         {
-            lock (gate) { if (locked || active != null || code == null || expires < DateTime.UtcNow) {ctx.Response.StatusCode = 403; return;} }
+            lock (gate) { if (locked || active != null || ((code == null || expires < DateTime.UtcNow) && !ResumeValid())) {ctx.Response.StatusCode = 403; return;} }
             ws = await ctx.WebSockets.AcceptWebSocketAsync();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
             string raw = await Read(ws, 1024, timeout.Token);
             using var parsed = JsonDocument.Parse(raw);
             var m = parsed.RootElement;
-            if (m.ValueKind != JsonValueKind.Object || m.EnumerateObject().Count() != 3 ||
-                m.GetProperty("v").GetInt32() != 1 || m.GetProperty("type").GetString() != "pair") return;
-            string value = m.GetProperty("code").GetString() ?? "";
-            if (value.Length != 64) return;
-            byte[] supplied = Convert.FromHexString(value);
-            lock (gate)
+            if (m.ValueKind != JsonValueKind.Object) return;
+            int version = m.GetProperty("v").GetInt32();
+            string? type = m.GetProperty("type").GetString();
+            bool legacy = version == 1 && type == "pair" && m.EnumerateObject().Count() == 3;
+            bool pair = version == 2 && type == "pair" && m.EnumerateObject().Count() == 4;
+            bool resume = version == 2 && type == "resume" && m.EnumerateObject().Count() == 4;
+            if (!legacy && !pair && !resume) return;
+            byte[]? supplied = DecodeKey(m.GetProperty(resume ? "key" : "code").GetString());
+            byte[]? next = null;
+            byte[]? suppliedHash = null;
+            try
             {
-                if (!locked && active == null && code != null && expires >= DateTime.UtcNow && CryptographicOperations.FixedTimeEquals(code, supplied))
-                { ClearCode(); active = ws; owns = true; }
+                if (supplied == null) return;
+                if (!legacy)
+                {
+                    next = DecodeKey(m.GetProperty("next").GetString());
+                    if (next == null || CryptographicOperations.FixedTimeEquals(supplied, next)) return;
+                }
+                if (resume) suppliedHash = SHA256.HashData(supplied);
+                lock (gate)
+                {
+                    bool valid = resume
+                        ? ResumeValid() && CryptographicOperations.FixedTimeEquals(resumeHash!, suppliedHash!)
+                        : code != null && expires >= DateTime.UtcNow && CryptographicOperations.FixedTimeEquals(code, supplied);
+                    if (!locked && active == null && valid)
+                    {
+                        ClearCode(); ClearResume();
+                        if (next != null) { resumeHash = SHA256.HashData(next); resumeUntil = DateTime.MaxValue; }
+                        active = ws; authenticated = false; owns = true;
+                    }
+                }
             }
-            CryptographicOperations.ZeroMemory(supplied);
+            finally
+            {
+                if (supplied != null) CryptographicOperations.ZeroMemory(supplied);
+                if (next != null) CryptographicOperations.ZeroMemory(next);
+                if (suppliedHash != null) CryptographicOperations.ZeroMemory(suppliedHash);
+            }
             if (!owns) return;
-            await ws.SendAsync(Encoding.UTF8.GetBytes("{\"v\":1,\"type\":\"paired\"}").AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
+            await ws.SendAsync(Encoding.UTF8.GetBytes(legacy ? "{\"v\":1,\"type\":\"paired\"}" : "{\"v\":2,\"type\":\"paired\"}").AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
+            lock (gate) { if (!ReferenceEquals(active, ws)) return; if (locked) { ClearResume(); return; } authenticated = true; }
             while (ws.State == WebSocketState.Open)
             {
                 string message = await Read(ws, 128 * 1024, ctx.RequestAborted);
                 if (message.Length == 0) break;
+                if (!legacy && message == "{\"v\":2,\"type\":\"forget\"}")
+                {
+                    lock (gate) { if (ReferenceEquals(active, ws)) ClearResume(); }
+                    break;
+                }
                 bool deliver; lock (gate) deliver = !locked && ReferenceEquals(active, ws);
                 if (deliver) Message?.Invoke(message);
             }
@@ -105,7 +160,15 @@ internal sealed class Bridge : IDisposable
         finally
         {
             bool notify = false;
-            lock (gate) { if (owns && ReferenceEquals(active, ws)) { active = null; notify = true; } }
+            lock (gate)
+            {
+                if (owns && ReferenceEquals(active, ws))
+                {
+                    active = null; authenticated = false; notify = true;
+                    if (locked) ClearResume();
+                    else if (resumeHash != null) resumeUntil = DateTime.UtcNow.Add(resumeGrace);
+                }
+            }
             ws?.Abort(); ws?.Dispose();
             Interlocked.Exchange(ref connecting, 0);
             if (notify) Disconnected?.Invoke();
@@ -128,7 +191,7 @@ internal sealed class Bridge : IDisposable
     public Task<bool> ClearSnapshot() => SendCore(new {v=1,type="clear",id=Guid.NewGuid().ToString("N")}, true);
     async Task<bool> SendCore(object payload, bool allowLocked)
     {
-        WebSocket? ws; lock (gate) ws = locked && !allowLocked ? null : active;
+        WebSocket? ws; lock (gate) ws = !authenticated || (locked && !allowLocked) ? null : active;
         if (ws == null) return false;
         await sendGate.WaitAsync();
         try

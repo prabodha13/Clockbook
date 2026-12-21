@@ -469,7 +469,7 @@ internal sealed class Companion : Form
         }
         if (tracking.Text != next) tracking.Text = next;
     }
-    bool UpdateIdle => !sessionLocked && !Visible && !bridge.Connected && !dialogOpen && !pendingAction && !exited && DateTime.UtcNow >= pairingUntil;
+    bool UpdateIdle => !sessionLocked && !Visible && !bridge.ReconnectPending && !dialogOpen && !pendingAction && !exited && DateTime.UtcNow >= pairingUntil;
     async void CheckUpdate(bool manual = false)
     {
         if (updateBusy || DateTime.UtcNow < nextUpdate) return;
