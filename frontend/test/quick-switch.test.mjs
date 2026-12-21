@@ -42,3 +42,19 @@ test('Quick Switch tour is visible on Windows only',()=>{
   assert.equal(isWindowsQuickSwitchPlatform({userAgent:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}),true);
   for(const nav of [undefined,{platform:'MacIntel'},{platform:'Linux x86_64'},{userAgent:'Windows Phone 10.0; Windows NT 10.0'},{userAgentData:{platform:'Windows',mobile:true}},{userAgentData:{platform:'Android'},platform:'Win32'}]) assert.equal(isWindowsQuickSwitchPlatform(nav),false);
 });
+
+
+test('remembered device challenge uses mutual proofs and a nonextractable derived key',async()=>{
+  const {pairingSecret,answerDeviceChallenge}=await import('../src/quickSwitchDevice.js');
+  const key=await pairingSecret('aa'.repeat(32));
+  const client='1'.repeat(64), server='2'.repeat(64);
+  const challenge={v:3,type:'challenge',server,proof:'0a6c0154cb31b8cb3a91825c4b47199b322b023e36e88dc24caf1a59d92b5c17'};
+  const result=await answerDeviceChallenge(key,'enroll',client,challenge);
+  assert.equal(result.response.length,64);
+  assert.notEqual(result.response,challenge.proof);
+  assert.equal(result.derived.extractable,false);
+  await assert.rejects(crypto.subtle.exportKey('raw',result.derived));
+  await assert.rejects(answerDeviceChallenge(key,'enroll','3'.repeat(64),challenge));
+  await assert.rejects(answerDeviceChallenge(key,'remember',client,challenge));
+  await assert.rejects(answerDeviceChallenge(key,'enroll',client,{...challenge,proof:result.response}));
+});

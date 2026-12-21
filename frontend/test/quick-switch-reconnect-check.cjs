@@ -2,11 +2,30 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const {webcrypto} = require('node:crypto');
+const {webcrypto,createHmac} = require('node:crypto');
 const {transformSync} = require('esbuild');
 const react = require('react');
 const source = transformSync(fs.readFileSync(require('node:path').join(__dirname,'../src/QuickSwitch.jsx'),'utf8'),{loader:'jsx',format:'cjs'}).code;
 const storage = new Map();
+let deviceModule;
+const records=new Map();
+// Simulate IndexedDB transactions; real WebCrypto is used for every proof.
+global.indexedDB={open(){
+  const request={};
+  const db={objectStoreNames:{contains:()=>true},close(){},transaction(){
+    const tx={objectStore(){return {
+      get(k){const r={};setImmediate(()=>{r.result=records.get(k);r.onsuccess?.()});return r},
+      put(v,k){records.set(k,v)},delete(k){records.delete(k)}
+    }}};
+    setImmediate(()=>setImmediate(()=>tx.oncomplete?.()));
+    return tx;
+  }};
+  setImmediate(()=>{request.result=db;request.onsuccess?.()});
+  return request;
+}};
+function proof(key,mode,side,client,server){
+ return createHmac('sha256',key).update(`clockbook-device-v3|${mode}|${side}|${client}|${server}`).digest('hex');
+}
 const storageApi = {getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
 const key = 'clockbook-quick-switch-resume-v2';
 const code = 'a'.repeat(64);
@@ -28,7 +47,7 @@ function harness(navigation, initial=identity) {
     close(){this.readyState=3;this.onclose?.()}
   }
   const win={addEventListener:(k,v)=>listeners.set(k,v),removeEventListener:k=>listeners.delete(k)};win.top=win;
-  const ctx={module:{exports:{}},require:mod=>mod==='react'?React:mod==='lucide-react'?{}:mod==='./quickSwitch.js'?{}:require(mod),
+  const ctx={module:{exports:{}},require:mod=>mod==='react'?React:mod==='lucide-react'?{}:mod==='./quickSwitch.js'?{}:mod==='./quickSwitchDevice.js'?deviceModule:require(mod),
     sessionStorage:storageApi,crypto:webcrypto,TextEncoder,window:win,location:{origin:'https://clockbook.up.railway.app'},performance:{getEntriesByType:()=>[{type:navigation}]},WebSocket:Socket,
     setTimeout(fn,ms){timers.set(++ti,{fn,ms});return ti},clearTimeout:id=>timers.delete(id)};
   vm.runInNewContext(source,ctx);
@@ -37,6 +56,7 @@ function harness(navigation, initial=identity) {
 }
 const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeout(r,5));assert(fn())};
 (async()=>{
+  deviceModule=await import('../src/quickSwitchDevice.js');
   const first=harness('navigate');await first.render().connect(code);
   const s=first.sockets[0];s.open();assert.equal(s.sent[0].v,2);assert.equal(s.sent[0].type,'pair');assert.equal(s.sent[0].code,code);
   await s.ack(2);assert.equal(first.render().status,'Connected');
@@ -56,4 +76,45 @@ const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeo
   const logout=harness('navigate');await logout.render().connect(code);const lo=logout.sockets[0];lo.open();await lo.ack(2);
   logout.render({...identity,token:null,scope:''});assert.equal(lo.sent.at(-1).type,'forget');assert(!storage.has(key));
   console.log('PASS: same-session reload, rotation, no raw auth token or pairing code in storage, different session rejected, fresh navigation rejected, legacy fallback, logout and explicit disconnect');
+
+  const deviceScope='workspace:member:employee';
+  const withDevice={...identity,rememberScope:deviceScope};
+  const enroll=harness('navigate',withDevice);
+  await enroll.render().connect(code,true);
+  const e=enroll.sockets[0];e.open();
+  assert.equal(e.sent[0].type,'enroll');assert(!JSON.stringify(e.sent).includes(code));
+  const c=e.sent[0].client, server='b'.repeat(64), codeBytes=Buffer.from(code,'hex');
+  await e.onmessage({data:JSON.stringify({v:3,type:'challenge',server,proof:proof(codeBytes,'enroll','server',c,server)})});
+  assert.equal(e.sent[1].proof,proof(codeBytes,'enroll','client',c,server));
+  await e.ack(3);
+  assert.equal(enroll.render().status,'Connected');
+  assert(enroll.render().remembered);
+  const stored=await deviceModule.readDevice(deviceScope);
+  assert.equal(stored.key.extractable,false);
+  await assert.rejects(webcrypto.subtle.exportKey('raw',stored.key));
+  assert.equal(await deviceModule.readDevice('other-account'),null);
+  const derived=Buffer.from(proof(codeBytes,'enroll','key',c,server),'hex');
+  enroll.render({...withDevice,token:null,scope:'',rememberScope:''});assert.equal(e.readyState,3);
+  assert(await deviceModule.readDevice(deviceScope));
+  const differentAccount=harness('navigate',{...withDevice,rememberScope:'different-account',scope:'different-account'});
+  differentAccount.render();await new Promise(r=>setTimeout(r,30));assert.equal(differentAccount.sockets.length,0);
+  const tomorrow=harness('navigate',{...withDevice,token:'fresh-session-token',scope:'new-tab-scope'});tomorrow.render();await wait(()=>tomorrow.sockets.length===1);
+  const t=tomorrow.sockets[0];t.open();assert.equal(t.sent[0].type,'remember');
+  const c2=t.sent[0].client, s2='c'.repeat(64);
+  await t.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s2,proof:proof(derived,'remember','server',c2,s2)})});
+  assert.equal(t.sent[1].proof,proof(derived,'remember','client',c2,s2));await t.ack(3);
+  assert.equal(tomorrow.render().status,'Connected');
+  await tomorrow.render().forgetRemembered();
+  assert.equal(t.sent.at(-1).type,'forget-device');
+  assert.equal(await deviceModule.readDevice(deviceScope),null);
+  const fake=await deviceModule.pairingSecret(code);
+  await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll',c,{v:3,type:'challenge',server,proof:'0'.repeat(64)}));
+  await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll','f'.repeat(64),{v:3,type:'challenge',server,proof:proof(codeBytes,'enroll','server',c,server)}));
+  await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll',c,{v:3,type:'challenge',server,proof:proof(codeBytes,'enroll','client',c,server)}));
+  await deviceModule.saveDevice(deviceScope,fake);
+  records.get('remembered').expires=Date.now()-1;
+  assert.equal(await deviceModule.readDevice(deviceScope),null);
+  await deviceModule.forgetDevice(deviceScope);
+  console.log('PASS: remembered opt-in, mutual proof, nonextractable key, fresh login, account isolation, forget, replay/reflection rejection and expiry');
 })().catch(error=>{console.error(error);process.exitCode=1});
+
