@@ -8891,7 +8891,9 @@ def _require_karbon_planner_settings_manager(member):
     _require_delegated_admin_permission(member, PERMISSION_MANAGE_KARBON_PLANNER)
 
 
-def _karbon_planner_settings_view(db, member):
+def _karbon_planner_settings_view(db, member, demo_admin=False):
+    # Demo mode narrows the authenticated owner’s scope; it never grants access.
+    owner_scope = member.role == "super_admin" and not demo_admin
     row = _karbon_planner_policy_row(db, member.tenant_id)
     policy = _karbon_planner_policy(row)
     try:
@@ -8900,10 +8902,10 @@ def _karbon_planner_settings_view(db, member):
         binding = ""
     ready = bool(binding and _karbon_pilot_dynamic_mode(member) and os.environ.get("CLOCKBOOK_KARBON_PILOT_ENABLED", "") == "1")
     members = db.query(models.Member).filter(models.Member.tenant_id == member.tenant_id, models.Member.user_id.isnot(None)).order_by(models.Member.name).all()
-    if member.role != "super_admin":
+    if not owner_scope:
         members = [m for m in members if m.role != "super_admin" and (not member.pod_id or m.pod_id == member.pod_id)]
-    return {"can_manage_workspace_policy": member.role == "super_admin" or not member.pod_id,
-            "can_manage_native_automations": member.role == "super_admin",
+    return {"can_manage_workspace_policy": owner_scope or not member.pod_id,
+            "can_manage_native_automations": owner_scope,
             "enabled": bool(policy["enabled"] and ready and policy.get("credential_binding") == binding),
             "configured_enabled": policy["enabled"], "member_ids": [m.id for m in members if m.id in policy["member_ids"]],
             "members": [{"id": m.id, "name": m.name} for m in members], "ready": ready,
@@ -8917,14 +8919,15 @@ def _karbon_planner_settings_view(db, member):
 
 
 @app.get("/api/integrations/karbon/planner-settings")
-def get_karbon_planner_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+def get_karbon_planner_settings(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
     _require_karbon_planner_settings_manager(current_member)
-    return JSONResponse(_karbon_planner_settings_view(db, current_member), headers={"Cache-Control": "no-store"})
+    return JSONResponse(_karbon_planner_settings_view(db, current_member, demo_admin), headers={"Cache-Control": "no-store"})
 
 
 @app.put("/api/integrations/karbon/planner-settings")
-def save_karbon_planner_settings(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+def save_karbon_planner_settings(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db), demo_admin: bool = False):
     _require_karbon_planner_settings_manager(current_member)
+    owner_scope = current_member.role == "super_admin" and not demo_admin
     enabled, ids, version = payload.get("enabled"), payload.get("member_ids"), payload.get("version")
     planner.lock_native_policy(db, current_member.tenant_id)
     native_enabled = payload.get("native_automations_enabled")
@@ -8936,17 +8939,17 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
     row = _karbon_planner_policy_row(db, current_member.tenant_id)
     if version != (row.version if row else 0):
         raise HTTPException(409, "Settings changed. Reload and try again.")
-    view = _karbon_planner_settings_view(db, current_member)
+    view = _karbon_planner_settings_view(db, current_member, demo_admin)
     if not set(ids) <= {m["id"] for m in view["members"]}:
         raise HTTPException(403, "One or more employees are outside your scope")
     existing = _karbon_planner_policy(row)
     visible_ids = {m["id"] for m in view["members"]}
-    pod_scoped = current_member.role != "super_admin" and bool(current_member.pod_id)
+    pod_scoped = not owner_scope and bool(current_member.pod_id)
     for permission in ("allow_status_changes", "allow_submit_close", "record_completion_notes"):
         if permission in payload and type(payload[permission]) is not bool:
             raise HTTPException(422, "Invalid Karbon write permission")
-    if current_member.role != "super_admin" and "native_automations_enabled" in payload and native_enabled != view["native_automations_enabled"]:
-        raise HTTPException(403, "Native Automations settings require a super administrator")
+    if not owner_scope and "native_automations_enabled" in payload and native_enabled != view["native_automations_enabled"]:
+        raise HTTPException(403, "Native Automations settings require the workspace owner")
     if pod_scoped:
         # Membership only: never change workspace switches, write permissions or credential approval.
         if enabled != existing["enabled"] or any(k in payload and payload[k] != view[k] for k in ("allow_status_changes", "allow_submit_close", "record_completion_notes")):
@@ -8963,8 +8966,8 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
         if enabled and (not view["ready"] or not ids):
             raise HTTPException(409, "Connect Karbon, obtain public-only access approval and select employees before enabling")
         # Preserve the existing protection for super-admin membership.
-        if current_member.role != "super_admin" and any(v not in visible_ids for v in existing["member_ids"]):
-            raise HTTPException(403, "A workspace super administrator must manage this policy")
+        if not owner_scope and any(v not in visible_ids for v in existing["member_ids"]):
+            raise HTTPException(403, "A workspace owner must manage this policy")
         data = {"enabled": enabled, "member_ids": sorted(ids),
                 "allow_status_changes": payload.get("allow_status_changes", view["allow_status_changes"]),
                 "allow_submit_close": payload.get("allow_submit_close", view["allow_submit_close"]),
@@ -8987,7 +8990,7 @@ def save_karbon_planner_settings(payload: dict, current_member: models.Member = 
     except (IntegrityError, StaleDataError):
         db.rollback()
         raise HTTPException(409, "Settings changed. Reload and try again.")
-    return JSONResponse(_karbon_planner_settings_view(db, current_member), headers={"Cache-Control": "no-store"})
+    return JSONResponse(_karbon_planner_settings_view(db, current_member, demo_admin), headers={"Cache-Control": "no-store"})
 
 
 _KARBON_PLANNER_ACTIVE_STATUSES = ("Planned", "Ready To Start", "In Progress", "Waiting")
