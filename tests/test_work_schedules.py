@@ -18,6 +18,27 @@ class ScheduleTests(unittest.TestCase):
         self.sid=next(iter(self.cfg["schedules"]))
         self.member=SimpleNamespace(id="self",timezone_name="Asia/Colombo")
         ws.assign(self.cfg,self.member,{"from":TODAY.isoformat(),"schedule_id":self.sid},TODAY)
+    def test_delete_manual_calendar_preserves_references(self):
+        ws.mutate_catalogue(self.cfg,"calendar",{"name":"Unused"},TODAY)
+        unused=next(k for k,c in self.cfg["calendars"].items() if c["name"]=="Unused")
+        ws.mutate_catalogue(self.cfg,"holidays",{"id":unused,"entries":[{"date":"2027-01-01","name":"Holiday","duration":"full"}]},TODAY)
+        self.assertFalse(ws.calendar_is_referenced(self.cfg,unused))
+        ws.mutate_catalogue(self.cfg,"delete_calendar",{"id":unused},TODAY)
+        self.assertNotIn(unused,self.cfg["calendars"])
+        self.assertTrue(ws.calendar_is_referenced(self.cfg,self.cal))
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"delete_calendar",{"id":self.cal},TODAY)
+        # Changing the schedule to the Calamari source cannot erase its historical calendar.
+        ws.mutate_catalogue(self.cfg,"schedule",dict(self.payload,id=self.sid,calendar_id=None,**{"from":"2026-12-22"}),TODAY)
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"delete_calendar",{"id":self.cal},date(2026,12,23))
+        self.cfg["schedules"][self.sid]["archived"]=True
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"delete_calendar",{"id":self.cal},date(2026,12,23))
+        self.assertIn(self.cal,self.cfg["calendars"])
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"delete_calendar",{"id":"foreign"},TODAY)
+
     def test_bulk_assignment_all_or_nothing(self):
         second=SimpleNamespace(id="second",timezone_name="Asia/Colombo")
         mismatched=SimpleNamespace(id="wrong",timezone_name="Africa/Johannesburg")

@@ -48,6 +48,14 @@ def test_work_schedule_tenant_pod_demo_scope():
         with pytest.raises(HTTPException) as error:
             main.save_work_schedules({"action":"delete_schedule","id":sid,"version":state["version"]},current_member=admin,db=db)
         assert error.value.status_code==403
+        # Deleting a shared calendar requires catalogue permissions, even if unused.
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules({"action":"delete_calendar","id":cal,"version":state["version"]},current_member=admin,db=db)
+        assert error.value.status_code==403
+        assert state["calendar_usage"][cal] is True
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules({"action":"delete_calendar","id":cal,"version":state["version"]},current_member=owner,db=db)
+        assert error.value.status_code==422
         changed=main.save_work_schedules({"action":"assign","member_id":staff.id,"schedule_id":sid,"from":today,"version":state["version"]},current_member=admin,db=db)
         assert next(m for m in changed["members"] if m["id"]==staff.id)["assignments"][0]["schedule_id"]==sid
         with pytest.raises(HTTPException) as error:
@@ -70,6 +78,12 @@ def test_work_schedule_tenant_pod_demo_scope():
         assert new["schedule_usage"][unused]=="unused"
         deleted=main.save_work_schedules({"action":"delete_schedule","id":unused,"version":new["version"]},current_member=admin,db=db)
         assert unused not in deleted["schedules"] and sid in deleted["schedules"]
+        with_cal=main.save_work_schedules({"action":"calendar","name":"Unused calendar","version":deleted["version"]},current_member=admin,db=db)
+        free_cal=next(k for k,c in with_cal["calendars"].items() if c["name"]=="Unused calendar")
+        assert with_cal["calendar_usage"][free_cal] is False
+        without_cal=main.save_work_schedules({"action":"delete_calendar","id":free_cal,"version":with_cal["version"]},current_member=admin,db=db)
+        assert free_cal not in without_cal["calendars"] and cal in without_cal["calendars"]
+
 
 
 def test_manual_holiday_calendar_does_not_add_calamari_holidays(monkeypatch):
