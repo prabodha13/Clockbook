@@ -33,6 +33,7 @@ import schemas
 import activity_trends as trends
 import planner
 import planner_capacity
+import work_schedules
 import karbon_planning
 
 CLOCKBOOK_VERSION = (os.environ.get("CLOCKBOOK_VERSION") or os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "unknown").strip()
@@ -1095,11 +1096,13 @@ PERMISSION_VIEW_TRACKED_TIME = "view_tracked_time"
 PERMISSION_TIME_INTEGRITY_AUDIT = "view_time_integrity_audit"
 PERMISSION_ACTIVITY_TRENDS = "view_activity_time_trends"
 PERMISSION_MANAGE_UTILISATION = "manage_utilisation_targets"
+PERMISSION_MANAGE_WORK_SCHEDULES = "manage_work_schedules"
 PERMISSION_CONNECTION_DIAGNOSTICS = "view_connection_diagnostics"
 PERMISSION_PERSPECTIVES = "manage_daily_perspectives"
 PERMISSION_BIRTHDAY_WISHES = "manage_birthday_wishes"
 PERMISSION_SEASONAL = "manage_seasonal_celebrations"
 DELEGATABLE_ADMIN_PERMISSIONS = {
+    PERMISSION_MANAGE_WORK_SCHEDULES,
     PERMISSION_ACTIVITY_TRENDS,
     PERMISSION_MANAGE_UTILISATION,
     PERMISSION_SEASONAL,
@@ -1968,7 +1971,10 @@ def get_meeting_now(current_member: models.Member = Depends(get_current_member),
     except Exception:
         return {"connected": True, "meeting": None}
 
+    _, schedule_config = _work_schedule_config(db, current_member)
     for event in events:
+        if event.get("status") == "cancelled":
+            continue
         has_meet_link = bool(event.get("hangoutLink")) or any(
             ep.get("entryPointType") == "video"
             for ep in (event.get("conferenceData") or {}).get("entryPoints", [])
@@ -1982,6 +1988,8 @@ def get_meeting_now(current_member: models.Member = Depends(get_current_member),
         start_dt = parse_utc_naive(start)
         end_dt = parse_utc_naive(end)
         if start_dt and end_dt and start_dt <= reminder_cutoff and now <= end_dt:
+            if work_schedules.is_break_event(schedule_config, current_member.id, start_dt, end_dt, _member_zone(current_member)):
+                continue
             already_tracked = db.query(models.TaskInstance.id).filter(
                 models.TaskInstance.owner_id == current_member.id,
                 models.TaskInstance.source_calendar_event_id == event.get("id"),
@@ -5944,6 +5952,69 @@ def workweek_calendar(week_start: date, current_member: models.Member = Depends(
 
 
 
+def _work_schedule_config(db, member):
+    row = db.query(models.TenantSetting).filter_by(
+        tenant_id=member.tenant_id, key=work_schedules.KEY).one_or_none()
+    return row, json.loads(row.value) if row else work_schedules.empty()
+
+
+def _work_schedule_admin_scope(db, actor, demo_admin):
+    _require_delegated_admin_permission(actor, PERMISSION_MANAGE_WORK_SCHEDULES)
+    scoped = actor.role == "admin" or demo_admin
+    query = db.query(models.Member).filter_by(tenant_id=actor.tenant_id)
+    if scoped:
+        query = query.filter(or_(models.Member.role != "super_admin", models.Member.id == actor.id))
+        if actor.pod_id:
+            query = query.filter(models.Member.pod_id == actor.pod_id)
+    return query, not (scoped and actor.pod_id)
+
+
+@app.get("/api/work-schedules")
+def get_work_schedules(demo_admin: bool = False, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    scope, edit_catalogue = _work_schedule_admin_scope(db, current_member, demo_admin)
+    row, config = _work_schedule_config(db, current_member)
+    people = scope.order_by(models.Member.name).all()
+    return {"version": row.version if row else 0, "can_edit_catalogue": edit_catalogue,
+            "today": datetime.now(_member_zone(current_member)).date().isoformat(),
+            "schedules": config["schedules"], "calendars": config["calendars"],
+            "members": [{"id": m.id, "name": m.name, "timezone": str(_member_zone(m)),
+                         "assignments": config["assignments"].get(m.id, [])} for m in people]}
+
+
+@app.post("/api/work-schedules")
+def save_work_schedules(payload: dict, demo_admin: bool = False, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    scope, edit_catalogue = _work_schedule_admin_scope(db, current_member, demo_admin)
+    row, config = _work_schedule_config(db, current_member)
+    if type(payload.get("version")) is not int or payload["version"] != (row.version if row else 0):
+        raise HTTPException(409, "Settings changed. Refresh and try again.")
+    action = payload.get("action")
+    try:
+        if action == "assign":
+            member = scope.filter(models.Member.id == payload.get("member_id")).first()
+            if not member:
+                raise HTTPException(403, "You cannot manage that person")
+            work_schedules.assign(config, member, payload, datetime.now(_member_zone(member)).date())
+        else:
+            if not edit_catalogue:
+                raise HTTPException(403, "Workspace-wide permission is required to change shared schedules or calendars")
+            work_schedules.mutate_catalogue(config, action, payload, datetime.now(_member_zone(current_member)).date())
+        value = json.dumps(config, separators=(",", ":"))
+        if len(value.encode()) > 2_000_000:
+            raise ValueError("Work schedule configuration limit reached")
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        raise HTTPException(422, str(exc) if isinstance(exc, ValueError) else "Invalid schedule settings")
+    if row:
+        row.value = value
+    else:
+        db.add(models.TenantSetting(tenant_id=current_member.tenant_id, key=work_schedules.KEY, value=value))
+    try:
+        db.commit()
+    except (IntegrityError, StaleDataError):
+        db.rollback()
+        raise HTTPException(409, "Settings changed. Refresh and try again.")
+    return get_work_schedules(demo_admin, current_member, db)
+
+
 @app.post("/api/workweek/planning-capacity")
 def workweek_planning_capacity(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Own-week preview based on the already fetched calendar's busy intervals.
@@ -5967,7 +6038,10 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
                 raise ValueError()
     except (KeyError, TypeError, ValueError, OverflowError):
         raise HTTPException(422, "Invalid planning availability snapshot")
-    if not current_member.google_refresh_token:
+    calendar_verified = payload.get("calendar_verified", True)
+    if type(calendar_verified) is not bool or (not calendar_verified and any(intervals.values())):
+        raise HTTPException(422, "Invalid calendar availability snapshot")
+    if calendar_verified and not current_member.google_refresh_token:
         raise HTTPException(409, "Connect Google Calendar to check availability")
     member = current_member
     zone = _member_zone(member)
@@ -6026,7 +6100,8 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
         tracked = sum((b-a).total_seconds()/60 for a,b in planner_capacity.merge_ranges(
             [(max(a,day_start),min(b,day_end)) for a,b in task_ranges]))
         planned[day][0] += max(0,estimate-tracked)
-    leave, leave_ranges, leave_status = _planner_capacity_leave(db, member, dates[0], dates[-1])
+    _, schedule_config = _work_schedule_config(db, member)
+    leave, leave_ranges, leave_status = _planner_capacity_leave(db, member, dates[0], dates[-1], schedule_config if schedule_config["assignments"].get(member.id) else None)
     now = datetime.now(timezone.utc).astimezone(zone)
     today = now.date()
     current_minute = now.hour*60 + now.minute + (1 if now.second or now.microsecond else 0)
@@ -6037,6 +6112,36 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
         key = day.isoformat()
         if day < today:
             result[key] = {"status": "past"}
+            continue
+        configured = work_schedules.daily(schedule_config, member.id, day)
+        if configured is not None:
+            schedule, full_windows, holiday_remaining, holiday = configured
+            gross = work_schedules.total(full_windows)
+            holiday_minutes = gross - work_schedules.total(holiday_remaining)
+            approved = min(gross, max(0, leave.get(key, 0)/60))
+            if leave_status == "error" and holiday_remaining:
+                result[key] = {"status": "leave_unavailable"}
+                continue
+            windows, net, verified = work_schedules.leave_windows(
+                day, zone, holiday_remaining, approved, leave_ranges.get(key), full_windows)
+            zone_matches = schedule["timezone"] == str(zone)
+            if not zone_matches:
+                # A timezone changed since assignment. Keep the quota, not guessed slots.
+                windows = [(0,1440)] if net else []
+                verified = False
+            uncertainty = "schedule_timezone" if not zone_matches else "leave_unverified" if not verified else "leave_disconnected" if leave_status=="disconnected" and net else ""
+            result[key] = {
+                **planner_capacity.day_capacity(windows, intervals[key], current_minute if day==today else 0, *planned[day],
+                    recorded_seconds=round(recorded[day],3), recorded_ranges=recorded_ranges[day], net_minutes=net,
+                    slots_verified=verified and zone_matches and (leave_status=="ready" or not net)),
+                "leave_minutes": round(gross-holiday_minutes-net),
+                "holiday_minutes": round(holiday_minutes),
+                "holiday_name": holiday["name"] if holiday else None,
+                "scheduled_minutes": round(gross),
+                "working_windows": [list(r) for r in full_windows] if zone_matches else None,
+                "status": "estimate" if uncertainty else "ready",
+                "uncertainty": uncertainty,
+            }
             continue
         leave_minutes = min(daily, max(0,leave.get(key,0)/60))
         net = max(0,daily-leave_minutes) if day.weekday()<5 else 0
@@ -6080,6 +6185,10 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
             "status": "estimate" if leave_status=="disconnected" or uncertain else "ready",
             "uncertainty": uncertain or ("leave_disconnected" if leave_status=="disconnected" else ""),
         }
+    if not calendar_verified:
+        for row in result.values():
+            if row.get("status") in ("ready","estimate") and row.get("work_minutes",0)>0:
+                row.update(status="estimate", calendar_unverified=True, remaining_slot_minutes=None, schedulable_minutes=None, calendar_free_windows=None, remaining_busy_minutes=None)
     return {"days":result, "source":"calendar_preview", "calculated_at":now.isoformat()}
 
 
@@ -7796,7 +7905,7 @@ def _calamari_post(tenant: str, api_key: str, path: str, payload=None):
         raise HTTPException(502, f"Could not reach Calamari: {str(exc)}")
 
 
-def _calamari_daily_adjustments(db: Session, members, start_date, end_date, include_leave_breakdown: bool = False, include_activity_intervals: bool = False):
+def _calamari_daily_adjustments(db: Session, members, start_date, end_date, include_leave_breakdown: bool = False, include_activity_intervals: bool = False, schedule_config=None):
     """Return per-member unavailable seconds without exposing absence reasons/types.
 
     Approved/accepted TIMEOFF reduces capacity. WORK-category requests (for example remote
@@ -7818,6 +7927,16 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
     if not emails:
         meta["warnings"].append("No ClockBook email addresses are available for Calamari matching.")
         return result, meta
+
+    def scheduled_hours(member, day):
+        configured = work_schedules.daily(schedule_config, member.id, day) if schedule_config is not None else None
+        if configured is not None:
+            return work_schedules.total(configured[1])/60
+        return max(float(getattr(member, "weekly_capacity_hours", 40.0) or 0.0), 0.0)/5 if day.weekday()<5 else 0.0
+
+    def manual_holiday_calendar(member, day):
+        configured = work_schedules.schedule_for(schedule_config, member.id, day) if schedule_config is not None else None
+        return bool(configured and configured.get("calendar_id"))
 
     # One organisation-level request for absences avoids one API call per employee.
     try:
@@ -7853,7 +7972,7 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
         trend_row_end = min(row_end, end_date)
 
         effective_start = _insights_capacity_effective_start(member, start_date)
-        capacity_row_start = max(row_start, effective_start)
+        capacity_row_start = max(row_start, start_date if schedule_config is not None else effective_start)
         capacity_row_end = min(row_end, end_date)
 
         daily_hours = max(float(getattr(member, "weekly_capacity_hours", 40.0) or 0.0), 0.0) / 5.0
@@ -7866,13 +7985,23 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
         def add_absence_days(range_start, range_end, destination):
             if destination is None or range_end < range_start:
                 return
-            cursor = range_start
+            cursor = row_start if schedule_config is not None else range_start
+            last = row_end if schedule_config is not None else range_end
+            # Bound malformed external ranges before iteration.
+            if schedule_config is not None and (last-cursor).days > 3660:
+                return
             business_dates = []
-            while cursor <= range_end:
-                if cursor.weekday() < 5:
+            while cursor <= last:
+                if (cursor.weekday()<5 if schedule_config is None else scheduled_hours(member,cursor)>0):
                     business_dates.append(cursor)
                 cursor += timedelta(days=1)
             for i, day in enumerate(business_dates):
+                if not range_start<=day<=range_end:
+                    continue
+                if schedule_config is not None and day<effective_start and not work_schedules.schedule_for(schedule_config,member.id,day):
+                    continue
+                daily_hours = scheduled_hours(member,day)
+                daily_seconds = daily_hours*3600
                 if unit == "HOURS":
                     if len(business_dates) == 1:
                         hours = total_amount or first_amount or last_amount
@@ -7901,7 +8030,7 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
             interval = trends.leave_interval(row) if row_start == row_end else None
             cursor = capacity_row_start
             while cursor <= capacity_row_end:
-                if cursor.weekday() < 5:
+                if (cursor.weekday()<5 if schedule_config is None else scheduled_hours(member,cursor)>0):
                     meta["_activity_leave_intervals"][member.id].setdefault(cursor.isoformat(), []).append(interval)
                 cursor += timedelta(days=1)
         if leave_result is not None:
@@ -7912,6 +8041,8 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
     for email, member in emails.items():
         daily_hours = max(float(getattr(member, "weekly_capacity_hours", 40.0) or 0.0), 0.0) / 5.0
         daily_seconds = daily_hours * 3600.0
+        if schedule_config is not None and all(manual_holiday_calendar(member, start_date+timedelta(days=i)) for i in range((end_date-start_date).days+1)):
+            continue
         try:
             holiday_rows = _calamari_post(tenant, api_key, "holiday/v1/find", {
                 "employee": email,
@@ -7937,7 +8068,8 @@ def _calamari_daily_adjustments(db: Session, members, start_date, end_date, incl
             cursor = max(h_start, effective_start)
             h_end = min(h_end, end_date)
             while cursor <= h_end:
-                if cursor.weekday() < 5:
+                if (cursor.weekday()<5 if schedule_config is None else scheduled_hours(member,cursor)>0) and not manual_holiday_calendar(member,cursor):
+                    daily_seconds = scheduled_hours(member,cursor)*3600
                     seconds = daily_seconds * (0.5 if bool(row.get("halfDay")) else 1.0)
                     key = cursor.isoformat()
                     result[member.id][key] = min(result[member.id].get(key, 0.0) + seconds, daily_seconds)
@@ -10650,19 +10782,20 @@ _planner_capacity_leave_cache = OrderedDict()
 _planner_capacity_leave_lock = Lock()
 
 
-def _planner_capacity_leave(db, member, start, end):
+def _planner_capacity_leave(db, member, start, end, schedule_config=None):
     # Configuration changes invalidate the snapshot; neither secrets nor leave
     # reasons are returned to the browser. Scope is always the signed-in member.
     config = hashlib.sha256(json.dumps([_setting_value(db, key) for key in ("calamari_tenant", "calamari_api_key_encrypted", "calamari_config_mode")]).encode()).hexdigest()
     key = (member.tenant_id, member.id, member.email, member.weekly_capacity_hours,
-           member.capacity_effective_from, start, end, config)
+           member.capacity_effective_from, start, end, config,
+           hashlib.sha256(json.dumps(schedule_config, sort_keys=True).encode()).hexdigest())
     with _planner_capacity_leave_lock:
         cached = _planner_capacity_leave_cache.get(key)
         if cached and cached[0] > time.monotonic():
             _planner_capacity_leave_cache.move_to_end(key)
             return cached[1]
     try:
-        unavailable, meta = _calamari_daily_adjustments(db, [member], start, end, include_activity_intervals=True)
+        unavailable, meta = _calamari_daily_adjustments(db, [member], start, end, include_activity_intervals=True, schedule_config=schedule_config)
         status = "error" if meta.get("warnings") else "ready" if meta.get("connected") else "disconnected"
         value = (unavailable.get(member.id,{}),meta.get("_activity_leave_intervals",{}).get(member.id,{}),status)
     except Exception:
