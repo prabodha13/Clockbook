@@ -190,3 +190,40 @@ def test_bulk_schedule_scope_and_atomic_validation():
         with pytest.raises(HTTPException) as error:
             main.save_work_schedules(payload,current_member=admin,db=db)
         assert error.value.status_code==409
+
+
+def test_personal_holiday_announcement_scope_and_reminder_permission(monkeypatch):
+    from datetime import date, timezone
+    with database.SessionLocal() as db:
+        tenant=_tenant(db,"ws-holiday-announcement")
+        pod=models.Pod(name="A")
+        db.add(pod);db.commit()
+        owner=_member(db,tenant.id,"announcement-owner@example.com","super_admin")
+        admin=_member(db,tenant.id,"announcement-admin@example.com","admin",pod.id)
+        employee=_member(db,tenant.id,"announcement-employee@example.com","member",pod.id)
+        other=_member(db,tenant.id,"announcement-other@example.com","member")
+        db.info["tenant_id"]=tenant.id
+        db.info["actor_member_id"]=owner.id
+        admin.additional_permissions=[main.PERMISSION_MANAGE_WORK_SCHEDULES]
+        db.commit()
+        now=datetime.now(main._member_zone(employee)).date()
+        initial=main.get_work_schedules(current_member=owner,db=db)
+        assert initial["holiday_reminder"]=={"enabled":True,"working_days":1}
+        state=main.save_work_schedules({"action":"calendar","name":"Personal schedule calendar","version":initial["version"]},current_member=owner,db=db)
+        cal=next(iter(state["calendars"]))
+        state=main.save_work_schedules({"action":"holidays","id":cal,"entries":[{"date":max(now,date.fromisoformat(state["today"])).isoformat(),"name":"Personal holiday","duration":"full"}],"version":state["version"]},current_member=owner,db=db)
+        day=max(now,date.fromisoformat(state["today"])).isoformat()
+        state=main.save_work_schedules({"action":"schedule","name":"All week","timezone":str(main._member_zone(employee)),"from":now.isoformat(),"calendar_id":cal,"days":[{"start":540,"end":1020,"breaks":[]}]*7,"version":state["version"]},current_member=owner,db=db)
+        sid=next(iter(state["schedules"]))
+        state=main.save_work_schedules({"action":"assign","member_id":employee.id,"schedule_id":sid,"from":now.isoformat(),"version":state["version"]},current_member=owner,db=db)
+        monkeypatch.setattr(main,"_calamari_credentials",lambda db:None)
+        actual=main.get_my_holiday_announcements(current_member=employee,db=db)
+        assert [h["name"] for h in actual["holidays"]]==["Personal holiday"]
+        assert main.get_my_holiday_announcements(current_member=other,db=db)["holidays"]==[]
+        policy={"action":"holiday_reminder","enabled":False,"working_days":1,"version":state["version"]}
+        for actor in (employee,admin):
+            with pytest.raises(HTTPException) as error:
+                main.save_work_schedules(policy,current_member=actor,db=db)
+            assert error.value.status_code==403
+        main.save_work_schedules(policy,current_member=owner,db=db)
+        assert main.get_my_holiday_announcements(current_member=employee,db=db)["holidays"]==[]

@@ -18,6 +18,45 @@ class ScheduleTests(unittest.TestCase):
         self.sid=next(iter(self.cfg["schedules"]))
         self.member=SimpleNamespace(id="self",timezone_name="Asia/Colombo")
         ws.assign(self.cfg,self.member,{"from":TODAY.isoformat(),"schedule_id":self.sid},TODAY)
+    def test_holiday_reminder_working_days_and_consecutive_holidays(self):
+        # Friday 25 Dec and Monday 28 Dec are two successive scheduled days off.
+        rows=[{"date":"2026-12-25","name":"First","duration":"full"},
+              {"date":"2026-12-28","name":"Second","duration":"full"},
+              {"date":"2026-12-26","name":"Weekend only","duration":"full"}]
+        ws.mutate_catalogue(self.cfg,"holidays",{"id":self.cal,"entries":rows},TODAY)
+        get=lambda day:ws.upcoming_holiday_announcements(self.cfg,self.member.id,date.fromisoformat(day))
+        self.assertEqual(get("2026-12-23"),[])
+        result=get("2026-12-24")
+        self.assertEqual([r["name"] for r in result],["First","Second"])
+        self.assertEqual([r["working_days_until"] for r in result],[1,1])
+        self.assertEqual([r["name"] for r in get("2026-12-25")],["First","Second"])
+        self.assertEqual([r["name"] for r in get("2026-12-27")],["Second"])
+        self.assertEqual(get("2026-12-29"),[])
+        ws.mutate_catalogue(self.cfg,"holidays",{"id":self.cal,"entries":[{"date":"2026-12-25","delete":True}]},TODAY)
+        self.assertEqual(get("2026-12-24"),[])
+        self.assertEqual([r["name"] for r in get("2026-12-25")],["Second"])
+        ws.mutate_catalogue(self.cfg,"holiday_reminder",{"enabled":True,"working_days":3},TODAY)
+        self.assertEqual([r["name"] for r in get("2026-12-23")],["Second"])
+        ws.mutate_catalogue(self.cfg,"holiday_reminder",{"enabled":False,"working_days":3},TODAY)
+        self.assertEqual(get("2026-12-25"),[])
+
+    def test_holiday_reminder_employee_specific_sources_and_revisions(self):
+        rows=[{"date":"2026-12-28","name":"Calamari Monday","duration":"full"},
+              {"date":"2026-12-29","name":"Calamari Tuesday","duration":"full"}]
+        get=lambda member,day:ws.upcoming_holiday_announcements(self.cfg,member,date.fromisoformat(day),rows)
+        self.assertEqual(get(self.member.id,"2026-12-25"),[])
+        self.assertEqual([r["name"] for r in get("unassigned","2026-12-25")],["Calamari Monday","Calamari Tuesday"])
+        # Future schedule change must use the new holiday source on its effective date.
+        ws.mutate_catalogue(self.cfg,"schedule",dict(self.payload,id=self.sid,calendar_id=None,**{"from":"2026-12-28"}),TODAY)
+        self.assertEqual([r["name"] for r in get(self.member.id,"2026-12-25")],["Calamari Monday","Calamari Tuesday"])
+        # Half holidays count as working days for subsequent reminders.
+        rows[0]["duration"]="am"
+        self.assertEqual([r["name"] for r in get(self.member.id,"2026-12-25")],["Calamari Monday"])
+        self.assertEqual([r["name"] for r in get(self.member.id,"2026-12-28")],["Calamari Monday","Calamari Tuesday"])
+        for policy in [{"enabled":True,"working_days":0},{"enabled":"yes","working_days":1},{"enabled":True,"working_days":True}]:
+            with self.assertRaises(ValueError):
+                ws.mutate_catalogue(self.cfg,"holiday_reminder",policy,TODAY)
+
     def test_delete_manual_calendar_preserves_references(self):
         ws.mutate_catalogue(self.cfg,"calendar",{"name":"Unused"},TODAY)
         unused=next(k for k,c in self.cfg["calendars"].items() if c["name"]=="Unused")
