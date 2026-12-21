@@ -5975,6 +5975,7 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
     row, config = _work_schedule_config(db, current_member)
     people = scope.order_by(models.Member.name).all()
     schedule_usage = {}
+    schedule_today = {ident: datetime.now(ZoneInfo(s["revisions"][-1]["timezone"])).date().isoformat() for ident,s in config["schedules"].items()}
     if edit_catalogue:
         live_members = {m.id for m in db.query(models.Member.id).filter(models.Member.tenant_id==current_member.tenant_id).all()}
         for ident, schedule in config["schedules"].items():
@@ -5982,11 +5983,12 @@ def get_work_schedules(demo_admin: bool = False, current_member: models.Member =
                 schedule_day = datetime.now(ZoneInfo(schedule["revisions"][-1]["timezone"])).date()
                 schedule_usage[ident] = work_schedules.schedule_usage(config, ident, schedule_day, live_members)
     return {"version": row.version if row else 0, "can_edit_catalogue": edit_catalogue,
-            "schedule_usage": schedule_usage,
+            "schedule_usage": schedule_usage, "schedule_today": schedule_today,
             "calamari_connected": _calamari_connected_for_workspace(db),
             "today": datetime.now(_member_zone(current_member)).date().isoformat(),
             "schedules": config["schedules"], "calendars": config["calendars"],
             "members": [{"id": m.id, "name": m.name, "timezone": str(_member_zone(m)),
+                         "today": datetime.now(_member_zone(m)).date().isoformat(),
                          "assignments": config["assignments"].get(m.id, [])} for m in people]}
 
 
@@ -6048,11 +6050,27 @@ def save_work_schedules(payload: dict, demo_admin: bool = False, current_member:
             if not member:
                 raise HTTPException(403, "You cannot manage that person")
             work_schedules.assign(config, member, payload, datetime.now(_member_zone(member)).date())
+        elif action == "assign_many":
+            ids = payload.get("member_ids")
+            if (not isinstance(ids, list) or not 1 <= len(ids) <= 200 or
+                    any(not isinstance(i, str) or not i or len(i)>128 for i in ids) or len(set(ids)) != len(ids)):
+                raise ValueError("Select between 1 and 200 distinct employees")
+            if "schedule_id" not in payload:
+                raise ValueError("Choose a schedule or explicitly unassign")
+            members = scope.filter(models.Member.id.in_(ids)).all()
+            if len(members) != len(ids):
+                raise HTTPException(403, "You cannot manage one or more selected employees")
+            work_schedules.assign_many(config, [(m,datetime.now(_member_zone(m)).date()) for m in members], payload)
         else:
             if not edit_catalogue:
                 raise HTTPException(403, "Workspace-wide permission is required to change shared schedules or calendars")
             today = datetime.now(_member_zone(current_member)).date()
             live_members = None
+            if action == "schedule":
+                try:
+                    today = datetime.now(ZoneInfo(payload["timezone"])).date()
+                except (KeyError, TypeError, ValueError):
+                    raise ValueError("Invalid IANA time zone")
             if action == "delete_schedule":
                 schedule = config["schedules"].get(payload.get("id"))
                 if schedule:

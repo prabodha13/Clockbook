@@ -305,6 +305,14 @@ def assign(config, member, payload, today):
     rows.append({"from":day.isoformat(),"schedule_id":ident})
     config["assignments"][member.id] = sorted(rows,key=lambda r:r["from"])
 
+def assign_many(config, members_with_today, payload):
+    """Validate every assignment against a staging copy before changing any."""
+    staged = {**config, "assignments": config["assignments"].copy()}
+    for member, today in members_with_today:
+        assign(staged, member, payload, today)
+    config["assignments"] = staged["assignments"]
+
+
 def calamari_holiday_entries(rows, start, end):
     """Normalise the documented holiday response, clipped to the chosen year.
     Do not silently report an empty calendar for malformed provider data."""
