@@ -21,7 +21,7 @@ def get_funcs(names, env):
         if isinstance(fn,ast.FunctionDef) and fn.name in names:
             fn.decorator_list=[]
             for arg in fn.args.args: arg.annotation=None
-            fn.args.defaults=[]
+            fn.args.defaults=[d for d in fn.args.defaults if isinstance(d,ast.Constant)]
             functions.append(fn)
     exec(compile(ast.Module(body=functions,type_ignores=[]),str(path),'exec'),env)
     return env
@@ -98,6 +98,51 @@ class SettingsTests(unittest.TestCase):
         self.member.role='admin';self.member.pod_id='p1'
         with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['other-pod'],'version':2},self.member,self.db)
         self.assertEqual(e.exception.status_code,403);self.db.commit.assert_not_called()
+
+    def test_demo_admin_with_no_pod_can_save_workspace_settings(self):
+        self.save({'enabled':True,'member_ids':['m2'],'version':2,'allow_status_changes':True},self.member,self.db,demo_admin=True)
+        self.assertTrue(json.loads(self.saved.return_value.value)['allow_status_changes'])
+        self.view.assert_called_with(self.db,self.member,True)
+
+    def test_demo_admin_cannot_change_native_automations(self):
+        with self.assertRaises(HTTPException) as e:
+            self.save({'enabled':True,'member_ids':['m1'],'version':2,'native_automations_enabled':False},self.member,self.db,demo_admin=True)
+        self.assertEqual(e.exception.status_code,403)
+        self.db.commit.assert_not_called()
+
+    def test_demo_pod_admin_cannot_change_workspace_policy(self):
+        self.member.pod_id='p1'
+        with self.assertRaises(HTTPException) as e:
+            self.save({'enabled':False,'member_ids':[],'version':2},self.member,self.db,demo_admin=True)
+        self.assertEqual(e.exception.status_code,403)
+        self.db.commit.assert_not_called()
+
+    def test_demo_pod_admin_preserves_other_memberships(self):
+        self.member.pod_id='p1'
+        self.saved.return_value=row(ids=['m1','other-pod','owner'])
+        self.save({'enabled':True,'member_ids':['m2'],'version':2},self.member,self.db,demo_admin=True)
+        self.assertEqual(json.loads(self.saved.return_value.value)['member_ids'],['m2','other-pod','owner'])
+
+    def test_demo_scope_matches_ordinary_admin_and_hides_owner(self):
+        members=[NS(id='m1',name='Employee 1',role='member',pod_id='p1'),
+                 NS(id='m2',name='Employee 2',role='admin',pod_id='p2'),
+                 NS(id='owner',name='Owner',role='super_admin',pod_id='p1')]
+        self.saved.return_value=row(ids=['m1','m2','owner'])
+        self.db.query.return_value.filter.return_value.order_by.return_value.all.return_value=members
+        view=get_funcs({'_karbon_planner_settings_view'},dict(
+            self.env,models=NS(Member=MagicMock())))['_karbon_planner_settings_view']
+        owner=view(self.db,self.member)
+        self.assertTrue(owner['can_manage_native_automations'])
+        self.assertEqual(owner['member_ids'],['m1','m2','owner'])
+        for pod,expected in [(None,['m1','m2']),('p1',['m1'])]:
+            self.member.pod_id=pod
+            demo=view(self.db,self.member,True)
+            admin=view(self.db,NS(role='admin',pod_id=pod,tenant_id='t1'))
+            self.assertEqual(demo,admin)
+            self.assertEqual(demo['member_ids'],expected)
+            self.assertEqual([m['id'] for m in demo['members']],expected)
+            self.assertFalse(demo['can_manage_native_automations'])
+            self.assertEqual(demo['can_manage_workspace_policy'],pod is None)
 
     def test_out_of_scope_member_denied(self):
         with self.assertRaises(HTTPException) as e:self.save({'enabled':True,'member_ids':['other-tenant'],'version':2},self.member,self.db)
