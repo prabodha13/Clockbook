@@ -5971,38 +5971,61 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
         raise HTTPException(409, "Connect Google Calendar to check availability")
     member = current_member
     zone = _member_zone(member)
-    # Only active/queued work with a planned date consumes future capacity.
-    # Submitted/completed work stays in the existing historical summary.
+    # Read the same stored segments and date attribution as Workweek summary,
+    # including submitted and unplanned work. Stay within the actor's scope.
     planned = {d: [0.0, 0] for d in dates}
-    now = datetime.now(timezone.utc)
-    for day, estimate, segments, status in db.query(
+    recorded = {d: 0.0 for d in dates}
+    recorded_ranges = {d: [] for d in dates}
+    captured = datetime.now(timezone.utc).replace(tzinfo=None)
+    query = db.query(
         models.TaskInstance.execution_date, models.TaskInstance.estimated_minutes,
         models.TaskInstance.segments, models.TaskInstance.status,
     ).filter(
         models.TaskInstance.tenant_id == member.tenant_id,
         models.TaskInstance.owner_id == member.id,
-        models.TaskInstance.execution_date >= dates[0],
-        models.TaskInstance.execution_date <= dates[-1],
-        models.TaskInstance.status.in_(["todo", "paused", "running"]),
-    ).yield_per(500):
-        if not isinstance(estimate, int) or estimate <= 0:
-            planned[day][1] += 1
-            continue
-        # The estimate belongs to this planned date. Do not subtract tracked
-        # work from another day, and never deduct today's recorded time twice.
-        tracked_ranges = []
-        day_start, day_end = _local_workday_utc_bounds(day, member)
+    )
+    if member.role == "admin" and member.pod_id:
+        query = query.filter(or_(
+            models.TaskInstance.status != "submitted",
+            models.TaskInstance.submitted_pod_id == member.pod_id,
+        ))
+    bounds = {d: _local_workday_utc_bounds(d, member) for d in dates}
+    for day, estimate, segments, status in query.yield_per(500):
+        task_ranges = []
         for seg in segments or []:
             try:
                 a = parse_utc_naive(seg["start"])
-                b = parse_utc_naive(seg["end"]) if seg.get("end") else now.replace(tzinfo=None) if status == "running" else None
+                b = parse_utc_naive(seg["end"]) if seg.get("end") else captured
                 if not a or not b:
                     continue
-                tracked_ranges.append((max(a, day_start), min(b, day_end, now.replace(tzinfo=None))))
+                b = min(b,captured)
+                if b <= a:
+                    continue
+                task_ranges.append((a,b))
+                work_day = a.replace(tzinfo=timezone.utc).astimezone(zone).date()
+                if work_day not in recorded:
+                    continue
+                recorded[work_day] += (b-a).total_seconds()
+                # Only time already attributed to this day may offset busy
+                # intervals; clip the segment to that day's wall clock.
+                day_start,day_end = bounds[work_day]
+                local_a = max(a,day_start).replace(tzinfo=timezone.utc).astimezone(zone)
+                local_b = min(b,day_end).replace(tzinfo=timezone.utc).astimezone(zone)
+                start = local_a.hour*60+local_a.minute+local_a.second/60+local_a.microsecond/60000000
+                end = 1440 if b>=day_end else local_b.hour*60+local_b.minute+local_b.second/60+local_b.microsecond/60000000
+                if end>start:
+                    recorded_ranges[work_day].append((start,end))
             except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
                 continue
-        tracked = sum((b-a).total_seconds()/60 for a,b in planner_capacity.merge_ranges(tracked_ranges))
-        planned[day][0] += max(0, estimate - tracked)
+        if day not in planned or status not in ("todo","paused","running"):
+            continue
+        if not isinstance(estimate,int) or estimate<=0:
+            planned[day][1] += 1
+            continue
+        day_start,day_end = bounds[day]
+        tracked = sum((b-a).total_seconds()/60 for a,b in planner_capacity.merge_ranges(
+            [(max(a,day_start),min(b,day_end)) for a,b in task_ranges]))
+        planned[day][0] += max(0,estimate-tracked)
     leave, leave_ranges, leave_status = _planner_capacity_leave(db, member, dates[0], dates[-1])
     now = datetime.now(timezone.utc).astimezone(zone)
     today = now.date()
@@ -6015,38 +6038,47 @@ def workweek_planning_capacity(payload: dict, current_member: models.Member = De
         if day < today:
             result[key] = {"status": "past"}
             continue
-        if day.weekday() >= 5 or daily == 0 or leave.get(key,0) >= daily*60-1:
+        leave_minutes = min(daily, max(0,leave.get(key,0)/60))
+        net = max(0,daily-leave_minutes) if day.weekday()<5 else 0
+        slots_verified = True
+        uncertain = ""
+        if net <= 1/60:
             windows = []
         elif leave_status == "error":
             result[key] = {"status": "leave_unavailable"}
             continue
         elif abs(daily-planner_capacity.STANDARD_MINUTES) > .01:
-            # A weekly quota alone cannot identify which hours a part-time
-            # employee actually works. Do not pretend those slots are known.
-            result[key] = {"status": "schedule_unverified"}
-            continue
-        elif leave.get(key,0) > 0:
-            # Use verified partial leave windows from the existing reporting
-            # helper; unknown half-day or short-leave timing is not a free slot.
-            schedule = trends.partial_day_schedule(day, zone, daily*60, daily*60-leave[key], leave_ranges.get(key))
-            if schedule is None:
-                result[key] = {"status": "leave_unverified"}
-                continue
-            raw, lunch_seconds = schedule
+            # The weekly quota is known, but individual schedule timing isn't.
+            # Count possible busy time conservatively; don't invent free slots.
+            windows = planner_capacity.OFFICE
+            slots_verified = False
+            uncertain = "schedule_unverified"
+        elif leave_minutes > 0:
+            schedule = trends.partial_day_schedule(day,zone,daily*60,net*60,leave_ranges.get(key))
             windows = []
-            for a,b in raw:
-                a,b = [v.replace(tzinfo=timezone.utc).astimezone(zone) for v in (a,b)]
-                windows.append((a.hour*60+a.minute+a.second/60,b.hour*60+b.minute+b.second/60))
-            if lunch_seconds:
-                windows = planner_capacity.subtract_ranges(windows,[(735,795)])
-            if abs(sum(b-a for a,b in windows)-(daily-leave[key]/60)) > 1:
-                result[key] = {"status": "leave_unverified"}
-                continue
+            if schedule is not None:
+                raw,lunch_seconds = schedule
+                for a,b in raw:
+                    a,b = [v.replace(tzinfo=timezone.utc).astimezone(zone) for v in (a,b)]
+                    windows.append((a.hour*60+a.minute+a.second/60,b.hour*60+b.minute+b.second/60))
+                if lunch_seconds:
+                    windows = planner_capacity.subtract_ranges(windows,[(735,795)])
+            if schedule is None or abs(sum(b-a for a,b in windows)-net)>1:
+                # Even without verified leave timing the approved duration
+                # is known. Deduct it from the quota; any calendar overlap is
+                # conservative, and slot suggestions remain unavailable.
+                windows = planner_capacity.OFFICE
+                slots_verified = False
+                uncertain = "leave_unverified"
         else:
             windows = planner_capacity.OFFICE
         result[key] = {
-            **planner_capacity.day_capacity(windows, intervals[key], current_minute if day == today else 0, *planned[day]),
-            "status": "estimate" if leave_status == "disconnected" else "ready",
+            **planner_capacity.day_capacity(windows,intervals[key],current_minute if day==today else 0,*planned[day],
+                recorded_seconds=round(recorded[day],3),recorded_ranges=recorded_ranges[day],net_minutes=net,
+                slots_verified=slots_verified and leave_status=="ready"),
+            "leave_minutes": round(leave_minutes),
+            "status": "estimate" if leave_status=="disconnected" or uncertain else "ready",
+            "uncertainty": uncertain or ("leave_disconnected" if leave_status=="disconnected" else ""),
         }
     return {"days":result, "source":"calendar_preview", "calculated_at":now.isoformat()}
 
