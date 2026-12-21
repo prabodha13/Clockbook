@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Lock,Plus,GripVertical,Bell,CalendarDays,CalendarClock,AlertCircle,ChevronUp,ChevronDown} from 'lucide-react';
-import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,meetingConflict,actualStartLabel,plannedRangeLabel,dragSchedulePreview} from './workweekCalendar.js';
+import {clockLabel,parseClock,estimate,estimateLabel,plannedMinutes,hasPlannedStart,visibleTimeRange,layoutSlots,taskColour,TASK_COLOURS,BASE_HOUR_HEIGHT,plannerHourHeight,slotMinuteAtOffset,durationParts,durationFromParts,recordedLabel,meetingConflict,actualStartLabel,plannedRangeLabel,dragSchedulePreview,unscheduledPreview} from './workweekCalendar.js';
 import {createDragScroller,dayFromTarget} from './mcpDragScroll.js';
 import PlannerDurationFields,{PlannerEstimatedEnd} from './PlannerDurationFields.jsx';
 import {isActivePlannedTask} from './workweekDates.js';
@@ -12,9 +12,26 @@ const labelDate=(day,options)=>new Intl.DateTimeFormat('en-GB',{...options,timeZ
 export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAvailable=()=>false,canDropSlot=()=>true,today,busy,groupingReady,initialLoading=false,selected,toggle,onNewTask,onMove,beginDrag,endDrag,dragIds,dueFor,workIndex,member,fullDay,canSetReminder=false,focusedTaskId=null,onFocusTask=()=>{},dailySummary=null,summaryLoading=false,summaryError=false,calendarEvents={},calendarStatus="disconnected",localMinute=null}){
   const calendar=useRef(null),scroller=useRef(null),resizeCleanup=useRef(null),viewAnchor=useRef(null);
   const [target,setTarget]=useState(''),[editor,setEditor]=useState(null),[resize,setResize]=useState(null);
-  // Keep the existing expanded default. Only the employee's manual toggle
-  // collapses this row; nothing is removed from the underlying schedule.
+  // Keep the compact row visible by default. A day can reveal all its cards
+  // without introducing a second scroll container or changing the schedule.
   const [untimedCollapsed,setUntimedCollapsed]=useState(false);
+  const expansionScope=member.id+':'+days[0];
+  const [expansion,setExpansion]=useState({scope:'',days:[]});
+  const expandedDays=expansion.scope===expansionScope?expansion.days:[];
+  const expandedMode=!untimedCollapsed&&days.some(day=>expandedDays.includes(day));
+  const expansionAnchor=useRef(null);
+  // Changing employee or week always starts with a fresh preview.
+  useEffect(()=>setExpansion({scope:expansionScope,days:[]}),[expansionScope]);
+  function toggleDay(day){
+    setExpansion(previous=>{
+      const current=previous.scope===expansionScope?previous.days:[];
+      return {scope:expansionScope,days:current.includes(day)?current.filter(value=>value!==day):[...current,day]};
+    });
+  }
+  function toggleUntimed(){
+    if(!untimedCollapsed)setExpansion({scope:expansionScope,days:[]});
+    setUntimedCollapsed(v=>!v);
+  }
   const dropAllowedRef=useRef(canDropSlot);dropAllowedRef.current=canDropSlot;
   const [fittedHourHeight,setFittedHourHeight]=useState(null);
   const hourHeight=fittedHourHeight??BASE_HOUR_HEIGHT;
@@ -29,14 +46,16 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
       // Date-only work must remain visible even when the 24-hour grid
       // initially scrolls past midnight to 08:00.
       el.style.setProperty('--ww-time-head-height',headerHeight+'px');
-      setFittedHourHeight(plannerHourHeight(el.clientHeight,headerHeight,untimed.getBoundingClientRect().height));
+      // A tall expanded list scrolls with the calendar. Keep the time scale
+      // stable rather than squeezing the timeline as additional cards appear.
+      if(!expandedMode||fittedHourHeight===null)setFittedHourHeight(plannerHourHeight(el.clientHeight,headerHeight,untimed.getBoundingClientRect().height));
     };
     measure();
     const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;
     [el,head,untimed].forEach(node=>observer?.observe(node));
     window.addEventListener('resize',measure);
     return()=>{observer?.disconnect();window.removeEventListener('resize',measure);};
-  },[days.length,untimedCollapsed]);
+  },[days.length,untimedCollapsed,expandedMode,fittedHourHeight===null]);
   const busyRows=day=>(calendarEvents[day]||[]).filter(e=>!e.all_day).map((e,i)=>({id:'calendar:'+day+':'+i,calendarEvent:e,planned_start_minute:e.start_minute,estimated_minutes:e.end_minute-e.start_minute}));
   const all=days.flatMap(day=>[...(columns[day]||[]),...busyRows(day)]);
   const [start,end]=visibleTimeRange(all,fullDay);
@@ -74,6 +93,24 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
       el.scrollTop=Math.max(0,px(el.scrollTop/previous.hourHeight*60+previous.start-start));
     viewAnchor.current={key,start,hourHeight};
   },[member.id,days[0],fullDay,start,fittedHourHeight,hourHeight]);
+  // Expanded rows are not sticky, so even a very long list cannot cover
+  // the time grid. Show the revealed cards, then return to the previous hour
+  // when the last expanded day is closed.
+  useLayoutEffect(()=>{
+    const el=calendar.current,previous=expansionAnchor.current;
+    if(!el)return;
+    if(!previous||previous.scope!==expansionScope){
+      expansionAnchor.current={scope:expansionScope,expanded:false,minute:null};
+      return;
+    }
+    if(expandedMode&&!previous.expanded){
+      expansionAnchor.current={scope:expansionScope,expanded:true,minute:start+el.scrollTop/hourHeight*60};
+      el.scrollTop=0;
+    }else if(!expandedMode&&previous.expanded){
+      el.scrollTop=Math.max(0,px(previous.minute-start));
+      expansionAnchor.current={scope:expansionScope,expanded:false,minute:null};
+    }
+  },[expansionScope,expandedMode,start,hourHeight]);
   useEffect(()=>{
     const x=createDragScroller({getList:()=>calendar.current,resolveTarget:(list,node,point)=>resolveCalendarTarget.current(list,node,point),onHover:key=>{const [day,slot]=String(key||'').split(':');const minute=slot==='none'?null:Number(slot);setTarget(key&&dragIds().length&&dropAllowedRef.current(dragIds(),day,minute)?key:'');},onCancel:()=>setTarget('')});
     scroller.current=x;
@@ -183,7 +220,7 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
     </div></div>;
   return <><div className="ww-time-calendar" aria-label="Weekly planning calendar" aria-busy={initialLoading}>
     {initialLoading&&<span className="ww-loading-sr-only" role="status">Loading weekly planning calendar</span>}
-    <div ref={calendar} className="ww-time-scroll"><div className="ww-time-grid" style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
+    <div ref={calendar} className="ww-time-scroll"><div className={'ww-time-grid'+(expandedMode?' ww-unscheduled-expanded':'')} style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
       <div className="ww-time-head ww-time-axis-head">Time</div>
       {days.map(day=>{
         const totals=dailySummary?.[day],recorded=totals?.recorded_seconds,planned=totals?.estimated_minutes;
@@ -195,14 +232,20 @@ export default function WorkweekCalendar({days,columns,queuedTasks=[],dragFromAv
         </div>;
       })}
       <div className={'ww-time-no-label'+(untimedCollapsed?' ww-no-time-collapsed':'')}>
-        <button type="button" className="ww-no-time-toggle" aria-expanded={!untimedCollapsed} aria-label={untimedCollapsed?'Expand No time':'Collapse No time'} title={untimedCollapsed?'Expand No time':'Collapse No time'} onClick={()=>setUntimedCollapsed(v=>!v)}>
-          <span>No time</span>{untimedCollapsed?<ChevronDown size={13}/>:<ChevronUp size={13}/>}
+        <button type="button" className="ww-no-time-toggle" aria-expanded={!untimedCollapsed} aria-label={untimedCollapsed?'Expand Unscheduled':'Collapse Unscheduled'} title={untimedCollapsed?'Expand Unscheduled':'Collapse Unscheduled'} onClick={toggleUntimed}>
+          <span>Unscheduled</span>{untimedCollapsed?<ChevronDown size={13}/>:<ChevronUp size={13}/>}
         </button>
       </div>
-      {days.map(day=>{const rows=(columns[day]||[]).filter(t=>!hasPlannedStart(t)),allDay=(calendarEvents[day]||[]).filter(e=>e.all_day);return <div key={'u'+day} data-mcp-day={day+':none'} className={'ww-time-untimed '+(untimedCollapsed?'ww-no-time-collapsed ':'')+(target===day+':none'?'ww-time-target':'')} {...dayDrop(day)}>{preview&&previewDay===day&&previewMinute===null&&<div className="ww-drag-date-only" aria-hidden="true">{preview.label}</div>}{untimedCollapsed?<div className="ww-no-time-summary">
-        {initialLoading?<span className="cb-skeleton-bar ww-no-time-count-loading" aria-hidden="true"/>:<button type="button" className="ww-no-time-count" title={'Expand No time · '+rows.length+' '+(rows.length===1?'task':'tasks')+(allDay.length?' · '+allDay.length+' all-day '+(allDay.length===1?'event':'events'):'')} aria-label={'Expand No time for '+labelDate(day,{weekday:'long',day:'numeric',month:'short'})} onClick={()=>setUntimedCollapsed(false)}><span>{rows.length} {rows.length===1?'task':'tasks'}</span>{allDay.length>0&&<small><CalendarDays size={12}/> {allDay.length} all-day</small>}</button>}
+      {days.map(day=>{const rows=(columns[day]||[]).filter(t=>!hasPlannedStart(t)),allDay=(calendarEvents[day]||[]).filter(e=>e.all_day);
+        const expanded=expandedDays.includes(day);
+        const {visibleRows,visibleEvents,hiddenTasks,hiddenEvents}=unscheduledPreview(rows,allDay,expanded);
+        const moreLabel=[hiddenTasks?hiddenTasks+' more '+(hiddenTasks===1?'task':'tasks'):'',hiddenEvents?hiddenEvents+' more '+(hiddenEvents===1?'event':'events'):''].filter(Boolean).join(' · ');
+        const showMore=!initialLoading&&groupingReady&&(expanded||Boolean(moreLabel));
+        const showAdd=!initialLoading&&day>=today&&onNewTask;
+        return <div key={'u'+day} data-mcp-day={day+':none'} className={'ww-time-untimed '+(untimedCollapsed?'ww-no-time-collapsed ':'')+(target===day+':none'?'ww-time-target':'')} {...dayDrop(day)}>{preview&&previewDay===day&&previewMinute===null&&<div className="ww-drag-date-only" aria-hidden="true">{preview.label}</div>}{untimedCollapsed?<div className="ww-no-time-summary">
+        {initialLoading?<span className="cb-skeleton-bar ww-no-time-count-loading" aria-hidden="true"/>:<button type="button" className="ww-no-time-count" title={'Expand Unscheduled · '+rows.length+' '+(rows.length===1?'task':'tasks')+(allDay.length?' · '+allDay.length+' all-day '+(allDay.length===1?'event':'events'):'')} aria-label={'Expand Unscheduled for '+labelDate(day,{weekday:'long',day:'numeric',month:'short'})} onClick={()=>setUntimedCollapsed(false)}><span>{rows.length} {rows.length===1?'task':'tasks'}</span>{allDay.length>0&&<small><CalendarDays size={12}/> {allDay.length} all-day</small>}</button>}
         {!initialLoading&&day>=today&&onNewTask&&<button type="button" className="ww-no-time-add" title="Add date-only task" aria-label={'Create date-only task for '+day} disabled={busy} onClick={()=>onNewTask(day,null)}><Plus size={13}/></button>}
-      </div>:<>{!initialLoading&&allDay.map(e=><div key={'cal:'+e.id} className="ww-time-calendar-all-day" title={e.title+' · All day (Google Calendar)'}><CalendarDays size={13}/><span>{e.title}</span></div>)}{initialLoading?<div className="ww-loading-untimed" aria-hidden="true"><span className="cb-skeleton-bar"/><span className="cb-skeleton-bar"/></div>:groupingReady?rows.map(t=><div key={t.id} className={'ww-time-mini ww-kind-'+taskColour(t)+' ww-card-state-'+t.status+(selected.includes(t.id)?' ww-time-selected':'')+(focusedTaskId===t.id?' ww-time-focused':'')} data-task={t.id} title={cardTitle(t,day)} {...taskProps(t,day)} {...focusProps(t,day)}>{check(t)}<button type="button" aria-pressed={focusedTaskId===t.id} title={cardTitle(t,day)} onKeyDown={e=>editKey(e,t,day)} disabled={!focusable(t,day)}><strong>{t.client_name}</strong><span>{t.name}</span>{t.status!=='todo'&&startText(t,day)&&<small className="ww-card-actual-start">{startText(t,day)}</small>}</button></div>):rows.length>0?<div className="cb-skeleton-bar" style={{margin:5,height:18,width:'80%'}}/>:null}{!initialLoading&&day>=today&&onNewTask&&<button type="button" className="ww-time-add-day" disabled={busy} onClick={()=>onNewTask(day,null)} aria-label={'Create date-only task for '+day}><Plus size={12}/><span>Add task</span></button>}</>}</div>})}
+      </div>:<>{!initialLoading&&visibleEvents.map(e=><div key={'cal:'+e.id} className="ww-time-calendar-all-day" title={e.title+' · All day (Google Calendar)'}><CalendarDays size={13}/><span>{e.title}</span></div>)}{initialLoading?<div className="ww-loading-untimed" aria-hidden="true"><span className="cb-skeleton-bar"/><span className="cb-skeleton-bar"/></div>:groupingReady?visibleRows.map(t=><div key={t.id} className={'ww-time-mini ww-kind-'+taskColour(t)+' ww-card-state-'+t.status+(selected.includes(t.id)?' ww-time-selected':'')+(focusedTaskId===t.id?' ww-time-focused':'')} data-task={t.id} title={cardTitle(t,day)} {...taskProps(t,day)} {...focusProps(t,day)}>{check(t)}<button type="button" aria-pressed={focusedTaskId===t.id} title={cardTitle(t,day)} onKeyDown={e=>editKey(e,t,day)} disabled={!focusable(t,day)}><strong>{t.client_name}</strong><span>{t.name}</span>{t.status!=='todo'&&startText(t,day)&&<small className="ww-card-actual-start">{startText(t,day)}</small>}</button></div>):rows.length>0?<div className="cb-skeleton-bar" style={{margin:5,height:18,width:'80%'}}/>:null}{(showMore||showAdd)&&<div className="ww-unscheduled-actions">{showMore&&<button type="button" className="ww-unscheduled-more" aria-expanded={expanded} aria-label={(expanded?'Show fewer unscheduled items':moreLabel)+' for '+labelDate(day,{weekday:'long',day:'numeric',month:'short'})} onClick={()=>toggleDay(day)}>{expanded?<><ChevronUp size={13}/> Show less</>:<><Plus size={12}/> {moreLabel}</>}</button>}{showAdd&&<button type="button" className={'ww-time-add-day'+(showMore?' ww-unscheduled-add-compact':'')} disabled={busy} onClick={()=>onNewTask(day,null)} title="Add task" aria-label={'Create date-only task for '+day}><Plus size={12}/>{!showMore&&<span>Add task</span>}</button>}</div>}</>}</div>})}
       <div className="ww-time-axis">{hours.map(h=><span key={h} style={{top:px(h-start)}}>{clockLabel(h)}</span>)}</div>
       {days.map(day=>{const rows=columns[day]||[],past=day<today;const timed=layoutSlots([...rows,...busyRows(day)]);return <div key={'b'+day} className={'ww-time-day '+(past?'ww-time-past':'')} data-date={day} onDragOver={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);if(!canDropSlot(dragIds(),day,minute)){setTarget('');return;}e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(day+':'+minute);}} onDrop={e=>{if(past||busy||!dragIds().length)return;const minute=slotMinuteAtOffset(e.clientY-e.currentTarget.getBoundingClientRect().top,start,end,hourHeight);dayDrop(day,minute).onDrop(e);}}>
         {slots.map((minute,i)=><button type="button" key={minute} data-mcp-day={day+':'+minute} className={'ww-time-slot '+(i%2===1?'ww-time-hour':'')+(target===day+':'+minute?' ww-time-target':'')} style={{top:px(minute-start),height:px(Math.min(30,end-minute))}} disabled={past||busy} onClick={()=>onNewTask?.(day,minute)} {...dayDrop(day,minute)} aria-label={'Create task '+day+' at '+clockLabel(minute)}><span><Plus size={12}/> Add task</span></button>)}

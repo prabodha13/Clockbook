@@ -12,6 +12,16 @@ export function slotMinuteAtOffset(offset,start,end,hourHeight){
   return Math.max(start,Math.min(end-SLOT_STEP,start+Math.floor(offset/(hourHeight*SLOT_STEP/60))*SLOT_STEP));
 }
 export const hasPlannedStart=t=>Number.isInteger(t?.planned_start_minute)&&t.planned_start_minute>=0&&t.planned_start_minute<MINUTES_PER_DAY;
+// A bounded preview keeps the shared date-only row compact even with many
+// tasks or all-day events. Expansion is display-only; the source arrays stay intact.
+export const UNSCHEDULED_PREVIEW_LIMIT=3;
+export function unscheduledPreview(rows,events,expanded=false){
+  const visibleRows=expanded?rows:rows.slice(0,UNSCHEDULED_PREVIEW_LIMIT);
+  const visibleEvents=expanded?events:events.slice(0,Math.max(0,UNSCHEDULED_PREVIEW_LIMIT-visibleRows.length));
+  const hiddenTasks=Math.max(0,rows.length-UNSCHEDULED_PREVIEW_LIMIT);
+  const hiddenEvents=Math.max(0,events.length-Math.max(0,UNSCHEDULED_PREVIEW_LIMIT-Math.min(rows.length,UNSCHEDULED_PREVIEW_LIMIT)));
+  return {visibleRows,visibleEvents,hiddenTasks,hiddenEvents};
+}
 export const estimate=t=>Number.isInteger(t?.estimated_minutes)&&t.estimated_minutes>0?t.estimated_minutes:0;
 export const clockLabel=m=>m===1440?'24:00':String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
 export const parseClock=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s||'')?Number(s.slice(0,2))*60+Number(s.slice(3)):null;
@@ -25,17 +35,17 @@ export function plannedEndLabel(start,duration){
   return start+duration<=MINUTES_PER_DAY?clockLabel(start+duration):'Exceeds day';
 }
 export function plannedRangeLabel(start,duration,includeDuration=false){
-  if(!Number.isInteger(start)||start<0||start>=MINUTES_PER_DAY)return 'No time';
+  if(!Number.isInteger(start)||start<0||start>=MINUTES_PER_DAY)return 'Unscheduled';
   const end=plannedEndLabel(start,duration);
   if(end==='No estimate'||end==='Exceeds day'||end==='—')return clockLabel(start)+' · '+(end==='—'?'Invalid estimate':end);
   return clockLabel(start)+'–'+end+(includeDuration?' · '+estimateLabel(duration):'');
 }
 export function dragSchedulePreview(ids,tasks,minute){
   if(!ids?.length)return null;
-  if(ids.length>1)return {label:ids.length+' tasks · No time',visualMinutes:30,task:null,dateOnly:true};
+  if(ids.length>1)return {label:ids.length+' tasks · Unscheduled',visualMinutes:30,task:null,dateOnly:true};
   const task=tasks.find(t=>t.id===ids[0]);
   if(!task)return null;
-  if(minute===null)return {label:'No time',visualMinutes:30,task,dateOnly:true};
+  if(minute===null)return {label:'Unscheduled',visualMinutes:30,task,dateOnly:true};
   const duration=estimate(task);
   return {label:plannedRangeLabel(minute,duration,true),visualMinutes:duration||30,task,dateOnly:false};
 }
