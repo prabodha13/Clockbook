@@ -231,3 +231,7 @@
 @media(max-width:850px){.ws-overview{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-bulk-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.ws-bulk-fields>.cb-btn{grid-column:1/-1;justify-self:start}}
 @media(max-width:520px){.ws-overview,.ws-bulk-fields{grid-template-columns:minmax(0,1fr)}.ws-card-metrics strong{font-size:20px}}
 .ws-status.is-error{background:var(--red-soft);color:var(--red)}
+
+/* Keep calendar actions on the input baseline, wrapping on narrow screens. */
+.ws-calendar-form:has(.cb-btn-danger){flex:0 1 625px}
+.ws-calendar-form>.cb-btn-danger{white-space:nowrap}
