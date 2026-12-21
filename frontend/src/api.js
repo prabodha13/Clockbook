@@ -69,6 +69,7 @@ async function request(path, options = {}, timeoutMs = 0) {
 
 export const api = {
   getWorkSchedules: demo => request("/work-schedules?demo_admin="+Boolean(demo), {cache:"no-store"}),
+  getCalamariHolidays: (member,year,demo,refresh) => request("/work-schedules/calamari-holidays?"+new URLSearchParams({member_id:member,year,demo_admin:Boolean(demo),refresh:Boolean(refresh)}), {cache:"no-store"}),
   saveWorkSchedules: (payload,demo) => request("/work-schedules?demo_admin="+Boolean(demo), {method:"POST",body:JSON.stringify(payload)}),
   getMcpProposalAccess: () => request("/mcp/proposals/available", {cache:"no-store"}, 8000),
   getPendingMcpProposals: (details=false) => request(`/mcp/proposals/pending?details=${details}`, {cache:"no-store"}, 12000),
