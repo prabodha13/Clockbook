@@ -18,6 +18,7 @@ import {createPortal} from "react-dom";
 import {Building2,Play,Pause,RotateCcw,Edit3,Trash2,Search,X,Video,GraduationCap,HeartHandshake,Plus,ChevronDown,ChevronRight} from "lucide-react";
 import {clientGroupKey,collapsedGroupTasks,groupQueuedTasks,indexQueuedPlannerWork,matchesDashboardSearch,queueWorkProgress,readQueueExpansion,saveQueueExpansion} from "./src/dashboardTodoGroups.js";
 import {visibleToday} from "./src/workweekDates.js";
+import {dashboardDemoScope} from "./src/dashboardDemoScope.js";
 import {readNavigation,saveNavigation,clearNavigation,navigationScope} from "./src/navigationMemory.js";
 const isAdminRole = r => ["admin","super_admin"].includes(r);
 const hasAdditionalPermission=()=>false, ACCESS_PERMISSION={};
@@ -44,17 +45,27 @@ entry += extract("function TaskRow(", "// If the person picked a specific accoun
 entry += extract("function DashboardTodoGroups(", "const PAY_PERIOD_LIMITS")
 entry += '''
 const staff=location.search.includes("staff");
-const me={id:"me",name:"Test Employee",role:staff?"member":"admin"};
-const other={id:"other",name:"Colleague",role:"member"};
-const members=[me,other];
+const demo=location.search.includes("demo");
+const podScoped=location.search.includes("pod");
+const me={id:"me",name:"Test Employee",role:staff?"member":"admin",pod_id:podScoped?"A":null};
+const other={id:"other",name:"Colleague",role:"member",pod_id:"B"};
+const members=demo?[{...me,role:"super_admin"},other,{id:"same",name:"Same pod employee",role:"member",pod_id:"A"},{id:"hidden",name:"Hidden account",role:"super_admin",pod_id:"A"}]:[me,other];
 const task=(id,name,status,owner_id="me",execution_date="2026-12-18")=>({id,name,status,owner_id,execution_date,client_id:owner_id+id,client_name:owner_id==="me"?"My "+id:"Other "+id,role:"Bookkeeper",task_type:"Bookkeeping",submitted_at:status==="submitted"?"2026-12-18T10:00:00":null});
 const tasks=[task("p","Paused review","paused"),task("r","Running review","running"),task("t","Process Dext invoices","todo"),task("s","Submitted review","submitted"),task("f","Future invoices","todo","me","2026-12-21"),task("u","Unplanned invoices","todo","me",null),task("x","Other employee task","todo","other"),task("y","Other employee paused","paused","other"),task("z","Other submitted","submitted","other")];
+if(demo) {
+  tasks.push(task("other-running","Other pod running","running","other"),
+    task("same-running","Same pod running","running","same"),
+    task("same-todo","Same pod todo","todo","same"),
+    {...task("same-old","Different historical pod","submitted","same"),submitted_pod_id:"B"},
+    {...task("same-sub","Same pod submitted","submitted","same"),submitted_pod_id:"A"},
+    task("hidden-running","Hidden timer","running","hidden"));
+}
 window.actions=[];
 function Harness(){
   const [tourOpen,setTourOpen]=useState(false);
   const [pending,setPending]=useState(null);
   const scope=navigationScope(me,"test-workspace");
-  return <div className="cb-root"><div className="cb-shell"><main className="cb-main"><div id="global-bar" className="cb-topbar"><button onClick={()=>setTourOpen(true)}>Replay tour</button><button onClick={()=>{clearNavigation();location.reload();}}>Fresh login</button><button onClick={()=>setPending(v=>v?null:{taskId:"r",action:"pause"})}>Toggle timer pending</button><button>Meeting</button><span>Now tracking</span></div><div className="cb-content" data-view="dashboard"><Dashboard pageScope={scope} tasks={tasks} now={Date.now()} currentUser={me} members={members} isAdmin={!staff} tourOpen={tourOpen} timerActionPending={pending} onStart={t=>window.actions.push(["start",t.id])} onPause={id=>window.actions.push(["pause",id])} onComplete={t=>window.actions.push(["complete",t.id])} onDelete={id=>window.actions.push(["delete",id])} onReassign={()=>{}} onReset={()=>{}} /></div></main></div></div>;
+  return <div className="cb-root"><div className="cb-shell"><main className="cb-main"><div id="global-bar" className="cb-topbar"><button onClick={()=>setTourOpen(true)}>Replay tour</button><button onClick={()=>{clearNavigation();location.reload();}}>Fresh login</button><button onClick={()=>setPending(v=>v?null:{taskId:"r",action:"pause"})}>Toggle timer pending</button><button>Meeting</button><span>Now tracking</span></div><div className="cb-content" data-view="dashboard"><Dashboard demoAdmin={demo} pageScope={scope} tasks={tasks} now={Date.now()} currentUser={me} members={members} isAdmin={!staff} tourOpen={tourOpen} timerActionPending={pending} onStart={t=>window.actions.push(["start",t.id])} onPause={id=>window.actions.push(["pause",id])} onComplete={t=>window.actions.push(["complete",t.id])} onDelete={id=>window.actions.push(["delete",id])} onReassign={()=>{}} onReset={()=>{}} /></div></main></div></div>;
 }
 createRoot(document.getElementById("root")).render(<Harness/>);
 '''
@@ -231,6 +242,38 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role("button",name="Replay tour").click()
             expect(just).to_have_attribute("aria-pressed","true")
             expect(page.get_by_role("button",name="New task",exact=True)).to_be_visible()
+            assert not errors,errors
+            page.close()
+        for scoped in (True, False):
+            page=browser.new_page(viewport={"width":1536,"height":864})
+            errors=[]
+            page.on("pageerror",lambda e:errors.append(str(e)))
+            page.route("http://clockbook.test/**",lambda route:route.fulfill(status=200,content_type="text/html",body='<div id="root"></div>'))
+            page.goto("http://clockbook.test/?demo=1"+("&pod=1" if scoped else ""))
+            page.add_style_tag(content=css)
+            page.add_script_tag(path=str(bundle))
+            page.get_by_role("button",name="Everyone",exact=True).click()
+            search=page.get_by_role("searchbox",name="Search client or task")
+            results=page.get_by_role("region",name="Matching active tasks")
+            search.fill("Other pod running")
+            expect(results.locator(".cb-quick-task-row")).to_have_count(0 if scoped else 1)
+            search.fill("Same pod running")
+            expect(results.locator(".cb-quick-task-row")).to_have_count(1)
+            search.fill("Hidden timer")
+            expect(results.locator(".cb-quick-task-row")).to_have_count(0)
+            search.fill("Different historical pod")
+            expect(page.locator('[data-task-id="same-old"]')).to_have_count(0 if scoped else 1)
+            page.get_by_role("button",name="Clear task search").click()
+            expect(page.locator(".cb-stat").filter(has_text="Active right now").locator(".cb-stat-num")).to_have_text("2" if scoped else "3")
+            page.get_by_role("button",name="Active right now").click()
+            expect(page.locator('[data-task-id="same-running"]')).to_have_count(1)
+            expect(page.locator('[data-task-id="other-running"]')).to_have_count(0 if scoped else 1)
+            expect(page.locator('[data-task-id="hidden-running"]')).to_have_count(0)
+            page.get_by_role("button",name="Back to dashboard").click()
+            page.get_by_role("button",name="Team View",exact=True).click()
+            expect(page.get_by_text("Same pod employee",exact=True)).to_be_visible()
+            expect(page.get_by_text("Colleague",exact=True)).to_have_count(0 if scoped else 1)
+            expect(page.get_by_text("Hidden account",exact=True)).to_have_count(0)
             assert not errors,errors
             page.close()
         browser.close()
