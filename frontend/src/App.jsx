@@ -2848,9 +2848,9 @@ function TaskTypePeriodSettings({ taskType, onSave }) {
     catch (err) { setError(err.message); }
     finally { setSaving(false); }
   }
-  return <div style={{ position: "relative" }}>
+  return <div className="cb-settings-period" style={{ position: "relative" }}>
     <button type="button" className="cb-btn cb-btn-sm" onClick={() => setOpen((v) => !v)}>Period settings</button>
-    {open && <div style={{ position: "absolute", zIndex: 30, right: 0, top: "100%", width: 265, padding: 12, border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface, white)", boxShadow: "0 6px 20px #0002" }}>
+    {open && <div className="cb-settings-period-panel" style={{ position: "absolute", zIndex: 30, right: 0, top: "100%", width: 265, padding: 12, border: "1px solid var(--border)", borderRadius: 9, background: "var(--surface, white)", boxShadow: "0 6px 20px #0002" }}>
       <div className="cb-label" style={{ marginBottom: 8 }}>Work period types</div>
       <WorkPeriodTypePicker value={types} onChange={(v) => { setTypes(v); if (!v.length) setRequired(false); }} open={pickerOpen} onOpenChange={setPickerOpen} />
       <label className="cb-tmpl-task-option-checkbox" style={{ marginTop: 10, display: "flex", gap: 7 }}><input type="checkbox" checked={required} disabled={!types.length} onChange={(e) => setRequired(e.target.checked)} />Require period on completion</label>
@@ -4564,7 +4564,7 @@ function WorkspaceSettingsCard({ workspaces = [], activeWorkspaceId = "", onSwit
               </div>
               <div style={{ display: "flex", alignItems: "end", justifyContent: "space-between", gap: 14, flexWrap: "wrap" }}>
                 {canManageBranding && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 280, flex: "1 1 520px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", minWidth: 0, flex: "1 1 520px" }}>
                     <label className="cb-btn cb-btn-sm" style={{ cursor: brandingBusy ? "default" : "pointer" }}>
                       {brandingBusy ? "Updating..." : activeWorkspace.logo_data_url ? "Replace company logo" : "Upload company logo"}
                       <input type="file" accept="image/png,image/jpeg,image/webp" onChange={uploadWorkspaceLogo} disabled={brandingBusy} style={{ display: "none" }} />
@@ -4574,7 +4574,7 @@ function WorkspaceSettingsCard({ workspaces = [], activeWorkspaceId = "", onSwit
                   </div>
                 )}
                 {workspaces.length > 1 && (
-                  <div style={{ width: 340, maxWidth: "100%", flex: "0 0 340px" }}>
+                  <div style={{ width: 340, maxWidth: "100%", flex: "0 1 340px" }}>
                     <label className="cb-label" style={{ display: "block", marginBottom: 4 }}>Switch workspace</label>
                     <select
                       className="cb-input"
@@ -4620,7 +4620,7 @@ function WorkspaceSettingsCard({ workspaces = [], activeWorkspaceId = "", onSwit
             <div className="cb-hint" style={{ marginBottom: 9 }}>
               Create a separate company workspace. Each workspace has its own clients, tasks, staff, templates, settings and integrations.
             </div>
-            <form onSubmit={createWorkspace} style={{ display: "grid", gridTemplateColumns: "minmax(220px,1.2fr) minmax(180px,1fr) auto", gap: 10, alignItems: "end", maxWidth: 820 }}>
+            <form onSubmit={createWorkspace} className="cb-settings-form-row cb-settings-workspace-form" style={{ maxWidth: 820 }}>
               <div>
                 <label className="cb-label" style={{ display: "block", marginBottom: 6 }}>Workspace name</label>
                 <input spellCheck={false} lang="en" className="cb-input" value={newWorkspaceName} onChange={(e) => setNewWorkspaceName(e.target.value)} placeholder="e.g. Test Company Ltd" />
@@ -4638,13 +4638,13 @@ function WorkspaceSettingsCard({ workspaces = [], activeWorkspaceId = "", onSwit
               <div style={{ marginTop: 12, borderTop: "1px solid var(--border)", paddingTop: 10 }}>
                 <div className="cb-label" style={{ marginBottom: 7 }}>Platform workspaces</div>
                 <div style={{ maxWidth: 680, border: "1px solid var(--border)", borderRadius: 8, overflow: "hidden", background: "var(--paper)" }}>
-                  <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "minmax(300px, 1fr) 190px", gap: 16, padding: "7px 12px", background: "var(--surface)", color: "var(--ink-faint)", fontSize: 10.5, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", borderBottom: "1px solid var(--border)" }}>
+                  <div aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, min(35%,190px))", gap: 16, padding: "7px 12px", background: "var(--surface)", color: "var(--ink-faint)", fontSize: 10.5, fontWeight: 700, letterSpacing: ".04em", textTransform: "uppercase", borderBottom: "1px solid var(--border)" }}>
                     <span>Workspace</span><span>Slug</span>
                   </div>
                   {platformTenants.map((tenant, index) => {
                     const workspace = workspaces.find((row) => row.id === tenant.id) || tenant;
                     return (
-                      <div key={tenant.id} style={{ display: "grid", gridTemplateColumns: "minmax(300px, 1fr) 190px", alignItems: "center", gap: 16, padding: "8px 12px", borderTop: index === 0 ? "none" : "1px solid var(--border)" }}>
+                      <div key={tenant.id} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, min(35%,190px))", alignItems: "center", gap: 16, padding: "8px 12px", borderTop: index === 0 ? "none" : "1px solid var(--border)" }}>
                         <span style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0 }}>
                           <WorkspaceLogo workspace={workspace} size={28} />
                           <span style={{ fontWeight: 650, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{tenant.name}</span>
@@ -5026,7 +5026,7 @@ function KarbonWorkTypeRules({ templates, pageScope = "" }) {
         </select>
         <button type="button" className="cb-btn cb-btn-sm cb-mapping-remove" disabled={busy} onClick={() => setRules(prev => prev.filter((_, j) => i !== j))}>Remove</button>
       </div>)}
-      <div style={{display: "flex", gap: 8}}>
+      <div style={{display: "flex", gap: 8, flexWrap: "wrap"}}>
         <button type="button" className="cb-btn" disabled={!revision || busy || catalogueBusy || !workTypes.length || rules.length >= 100} onClick={() => setRules(prev => [...prev, {work_type: "", template_ids: [], mode: "mandatory"}])}>Add mapping</button>
         <button type="submit" className="cb-btn cb-btn-primary" disabled={!revision || busy || rules.some(r => !r.work_type || !r.template_ids.length || r.template_ids.some(id=>!templates.some(t=>t.id===id && t.tasks?.length)))}>{busy ? "Saving..." : "Save mappings"}</button>
       </div>
@@ -5403,7 +5403,7 @@ function SettingsView({
   }
 
   return (
-    <div style={{ position: "relative" }}>
+    <div className="cb-settings-page" style={{ position: "relative" }}>
       <div className="cb-page-head" style={{ marginBottom: 12 }}>
         <div>
           <div className="cb-page-title cb-serif">Settings</div>
@@ -5511,7 +5511,7 @@ function SettingsView({
               </div>
               {demoMember && (
                 <div style={{ border: "1px solid var(--border)", borderRadius: 9, overflow: "hidden", maxWidth: 760, marginBottom: 10 }}>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, padding: "10px 12px", background: "var(--surface)" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap", padding: "10px 12px", background: "var(--surface)" }}>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{demoMember.name}</div>
                       <div className="cb-hint">Admin demo · {permissionCount(demoMember) ? `${permissionCount(demoMember)} additional permission${permissionCount(demoMember) === 1 ? "" : "s"}` : "No additional access"}</div>
@@ -5533,7 +5533,7 @@ function SettingsView({
                 <div style={{ border: "1px solid var(--border)", borderRadius: 9, overflow: "hidden", maxWidth: 760, maxHeight: 360, overflowY: "auto" }}>
                   {visibleMembers.length === 0 ? <div className="cb-empty" style={{ padding: 18 }}>No matching staff or admins.</div> : visibleMembers.map((member, index) => {
                     const count = permissionCount(member);
-                    return <div key={member.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, padding: "10px 12px", borderTop: index ? "1px solid var(--border)" : "none", background: "var(--surface)" }}>
+                    return <div key={member.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 14, flexWrap: "wrap", padding: "10px 12px", borderTop: index ? "1px solid var(--border)" : "none", background: "var(--surface)" }}>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{member.name}</div>
                         <div className="cb-hint">{member.__demo_admin_profile ? "Admin demo" : roleLabel(member.role)} · {count ? `${count} additional permission${count === 1 ? "" : "s"}` : "No additional access"}</div>
@@ -5635,7 +5635,7 @@ function SettingsView({
               };
               return (
                 <>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 8, maxWidth: 900 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 8, maxWidth: 900 }}>
                     {options.map((label) => (
                       <label key={label.toLowerCase()} style={{ display: "flex", alignItems: "center", gap: 9, border: "1px solid var(--border)", borderRadius: 8, padding: "9px 10px", background: "var(--surface)", cursor: "pointer", minWidth: 0 }}>
                         <input
@@ -5673,8 +5673,8 @@ function SettingsView({
             <div className="cb-tmpl-name">Roles, task types, and tracked numbers</div>
           </div>
         </div>
-        <div style={{ ...SETTINGS_BODY_STYLE, display: "flex", gap: 16, flexWrap: "wrap" }}>
-          <div style={{ flex: 1, minWidth: 220 }}>
+        <div className="cb-settings-setup" style={SETTINGS_BODY_STYLE}>
+          <div className="cb-settings-setup-column">
             <div className="cb-label" style={{ marginBottom: 8 }}>Roles</div>
             {roles.map((r) => (
               <div key={r.id} className="cb-client-account-row">
@@ -5683,12 +5683,12 @@ function SettingsView({
               </div>
             ))}
             {roles.length === 0 && <div className="cb-hint" style={{ marginBottom: 8 }}>No roles added yet.</div>}
-            <form onSubmit={submitRole} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <form onSubmit={submitRole} className="cb-settings-inline-form" style={{ marginTop: 8 }}>
               <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. Manager" value={newRole} onChange={(e) => setNewRole(e.target.value)} />
               <button type="submit" className="cb-btn cb-btn-sm" style={{ flexShrink: 0 }}><Plus size={13} />Add</button>
             </form>
           </div>
-          <div style={{ flex: 1, minWidth: 220 }}>
+          <div className="cb-settings-setup-column cb-settings-task-types">
             <div className="cb-label" style={{ marginBottom: 8 }}>Task types</div>
             {taskTypes.map((t) => {
               const isBuiltIn = [BUILTIN_HELPING_TASK_TYPE, BUILTIN_LEARNING_TASK_TYPE].includes((t.name || "").trim());
@@ -5718,7 +5718,7 @@ function SettingsView({
               );
             })}
             {taskTypes.length === 0 && <div className="cb-hint" style={{ marginBottom: 8 }}>No task types added yet.</div>}
-            <form onSubmit={submitTaskType} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", gap: 8, marginTop: 8, alignItems: "center" }}>
+            <form onSubmit={submitTaskType} className="cb-settings-inline-form" style={{ marginTop: 8 }}>
               <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. Advisory" value={newTaskType} onChange={(e) => setNewTaskType(e.target.value)} />
               <button
                 type="button"
@@ -5732,7 +5732,7 @@ function SettingsView({
             </form>
             <div className="cb-hint" style={{ marginTop: 6 }}>Billable status is used by Capacity &amp; Utilization; task type names no longer need a “Billable:” prefix.</div>
           </div>
-          <div style={{ flex: 1, minWidth: 220 }}>
+          <div className="cb-settings-setup-column">
             <div className="cb-label" style={{ marginBottom: 8 }}>Tracked numbers</div>
             {trackedMetrics.map((m) => (
               <div key={m.id} className="cb-client-account-row">
@@ -5741,7 +5741,7 @@ function SettingsView({
               </div>
             ))}
             {trackedMetrics.length === 0 && <div className="cb-hint" style={{ marginBottom: 8 }}>Nothing added yet.</div>}
-            <form onSubmit={submitMetric} style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <form onSubmit={submitMetric} className="cb-settings-inline-form" style={{ marginTop: 8 }}>
               <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. Unreconciled transactions" value={newMetric} onChange={(e) => setNewMetric(e.target.value)} />
               <button type="submit" className="cb-btn cb-btn-sm" style={{ flexShrink: 0 }}><Plus size={13} />Add</button>
             </form>
@@ -5761,7 +5761,7 @@ function SettingsView({
           </div>
           <div style={SETTINGS_BODY_STYLE}>
             <div className="cb-hint" style={{ marginBottom: 8 }}>Manage the categories staff can choose when completing L&D. Renaming or archiving a category affects future entries only; historical learning records keep the category originally submitted.</div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: "0 16px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))", gap: "0 16px" }}>
               {managedLearningCategories.map((c) => <div key={c.id} className="cb-client-account-row" style={{ opacity: c.is_active ? 1 : 0.65, gap: 8 }}>
                 {editingLearningCategoryId === c.id ? <>
                   <input spellCheck={false} lang="en" className="cb-input" value={editingLearningCategoryName} onChange={(e) => setEditingLearningCategoryName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveLearningCategory(c); } if (e.key === "Escape") { setEditingLearningCategoryId(null); setEditingLearningCategoryName(""); } }} autoFocus />
@@ -5775,7 +5775,7 @@ function SettingsView({
               </div>)}
             </div>
             {managedLearningCategories.length === 0 && <div className="cb-hint" style={{ marginBottom: 8 }}>No learning categories configured yet.</div>}
-            <form onSubmit={submitLearningCategory} style={{ display: "flex", gap: 8, marginTop: 8, maxWidth: 430 }}>
+            <form onSubmit={submitLearningCategory} className="cb-settings-inline-form" style={{ marginTop: 8, maxWidth: 430 }}>
               <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. Advisory" value={newLearningCategory} onChange={(e) => setNewLearningCategory(e.target.value)} />
               <button type="submit" className="cb-btn cb-btn-sm"><Plus size={13} />Add category</button>
             </form>
@@ -5806,7 +5806,7 @@ function SettingsView({
             ))}
             {pods.length === 0 && <div className="cb-hint" style={{ marginBottom: 8 }}>No pods created yet.</div>}
             {canManagePods && (
-              <form onSubmit={submitPod} style={{ display: "flex", gap: 8, marginTop: 6, maxWidth: 360 }}>
+              <form onSubmit={submitPod} className="cb-settings-inline-form" style={{ marginTop: 6, maxWidth: 360 }}>
                 <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. Bookkeeping Pod 1" value={newPod} onChange={(e) => setNewPod(e.target.value)} />
                 <button type="submit" className="cb-btn cb-btn-sm" style={{ flexShrink: 0 }}><Plus size={13} />Add</button>
               </form>
@@ -5854,7 +5854,7 @@ function SettingsView({
               ) : (
                 <div className="cb-hint" style={{ marginBottom: 8 }}>Not connected</div>
               )}
-              <form onSubmit={saveKarbonIntegration} style={{ display: "grid", gridTemplateColumns: "minmax(220px,1fr) minmax(220px,1fr) auto", gap: 10, alignItems: "start", maxWidth: 900 }}>
+              <form onSubmit={saveKarbonIntegration} className="cb-settings-form-row" style={{ maxWidth: 900 }}>
                 <div>
                   <label className="cb-label" style={{ display: "block", marginBottom: 6 }}>Application ID</label>
                   <input type="password" autoComplete="new-password" className="cb-input" placeholder="Paste Karbon Application ID" value={karbonApplicationId} onChange={(e) => setKarbonApplicationId(e.target.value)} />
@@ -5863,7 +5863,7 @@ function SettingsView({
                   <label className="cb-label" style={{ display: "block", marginBottom: 6 }}>Access Key</label>
                   <input type="password" autoComplete="new-password" className="cb-input" placeholder="Paste Karbon Access Key" value={karbonAccessKey} onChange={(e) => setKarbonAccessKey(e.target.value)} />
                 </div>
-                <div style={{ paddingTop: 25 }}>
+                <div className="cb-settings-form-action">
                   <button type="submit" className="cb-btn cb-btn-primary" style={{ minHeight: 40, whiteSpace: "nowrap" }} disabled={savingKarbon || !karbonApplicationId.trim() || !karbonAccessKey.trim()}>
                     {savingKarbon ? "Connecting..." : karbonIntegration?.connected ? "Replace" : "Connect Karbon"}
                   </button>
@@ -5902,7 +5902,7 @@ function SettingsView({
               ) : (
                 <div className="cb-hint" style={{ marginBottom: 8 }}>Not connected</div>
               )}
-              <form onSubmit={saveCalamariIntegration} style={{ display: "grid", gridTemplateColumns: "minmax(220px,1fr) minmax(280px,1.4fr) auto", gap: 10, alignItems: "end", maxWidth: 900 }}>
+              <form onSubmit={saveCalamariIntegration} className="cb-settings-form-row cb-settings-calamari-form" style={{ maxWidth: 900 }}>
                 <div>
                   <label className="cb-label" style={{ display: "block", marginBottom: 6 }}>Workspace</label>
                   <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. your-workspace" value={calamariTenant} onChange={(e) => setCalamariTenant(e.target.value)} />

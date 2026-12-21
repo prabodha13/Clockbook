@@ -156,7 +156,7 @@ html, body, #root {
    established gutters, type and controls; cap long lists and charts on ultra-wide
    monitors instead of stretching them indefinitely. Form-led views stay bounded. */
 @media (min-width: 761px) {
-  .cb-content:is([data-view="dashboard"], [data-view="planner"], [data-view="clients"], [data-view="export"], [data-view="reconcile"], [data-view="reports"], [data-view="staff"], [data-view="templates"], [data-view="learning"]) {
+  .cb-content:is([data-view="dashboard"], [data-view="planner"], [data-view="clients"], [data-view="export"], [data-view="reconcile"], [data-view="reports"], [data-view="staff"], [data-view="templates"], [data-view="learning"], [data-view="settings"]) {
     max-width: 2400px;
   }
   .cb-content:is([data-view="workweek"], [data-view="calendar"]) { max-width: none; }
@@ -166,6 +166,29 @@ html, body, #root {
 /* Lists and reports may fill the workspace, but keep editable fields readable. */
 .cb-content[data-view="templates"] .cb-tmpl-task-row,
 .cb-content[data-view="templates"] form.cb-tmpl-card { max-width: 1508px; }
+/* Settings cards fill the workspace; individual forms retain useful widths.
+   Intrinsic wrapping follows available content width, including sidebar changes. */
+.cb-settings-page { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.cb-settings-page :is(.cb-input,.cb-select,.cb-textarea) { min-width: 0; max-width: 100%; }
+.cb-settings-page :is(.cb-btn,.cb-tmpl-head) { max-width: 100%; white-space: normal; flex-wrap: wrap; }
+.cb-settings-page .cb-client-account-row { min-width: 0; flex-wrap: wrap; gap: 6px; }
+.cb-settings-page .cb-client-account-row > div:first-child { flex: 1 1 130px; min-width: 0; }
+.cb-settings-page .cb-client-account-row > .cb-input { flex: 1 1 120px; min-width: 0; }
+.cb-settings-page .cb-icon-btn { flex-shrink: 0; }
+.cb-settings-form-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.cb-settings-form-row > div:not(.cb-settings-form-action) { flex: 1 1 220px; min-width: 0; }
+.cb-settings-workspace-form > div:nth-child(2) { flex-basis: 180px; }
+.cb-settings-calamari-form > div:nth-child(2) { flex-basis: 280px; flex-grow: 1.4; }
+.cb-settings-form-row > :is(button,.cb-settings-form-action) { flex: 0 1 auto; max-width: 100%; }
+.cb-settings-inline-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cb-settings-inline-form > .cb-input { flex: 1 1 150px; }
+.cb-settings-setup { display: flex; gap: 16px; flex-wrap: wrap; max-width: 1540px; }
+.cb-settings-setup-column { flex: 1 1 220px; min-width: 0; }
+.cb-settings-task-types { flex: 1.5 1 405px; }
+/* The period editor is in-flow on Settings so the card cannot clip its menu
+    or extend the horizontal viewport when the middle column becomes narrow. */
+.cb-settings-page .cb-settings-period:has(.cb-settings-period-panel) { flex: 1 1 100%; min-width: 0; }
+.cb-settings-page .cb-settings-period-panel { position: static !important; width: min(265px,100%) !important; margin-top: 4px; }
 .cb-learning-library-filters { display: grid; grid-template-columns: minmax(240px,1.5fr) minmax(190px,.8fr); gap: 10px; align-items: end; max-width: 1000px; }
 .cb-learning-report-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,140px),1fr)); gap: 9px; align-items: end; max-width: 1350px; }
 @media (max-width: 760px) {
