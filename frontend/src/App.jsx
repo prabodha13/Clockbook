@@ -12912,7 +12912,7 @@ function GuidedTour({ onClose, onSetNewTaskOpen, calendarConnected, karbonConnec
                 </div>
               ))}
             </div>
-            <div className="cb-hint" style={{margin:0,fontSize:12,lineHeight:1.5}}>Download the companion if approved by your IT team, then pair using the one-time code in its Windows system tray menu. You can set this up later from Quick Switch in the top bar.</div>
+            <div className="cb-hint" style={{margin:0,fontSize:12,lineHeight:1.5}}>Download the companion if approved by IT, then pair using the one-time code in its Windows system tray menu. Optionally remember your own trusted device. You can set this up later from Quick Switch in the top bar.</div>
           </div>
         )}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
@@ -13096,7 +13096,8 @@ export default function App() {
   const [quickSwitchSetupRequest, setQuickSwitchSetupRequest] = useState(0);
   const [duplicateTabBlocked, setDuplicateTabBlocked] = useState(false);
   const [localInstanceLeaseEpoch, setLocalInstanceLeaseEpoch] = useState(0);
-  const localTabIdRef = useRef((() => {
+  const localTabIdRef = useRef("");
+  if (!localTabIdRef.current) {
     const storageKey = "clockbook-local-tab-id";
     let previousId = "";
     let isReload = false;
@@ -13112,8 +13113,8 @@ export default function App() {
       ? previousId
       : (globalThis.crypto?.randomUUID?.() || `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`);
     try { sessionStorage.setItem(storageKey, tabId); } catch (_) {}
-    return tabId;
-  })());
+    localTabIdRef.current = tabId;
+  }
   const localLeaseKeyRef = useRef("");
   const karbonPilotBridgeRef = useRef(null);
   const tourAutoOpenedForRef = useRef(null);
@@ -15449,6 +15450,8 @@ export default function App() {
   const quickSwitch = useQuickSwitch({
     scope: authState === "ready" && !duplicateTabBlocked && currentUser && activeWorkspaceId && !dataLoading && !loadError
       ? JSON.stringify([activeWorkspaceId, currentUser.id, effectiveRole, localTabIdRef.current]) : "",
+    rememberScope: authState === "ready" && !duplicateTabBlocked && currentUser && activeWorkspaceId && !dataLoading && !loadError
+      ? JSON.stringify([activeWorkspaceId, currentUser.id, effectiveRole]) : "",
     token: quickSwitchToken,
     canConnect: () => !!quickSwitchToken && getToken() === quickSwitchToken && !duplicateTabBlocked && authState === "ready",
     ready: () => !isScreenLockedRef.current && !karbonFormBlocked && !karbonFormPreview && !sleepAlertRef.current &&

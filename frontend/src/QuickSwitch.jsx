@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from "react";
 import { Keyboard, X } from "lucide-react";
 import {parseQuickSwitchRequest} from "./quickSwitch.js";
+import {deviceNonce, pairingSecret, answerDeviceChallenge, readDevice, saveDevice, forgetDevice} from "./quickSwitchDevice.js";
 
 const BRIDGE = "ws://127.0.0.1:47391/quick-switch";
 const ORIGIN = "https://clockbook.up.railway.app";
@@ -36,6 +37,7 @@ export function useQuickSwitch(options) {
   const identity = useRef(null);
   const reload = useRef(isReload());
   const [status, setStatus] = useState("Disconnected");
+  const [remembered,setRemembered] = useState(false);
   function stopTransport(forget) {
     operation.current++;
     clearTimeout(retry.current);
@@ -59,41 +61,99 @@ export function useQuickSwitch(options) {
     return !!scope && !!token && live.current.scope === scope && live.current.token === token &&
       live.current.canConnect() && window.top === window && location.origin === ORIGIN;
   }
+  function startRemembered(entry, scope, token, op, n=0) {
+    if (operation.current !== op || !eligible(scope,token)) return;
+    if(entry.expires<=Date.now()) { setRemembered(false); setStatus("Remembered device expired. Pair again."); return; }
+    let client;
+    try { client=deviceNonce(); } catch (_) { setStatus("Disconnected"); return; }
+    openSocket({v:3,type:"remember",client},null,scope,token,op,()=>{
+      if (n<4 && operation.current===op) retry.current=setTimeout(()=>startRemembered(entry,scope,token,op,n+1),1000*(n+1));
+      else setStatus("Remembered device unavailable. Start Quick Switch or pair again.");
+    },{key:entry.key,scope:live.current.rememberScope});
+  }
+  async function reconnectRemembered() {
+    const {scope,token,rememberScope} = live.current;
+    if (!eligible(scope,token) || !rememberScope) return;
+    disconnect();
+    const op=operation.current;
+    setStatus("Connecting…");
+    try {
+      const entry=await readDevice(rememberScope);
+      if (operation.current!==op || !eligible(scope,token)) return;
+      setRemembered(!!entry);
+      if (entry) startRemembered(entry,scope,token,op);
+      else setStatus("Disconnected. Open the companion to pair again.");
+    } catch (_) { if(operation.current===op) setStatus("Remembered device unavailable. Pair again."); }
+  }
+  async function forgetRemembered() {
+    const rememberScope=live.current.rememberScope;
+    const old=socket.current;
+    const notifyingCompanion = old?.readyState===WebSocket.OPEN && pairedVersion.current===3;
+    if (notifyingCompanion) {
+      try { old.send('{"v":3,"type":"forget-device"}'); } catch (_) {}
+    }
+    disconnect();
+    const op=operation.current;
+    try {
+      await forgetDevice(rememberScope);
+      if(operation.current!==op) return;
+      setRemembered(false);
+      setStatus(notifyingCompanion ? "Device forgotten. Pair again to reconnect." : "Browser trust removed. To clear the Windows credential too, choose Forget remembered browser in the system tray.");
+    } catch (_) {
+      if(operation.current===op) setStatus("Could not remove device trust. Use Forget remembered browser in the Windows tray.");
+    }
+  }
   useEffect(() => {
-    // A reload and a tab close both close the transport. Only a reload can
-    // resume, and the companion enforces a short grace period independently.
+    // Close the transport on page exit; remembered trust does not keep the
+    // connection open. A new verified sign-in is required before reconnecting.
     const hide = () => stopTransport(false);
     const show = event => { if (event.persisted) disconnect(); };
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
-    window.addEventListener("clockbook-session-revoked", disconnect);
+    window.addEventListener("clockbook-session-revoked", forgetRemembered);
     window.addEventListener("offline", disconnect);
     return () => {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
-      window.removeEventListener("clockbook-session-revoked", disconnect);
+      window.removeEventListener("clockbook-session-revoked", forgetRemembered);
       window.removeEventListener("offline", disconnect);
       stopTransport(false);
     };
   }, []);
   useEffect(() => {
     const {scope,token} = options;
-    if (!token) { disconnect(); identity.current = null; return; }
+    if (!token) { disconnect(); identity.current = null; setRemembered(false); return; }
     // During initial loading, wait for the verified user/workspace scope.
     if (!scope || !eligible(scope,token)) {
-      if (identity.current) { disconnect(); identity.current = null; }
+      if (identity.current) { disconnect(); identity.current = null; setRemembered(false); }
       return;
     }
     if (identity.current) {
-      if (identity.current.scope !== scope || identity.current.token !== token) disconnect();
-      identity.current = {scope,token};
-      return;
+      if (identity.current.scope === scope && identity.current.token === token) return;
+      disconnect(); setRemembered(false);
     }
     identity.current = {scope,token};
     const saved = reload.current ? readResume() : null;
     reload.current = false;
-    if (!saved) { clearResume(); return; }
+    if (!saved) {
+      clearResume();
+      if (options.rememberScope) {
+        const op=++operation.current;
+        (async()=>{
+          try {
+            const entry=await readDevice(options.rememberScope);
+            if(operation.current!==op || !eligible(scope,token)) return;
+            setRemembered(!!entry);
+            if(entry) { setStatus("Connecting…"); startRemembered(entry,scope,token,op); }
+          } catch (_) { /* no persistent browser storage: ordinary pairing still works */ }
+        })();
+      }
+      return;
+    }
     const op = ++operation.current;
+    if(options.rememberScope) readDevice(options.rememberScope).then(entry=>{
+      if(operation.current===op && eligible(scope,token)) setRemembered(!!entry);
+    }).catch(()=>{});
     // Never allow a saved credential to cross a login or workspace change.
     setStatus("Connecting…");
     (async () => {
@@ -113,8 +173,8 @@ export function useQuickSwitch(options) {
         attempt(0);
       } catch (_) { if (operation.current === op) disconnect(); }
     })();
-  }, [options.scope, options.token]);
-  async function connect(value) {
+  }, [options.scope, options.token, options.rememberScope]);
+  async function connect(value, remember=false) {
     const code = value.trim(), {scope,token} = live.current;
     if (!PAIR_CODE.test(code) || !eligible(scope,token)) {
       setStatus("Pairing unavailable. Check the code and ClockBook session."); return;
@@ -122,6 +182,17 @@ export function useQuickSwitch(options) {
     disconnect();
     const op = operation.current;
     setStatus("Connecting…");
+    if (remember) {
+      try {
+        if(!live.current.rememberScope) throw new Error();
+        const key=await pairingSecret(code), client=deviceNonce();
+        if(operation.current!==op || !eligible(scope,token)) return;
+        openSocket({v:3,type:"enroll",client},null,scope,token,op,()=>{
+          setStatus("Remembered pairing failed. Check the code and install the latest companion, or pair without remembering.");
+        },{key,scope:live.current.rememberScope});
+      } catch (_) { if(operation.current===op) setStatus("Remembered pairing unavailable. Pair without remembering."); }
+      return;
+    }
     let binding, next;
     try { binding = await sessionBinding(scope, token); next = newKey(); } catch (_) {}
     if (operation.current !== op || !eligible(scope,token)) return;
@@ -135,12 +206,12 @@ export function useQuickSwitch(options) {
       });
     } else legacy();
   }
-  function openSocket(handshake, binding, scope, token, op, failed) {
+  function openSocket(handshake, binding, scope, token, op, failed, deviceAuth=null) {
     if (operation.current !== op || !eligible(scope,token)) return;
     let ws;
     try { ws = new WebSocket(BRIDGE); } catch (_) { failed(); return; }
     socket.current = ws;
-    let paired = false, busy = false, snapshot = null;
+    let paired = false, busy = false, snapshot = null, challengeStarted=false, proofSent=false, derived=null;
     let seen = new Set(), epoch = 0, snapshotExpires = 0, lastRefresh = 0;
     const current = () => socket.current === ws && operation.current === op &&
       eligible(scope,token) && ws.readyState === WebSocket.OPEN;
@@ -160,12 +231,38 @@ export function useQuickSwitch(options) {
     ws.onmessage = async ({data}) => {
       if (!current()) { ws.close(); return; }
       if (!paired) {
+        if (handshake.v===3 && !proofSent) {
+          if(challengeStarted) { ws.close(); return; }
+          challengeStarted=true;
+          try {
+            const answer=await answerDeviceChallenge(deviceAuth.key,handshake.type,handshake.client,JSON.parse(data));
+            if(!current()) return;
+            derived=answer.derived;
+            proofSent=true;
+            ws.send(JSON.stringify({v:3,type:"proof",proof:answer.response}));
+          } catch (_) { ws.close(); }
+          return;
+        }
         if (data !== JSON.stringify({v:handshake.v,type:"paired"})) { ws.close(); return; }
         paired = true;
         pairedVersion.current = handshake.v;
         clearTimeout(deadline);
         if (handshake.v === 2) saveResume(binding,handshake.next);
-        setStatus("Connected"); return;
+        if (handshake.v===3 && handshake.type==="enroll") {
+          try {
+            await saveDevice(deviceAuth.scope,derived);
+            if(!current()) return;
+            setRemembered(true);
+          } catch (_) {
+            if(current()) {
+              try { ws.send('{"v":3,"type":"forget-device"}'); } catch (_) {}
+              disconnect();
+              setStatus("Could not save remembered device. Pair without remembering.");
+            }
+            return;
+          }
+        }
+        if(current()) setStatus("Connected"); return;
       }
       const request = parseQuickSwitchRequest(data);
       if (!request || seen.has(request.id) || seen.size >= 10000) { ws.close(); return; }
@@ -201,11 +298,12 @@ export function useQuickSwitch(options) {
       finally { busy = false; }
     };
   }
-  return {status, connect, disconnect};
+  return {status, connect, disconnect, remembered, forgetRemembered, reconnectRemembered};
 }
 export default function QuickSwitchSetup({connection, openRequest = 0}) {
   const [open,setOpen] = useState(false);
   const [code,setCode] = useState("");
+  const [remember,setRemember] = useState(false);
   const [downloading,setDownloading] = useState(false);
   const [downloadError,setDownloadError] = useState("");
   const downloadRequest = useRef(null);
@@ -226,6 +324,7 @@ export default function QuickSwitchSetup({connection, openRequest = 0}) {
     setDownloadError("");
     setOpen(false);
     setCode("");
+    setRemember(false);
   }
   async function downloadInstaller() {
     if (downloadRequest.current) return;
@@ -267,9 +366,15 @@ export default function QuickSwitchSetup({connection, openRequest = 0}) {
           <div className="cb-hint">In the Windows system tray, open ClockBook Quick Switch and choose Pair browser. Paste the one-time code below. Allow local network access if your browser asks.</div>
           <label htmlFor="cb-quick-switch-pair">One-time pairing code</label>
           <input id="cb-quick-switch-pair" className="cb-input" type="password" autoComplete="off" spellCheck={false} maxLength={64} value={code} onChange={e=>setCode(e.target.value)} />
-          <button className="cb-btn cb-btn-primary" disabled={!PAIR_CODE.test(code.trim())} onClick={()=>{connection.connect(code);setCode("");}}>Connect companion</button>
+          <label style={{display:"flex",alignItems:"flex-start",gap:8,fontSize:13}}>
+            <input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)} style={{marginTop:3}}/>
+            <span>Remember this device for 90 days <span className="cb-hint" style={{display:"block",marginTop:3}}>Only on your own trusted Windows device. Reconnects after signing in to the same ClockBook account.</span></span>
+          </label>
+          <button className="cb-btn cb-btn-primary" disabled={!PAIR_CODE.test(code.trim())} onClick={()=>{connection.connect(code,remember);setCode("");setRemember(false);}}>Connect companion</button>
+          {connection.remembered && <button className="cb-btn" onClick={connection.reconnectRemembered}>Reconnect remembered device</button>}
           </>}
           {(connected || connecting) && <button className="cb-btn" onClick={()=>connection.disconnect()}>{connecting ? "Cancel connection" : "Disconnect"}</button>}
+          {connection.remembered && !connecting && <button className="cb-btn" onClick={connection.forgetRemembered}>Forget this device</button>}
           <div className="cb-hint">Close setup before using Quick Switch. Default shortcut: Ctrl + Alt + Space. Change it in the companion's tray menu.</div>
         </div>
       </section>
