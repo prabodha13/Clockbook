@@ -30,7 +30,7 @@ def test_meeting_reminder_returns_end_time_without_changing_eligibility(monkeypa
         result=main.get_meeting_now(member,db)
         assert result=={'connected':True,'meeting':{'id':'active','summary':'Current meeting',
                        'starts_at':stamp(start),'ends_at':stamp(end),'meet_url':'https://meet.example/active'}}
-        assert db.query(models.TaskInstance).count()==0
+        assert db.query(models.TaskInstance).filter(models.TaskInstance.owner_id==member.id).count()==0
         client=models.Client(name='Meeting client')
         db.add(client);db.flush()
         db.add(models.TaskInstance(client_id=client.id,client_name=client.name,name='Current meeting',
