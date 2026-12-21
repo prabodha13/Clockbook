@@ -93,3 +93,42 @@ def test_manual_holiday_calendar_does_not_add_calamari_holidays(monkeypatch):
     result,meta=main._calamari_daily_adjustments(None,[member],day,day,schedule_config=config)
     assert result[member.id][day.isoformat()]==7200
     assert calls==["leave/request/v1/find-advanced"]
+
+def test_calamari_holiday_view_scope_and_cache(monkeypatch):
+    with database.SessionLocal() as db:
+        tenant=_tenant(db,"ws-holiday-view")
+        p1,p2=models.Pod(name="A"),models.Pod(name="B")
+        db.add_all([p1,p2]);db.commit()
+        admin=_member(db,tenant.id,"holiday-admin@example.com","admin",p1.id)
+        staff=_member(db,tenant.id,"holiday-staff@example.com","member",p1.id)
+        outsider=_member(db,tenant.id,"holiday-other@example.com","member",p2.id)
+        hidden=_member(db,tenant.id,"holiday-hidden@example.com","super_admin",p1.id)
+        foreign_tenant=_tenant(db,"ws-holiday-foreign")
+        foreign=_member(db,foreign_tenant.id,"holiday-foreign@example.com")
+        db.info["tenant_id"]=tenant.id
+        db.info["actor_member_id"]=admin.id
+        admin.additional_permissions=[main.PERMISSION_MANAGE_WORK_SCHEDULES]
+        db.commit()
+        calls=[]
+        monkeypatch.setattr(main,"_calamari_credentials",lambda db:("workspace","fake"))
+        def post(tenant,key,path,payload):
+            calls.append((path,payload))
+            return [{"name":"Holiday", "start":"2027-01-01","end":"2027-01-01","halfDay":False}]
+        monkeypatch.setattr(main,"_calamari_post",post)
+        for target in (outsider,hidden,foreign):
+            with pytest.raises(HTTPException) as error:
+                main.get_work_schedule_calamari_holidays(target.id,2027,current_member=admin,db=db)
+            assert error.value.status_code==403
+        with pytest.raises(HTTPException) as error:
+            main.get_work_schedule_calamari_holidays(staff.id,2027,current_member=staff,db=db)
+        assert error.value.status_code==403
+        assert calls==[]
+        result=main.get_work_schedule_calamari_holidays(staff.id,2027,current_member=admin,db=db)
+        assert result["entries"]==[{"name":"Holiday","date":"2027-01-01","duration":"full"}]
+        assert calls==[("holiday/v1/find",{"employee":staff.email,"from":"2027-01-01","to":"2027-12-31"})]
+        assert main.get_work_schedule_calamari_holidays(staff.id,2027,current_member=admin,db=db,refresh=True)==result
+        assert len(calls)==1
+        monkeypatch.setattr(main,"_calamari_credentials",lambda db:None)
+        with pytest.raises(HTTPException) as error:
+            main.get_work_schedule_calamari_holidays(staff.id,2027,current_member=admin,db=db)
+        assert error.value.status_code==503

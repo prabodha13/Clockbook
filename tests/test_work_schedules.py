@@ -18,6 +18,23 @@ class ScheduleTests(unittest.TestCase):
         self.sid=next(iter(self.cfg["schedules"]))
         self.member=SimpleNamespace(id="self",timezone_name="Asia/Colombo")
         ws.assign(self.cfg,self.member,{"from":TODAY.isoformat(),"schedule_id":self.sid},TODAY)
+    def test_calamari_holiday_response(self):
+        start, end = date(2027,1,1), date(2027,12,31)
+        rows = [
+            {"name":"New Year", "start":"2026-12-31", "end":"2027-01-02", "halfDay":False},
+            {"name":"Half day","start":"2027-05-03","end":"2027-05-03","halfDay":True,"halfdayPeriod":"PM"},
+        ]
+        result=ws.calamari_holiday_entries(rows+rows,start,end)
+        self.assertEqual(result, [
+            {"date":"2027-01-01","name":"New Year","duration":"full"},
+            {"date":"2027-01-02","name":"New Year","duration":"full"},
+            {"date":"2027-05-03","name":"Half day","duration":"pm"},
+        ])
+        self.assertEqual(ws.calamari_holiday_entries([],start,end),[])
+        for invalid in (None,{},[{}],[dict(rows[1],halfdayPeriod="unknown")],[dict(rows[1],halfDay="false")]):
+            with self.assertRaises(ValueError):
+                ws.calamari_holiday_entries(invalid,start,end)
+
     def test_revisions_preserve_daily_hours(self):
         ws.mutate_catalogue(self.cfg,"schedule",dict(self.payload,id=self.sid,days=[{"start":540,"end":780,"breaks":[]}]*7,**{"from":"2026-12-22"}), TODAY)
         self.assertEqual(ws.total(ws.daily(self.cfg,"self",TODAY)[1]),480)
