@@ -32,6 +32,7 @@ import models
 import schemas
 import activity_trends as trends
 import planner
+import planner_capacity
 import karbon_planning
 
 CLOCKBOOK_VERSION = (os.environ.get("CLOCKBOOK_VERSION") or os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "unknown").strip()
@@ -5942,6 +5943,114 @@ def workweek_calendar(week_start: date, current_member: models.Member = Depends(
     return {"connected": True, "days": {}, "error": "Google Calendar availability could not be refreshed"}
 
 
+
+@app.post("/api/workweek/planning-capacity")
+def workweek_planning_capacity(payload: dict, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
+    """Own-week preview based on the already fetched calendar's busy intervals.
+    Browser-provided intervals are advisory only, never used for authorisation,
+    automatic scheduling or writes. A future MCP tool must use trusted server
+    calendar data with the same planner_capacity arithmetic.
+    """
+    try:
+        week_start = date.fromisoformat(payload["week_start"])
+        if not date(1900, 1, 1) <= week_start <= date(2100, 12, 31) or week_start.weekday() != 0:
+            raise ValueError()
+        dates = [week_start + timedelta(days=i) for i in range(7)]
+        intervals = payload["busy"]
+        if not isinstance(intervals, dict) or set(intervals) != {d.isoformat() for d in dates}:
+            raise ValueError()
+        for rows in intervals.values():
+            if not isinstance(rows, list) or len(rows) > 2500:
+                raise ValueError()
+            if any(not isinstance(r, list) or len(r)!=2 or any(type(v) is not int for v in r)
+                   or not 0 <= r[0] < r[1] <= 1440 for r in rows):
+                raise ValueError()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise HTTPException(422, "Invalid planning availability snapshot")
+    if not current_member.google_refresh_token:
+        raise HTTPException(409, "Connect Google Calendar to check availability")
+    member = current_member
+    zone = _member_zone(member)
+    # Only active/queued work with a planned date consumes future capacity.
+    # Submitted/completed work stays in the existing historical summary.
+    planned = {d: [0.0, 0] for d in dates}
+    now = datetime.now(timezone.utc)
+    for day, estimate, segments, status in db.query(
+        models.TaskInstance.execution_date, models.TaskInstance.estimated_minutes,
+        models.TaskInstance.segments, models.TaskInstance.status,
+    ).filter(
+        models.TaskInstance.tenant_id == member.tenant_id,
+        models.TaskInstance.owner_id == member.id,
+        models.TaskInstance.execution_date >= dates[0],
+        models.TaskInstance.execution_date <= dates[-1],
+        models.TaskInstance.status.in_(["todo", "paused", "running"]),
+    ).yield_per(500):
+        if not isinstance(estimate, int) or estimate <= 0:
+            planned[day][1] += 1
+            continue
+        # The estimate belongs to this planned date. Do not subtract tracked
+        # work from another day, and never deduct today's recorded time twice.
+        tracked_ranges = []
+        day_start, day_end = _local_workday_utc_bounds(day, member)
+        for seg in segments or []:
+            try:
+                a = parse_utc_naive(seg["start"])
+                b = parse_utc_naive(seg["end"]) if seg.get("end") else now.replace(tzinfo=None) if status == "running" else None
+                if not a or not b:
+                    continue
+                tracked_ranges.append((max(a, day_start), min(b, day_end, now.replace(tzinfo=None))))
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                continue
+        tracked = sum((b-a).total_seconds()/60 for a,b in planner_capacity.merge_ranges(tracked_ranges))
+        planned[day][0] += max(0, estimate - tracked)
+    leave, leave_ranges, leave_status = _planner_capacity_leave(db, member, dates[0], dates[-1])
+    now = datetime.now(timezone.utc).astimezone(zone)
+    today = now.date()
+    current_minute = now.hour*60 + now.minute + (1 if now.second or now.microsecond else 0)
+    weekly = max(float(member.weekly_capacity_hours or 0), 0)
+    daily = weekly * 60 / 5
+    result = {}
+    for day in dates:
+        key = day.isoformat()
+        if day < today:
+            result[key] = {"status": "past"}
+            continue
+        if day.weekday() >= 5 or daily == 0 or leave.get(key,0) >= daily*60-1:
+            windows = []
+        elif leave_status == "error":
+            result[key] = {"status": "leave_unavailable"}
+            continue
+        elif abs(daily-planner_capacity.STANDARD_MINUTES) > .01:
+            # A weekly quota alone cannot identify which hours a part-time
+            # employee actually works. Do not pretend those slots are known.
+            result[key] = {"status": "schedule_unverified"}
+            continue
+        elif leave.get(key,0) > 0:
+            # Use verified partial leave windows from the existing reporting
+            # helper; unknown half-day or short-leave timing is not a free slot.
+            schedule = trends.partial_day_schedule(day, zone, daily*60, daily*60-leave[key], leave_ranges.get(key))
+            if schedule is None:
+                result[key] = {"status": "leave_unverified"}
+                continue
+            raw, lunch_seconds = schedule
+            windows = []
+            for a,b in raw:
+                a,b = [v.replace(tzinfo=timezone.utc).astimezone(zone) for v in (a,b)]
+                windows.append((a.hour*60+a.minute+a.second/60,b.hour*60+b.minute+b.second/60))
+            if lunch_seconds:
+                windows = planner_capacity.subtract_ranges(windows,[(735,795)])
+            if abs(sum(b-a for a,b in windows)-(daily-leave[key]/60)) > 1:
+                result[key] = {"status": "leave_unverified"}
+                continue
+        else:
+            windows = planner_capacity.OFFICE
+        result[key] = {
+            **planner_capacity.day_capacity(windows, intervals[key], current_minute if day == today else 0, *planned[day]),
+            "status": "estimate" if leave_status == "disconnected" else "ready",
+        }
+    return {"days":result, "source":"calendar_preview", "calculated_at":now.isoformat()}
+
+
 @app.patch("/api/workweek", response_model=list[schemas.TaskOut])
 def move_workweek(payload: schemas.WorkweekMove, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     """Atomically move queued tasks without changing their timer or Planner records."""
@@ -10502,6 +10611,36 @@ def _personal_utilisation_leave(db, member, start, end):
         while len(_personal_leave_cache) > 1024:
             _personal_leave_cache.popitem(last=False)
     return adjustments, incomplete
+
+
+
+_planner_capacity_leave_cache = OrderedDict()
+_planner_capacity_leave_lock = Lock()
+
+
+def _planner_capacity_leave(db, member, start, end):
+    # Configuration changes invalidate the snapshot; neither secrets nor leave
+    # reasons are returned to the browser. Scope is always the signed-in member.
+    config = hashlib.sha256(json.dumps([_setting_value(db, key) for key in ("calamari_tenant", "calamari_api_key_encrypted", "calamari_config_mode")]).encode()).hexdigest()
+    key = (member.tenant_id, member.id, member.email, member.weekly_capacity_hours,
+           member.capacity_effective_from, start, end, config)
+    with _planner_capacity_leave_lock:
+        cached = _planner_capacity_leave_cache.get(key)
+        if cached and cached[0] > time.monotonic():
+            _planner_capacity_leave_cache.move_to_end(key)
+            return cached[1]
+    try:
+        unavailable, meta = _calamari_daily_adjustments(db, [member], start, end, include_activity_intervals=True)
+        status = "error" if meta.get("warnings") else "ready" if meta.get("connected") else "disconnected"
+        value = (unavailable.get(member.id,{}),meta.get("_activity_leave_intervals",{}).get(member.id,{}),status)
+    except Exception:
+        value = ({}, {}, "error")
+    with _planner_capacity_leave_lock:
+        _planner_capacity_leave_cache[key] = (time.monotonic() + (60 if value[2]=="error" else 300), value)
+        _planner_capacity_leave_cache.move_to_end(key)
+        while len(_planner_capacity_leave_cache) > 1024:
+            _planner_capacity_leave_cache.popitem(last=False)
+    return value
 
 
 def _personal_preference(db, tenant_id, member_id):
