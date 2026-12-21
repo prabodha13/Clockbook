@@ -237,18 +237,27 @@
 .ws-calendar-form>.cb-btn-danger{white-space:nowrap}
 
 /* Compact reminder settings, tighter overview and next-holiday emphasis. */
-.ws-reminder-settings{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;background:var(--paper);border:1px solid var(--line);border-radius:7px;min-width:0}
+.ws-reminder-settings{container:ws-reminder / inline-size;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 12px;background:var(--paper);border:1px solid var(--line);border-radius:7px;min-width:0}
 .ws-reminder-desc{flex:1 1 260px;display:grid;gap:3px;min-width:0;font-size:13px}
 .ws-reminder-desc small{font-size:11.5px;color:var(--ink-soft)}
-.ws-reminder-controls{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;min-width:0;max-width:100%}
+/* Reserve enough width for all three controls; never let the save action
+   wrap independently when the description expands. */
+.ws-reminder-controls{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;align-items:end;gap:12px;flex:0 0 auto;width:450px;max-width:100%;min-width:0;margin-left:auto}
+.ws-reminder-controls:not(:has(>.cb-btn)){grid-template-columns:max-content minmax(0,1fr);width:300px}
 .ws-reminder-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;height:34px;box-sizing:border-box;white-space:nowrap}
 .ws-reminder-toggle input{accent-color:var(--green);margin:0}
-.ws-reminder-days{display:grid;gap:4px;font-size:12px;line-height:16px;min-width:0;flex:1 1 190px}
+.ws-reminder-days{display:grid;gap:4px;font-size:12px;line-height:16px;min-width:0}
 .ws-reminder-days .cb-input,.ws-reminder-controls>.cb-btn{height:34px;min-height:34px;box-sizing:border-box}
 .ws-reminder-days .cb-input{width:100%;min-width:0;max-width:100%}
-.ws-reminder-controls>.cb-btn{flex:none;white-space:nowrap;justify-content:center}
-@media(max-width:600px){.ws-reminder-controls{flex:1 1 100%}}
-@media(max-width:400px){.ws-reminder-controls>.cb-btn{flex:1 1 100%}}
+.ws-reminder-controls>.cb-btn{white-space:nowrap;justify-content:center}
+@container ws-reminder (max-width:420px){
+  .ws-reminder-controls{width:100%;grid-template-columns:max-content minmax(0,1fr)}
+  .ws-reminder-controls>.cb-btn{grid-column:1/-1;justify-self:end}
+}
+@container ws-reminder (max-width:240px){
+  .ws-reminder-controls,.ws-reminder-controls:not(:has(>.cb-btn)){grid-template-columns:minmax(0,1fr);width:100%}
+  .ws-reminder-controls>.cb-btn{justify-self:stretch}
+}
 .ws-overview-item{padding:10px 14px;gap:3px}
 .ws-overview-item>strong{font-size:24px}
 .ws-upcoming-row{background:#f1f7f2}
