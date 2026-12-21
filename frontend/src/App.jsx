@@ -9,6 +9,7 @@ import { navigationScope, allowedNavigationPage, readNavigation, saveNavigation,
 import { visibleToday } from "./workweekDates.js";
 import Planner from "./Planner.jsx";
 import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
+import { dashboardDemoScope } from "./dashboardDemoScope.js";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
@@ -2070,7 +2071,8 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   </div>;
 }
 
-function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false, tourOpen = false, pageScope = "" }) {
+function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboardMembers, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false, tourOpen = false, pageScope = "" }) {
+  const {tasks, members} = dashboardDemoScope(dashboardTasks, dashboardMembers, currentUser, demoAdmin);
   const [clientCorrection, setClientCorrection] = useState(null);
   const correctionScope = `${workspaceId}:${currentUser.id}:${currentUser.role}`;
   const openClientCorrection = (task) => setClientCorrection({ task, scope: correctionScope });
@@ -2246,7 +2248,7 @@ function Dashboard({ tasks, now, currentUser, members, pods = [], isAdmin, force
         <div className="cb-page-head">
           <div>
             <div className="cb-page-title cb-serif">Active right now</div>
-            <div className="cb-page-sub">Everyone currently running a timer, across the whole firm.</div>
+            <div className="cb-page-sub">{!isSuperAdmin && currentUser.pod_id ? "Everyone currently running a timer in your permitted pod." : "Everyone currently running a timer in your permitted workspace."}</div>
           </div>
           <button className="cb-btn" onClick={() => setShowActiveOnly(false)}>Back to dashboard</button>
         </div>
