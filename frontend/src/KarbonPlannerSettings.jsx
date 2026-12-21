@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {api,getToken} from './api.js';
 
-export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
+export default function KarbonPlannerSettings({readOnly=false,onSaved,demoAdmin=false}) {
   const [config,setConfig]=useState(null),[enabled,setEnabled]=useState(false),[ids,setIds]=useState([]),[nativeEnabled,setNativeEnabled]=useState(true);
   const [allowStatus,setAllowStatus]=useState(false),[allowClose,setAllowClose]=useState(false),[completionNotes,setCompletionNotes]=useState(false);
   const [search,setSearch]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
@@ -10,7 +10,7 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
   function apply(data){setConfig(data);setEnabled(data.configured_enabled===true);setIds(data.member_ids||[]);setNativeEnabled(data.native_automations_enabled!==false);setAllowStatus(data.allow_status_changes===true);setAllowClose(data.allow_submit_close===true);setCompletionNotes(data.record_completion_notes===true);}
   async function load(){
     const token=getToken();setError('');setMessage('');
-    try{const data=await api.getKarbonPlannerSettings();if(alive.current&&token===getToken())apply(data);}
+    try{const data=await api.getKarbonPlannerSettings(demoAdmin);if(alive.current&&token===getToken())apply(data);}
     catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not load Karbon work settings');}
   }
   useEffect(()=>{alive.current=true;load();return()=>{alive.current=false;};},[]);
@@ -18,7 +18,7 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
     if(!config||readOnly||lock.current)return;
     if(nativeEnabled!==config.native_automations_enabled && !window.confirm(nativeEnabled?"Resume native Automations? Existing schedules retain their dates, so due occurrences may be generated.":"Pause native Automations for this workspace? Existing tasks and schedules will be retained, but no new recurring work will be released."))return;
     lock.current=true;setBusy(true);setError('');setMessage('');const token=getToken();
-    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version,native_automations_enabled:nativeEnabled,allow_status_changes:allowStatus,allow_submit_close:allowClose,record_completion_notes:completionNotes});if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved.');if(onSaved)await onSaved();}}
+    try{const data=await api.saveKarbonPlannerSettings({enabled,member_ids:ids,version:config.version,native_automations_enabled:nativeEnabled,allow_status_changes:allowStatus,allow_submit_close:allowClose,record_completion_notes:completionNotes},demoAdmin);if(alive.current&&token===getToken()){apply(data);setMessage('Karbon work settings saved.');if(onSaved)await onSaved();}}
     catch(e){if(alive.current&&token===getToken())setError(e.message||'Could not save Karbon work settings');}
     finally{lock.current=false;if(alive.current&&token===getToken())setBusy(false);}
   }
@@ -28,7 +28,7 @@ export default function KarbonPlannerSettings({readOnly=false,onSaved}) {
   const shown=(config?.members||[]).filter(m=>m.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <div style={{marginTop:16,paddingTop:12,borderTop:'1px solid var(--line)'}}>
     <div className="cb-tmpl-name">Karbon work in Planner</div>
-    <div className="cb-hint" style={{margin:'6px 0 10px'}}>Enable the Karbon work tab for selected employees. Only directly assigned, authorised work is retrieved. This does not change the Karbon Check pilot. Native Automations can be paused independently by a super administrator.</div>
+    <div className="cb-hint" style={{margin:'6px 0 10px'}}>Enable the Karbon work tab for selected employees. Only directly assigned, authorised work is retrieved. This does not change the Karbon Check pilot. Native Automations can be paused independently by the workspace owner.</div>
     {!config&&!error&&<div className="cb-hint">Loading settings…</div>}
     {config&&<>
       <div className="cb-hint" style={{marginBottom:8}}>Status: <strong>{config.enabled?'Enabled':config.configured_enabled?'Inactive — approval or credentials changed':'Disabled'}</strong></div>

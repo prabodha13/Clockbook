@@ -5089,6 +5089,7 @@ function SettingsView({
   const canManageBranding = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_WORKSPACE_BRANDING);
   const canManageIntegrations = isSuperAdmin || hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_INTEGRATIONS);
   const demoMcpAdmin = realIsSuperAdmin && viewMode === "admin";
+  const demoKarbonPlannerAdmin = realIsSuperAdmin && viewMode === "admin";
   const canManageMcpAccess = (realIsSuperAdmin && viewMode === "super_admin") || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_MCP_ACCESS));
   const canManageRecoveryNotifications = (realIsSuperAdmin && viewMode === "super_admin") || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_RECOVERY_NOTIFICATIONS));
   const canManageKarbonPlanner = isSuperAdmin || (currentUser?.role === "admin" && hasAdditionalPermission(currentUser, ACCESS_PERMISSION.MANAGE_KARBON_PLANNER));
@@ -5872,7 +5873,7 @@ function SettingsView({
               <div className="cb-hint" style={{ marginTop: 6 }}>The saved values are not displayed again. Karbon Check uses this workspace connection for authorised staff.</div>
               {karbonMessage && <div className={karbonMessage.toLowerCase().includes("successful") || karbonMessage.toLowerCase().includes("connected") ? "cb-hint" : "cb-error"} style={{ marginTop: 10 }}>{karbonMessage}</div>}
               <KarbonWorkTypeRules pageScope={navigationScope(currentUser, activeWorkspaceId)} key={`work-types:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} templates={templates} />
-              {canManageKarbonPlanner && <KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} />}
+              {canManageKarbonPlanner && <KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${viewMode}:${karbonIntegration?.version ?? "loading"}:${karbonIntegration?.connected ?? false}`} demoAdmin={demoKarbonPlannerAdmin} onSaved={onIntegrationChanged} />}
             </div>
 
             <div style={{ borderTop: "1px solid var(--line)", margin: "18px 0 16px" }} />
@@ -5932,7 +5933,7 @@ function SettingsView({
       {canManageKarbonPlanner && !canManageIntegrations && (
         <div className="cb-tmpl-card" style={SETTINGS_CARD_STYLE}>
           <div className="cb-tmpl-head" style={SETTINGS_HEAD_STYLE}><div><div className="cb-tmpl-field">Workspace</div><div className="cb-tmpl-name">Karbon Planner access</div></div></div>
-          <div style={SETTINGS_BODY_STYLE}><KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}`} readOnly={realIsSuperAdmin && viewMode !== "super_admin"} onSaved={onIntegrationChanged} /></div>
+          <div style={SETTINGS_BODY_STYLE}><KarbonPlannerSettings key={`planner-settings:${activeWorkspaceId}:${viewMode}`} demoAdmin={demoKarbonPlannerAdmin} onSaved={onIntegrationChanged} /></div>
         </div>
       )}
 
