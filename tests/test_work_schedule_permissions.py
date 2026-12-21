@@ -132,3 +132,47 @@ def test_calamari_holiday_view_scope_and_cache(monkeypatch):
         with pytest.raises(HTTPException) as error:
             main.get_work_schedule_calamari_holidays(staff.id,2027,current_member=admin,db=db)
         assert error.value.status_code==503
+
+def test_bulk_schedule_scope_and_atomic_validation():
+    with database.SessionLocal() as db:
+        tenant=_tenant(db,"work-schedule-bulk")
+        p1,p2=models.Pod(name="A"),models.Pod(name="B")
+        db.add_all([p1,p2]);db.commit()
+        owner=_member(db,tenant.id,"bulk-owner@example.com","super_admin",p1.id)
+        admin=_member(db,tenant.id,"bulk-admin@example.com","admin",p1.id)
+        first=_member(db,tenant.id,"bulk-first@example.com","member",p1.id)
+        second=_member(db,tenant.id,"bulk-second@example.com","member",p1.id)
+        outside=_member(db,tenant.id,"bulk-outside@example.com","member",p2.id)
+        hidden=_member(db,tenant.id,"bulk-hidden@example.com","super_admin",p1.id)
+        foreign_tenant=_tenant(db,"work-schedule-bulk-foreign")
+        foreign=_member(db,foreign_tenant.id,"bulk-foreign@example.com")
+        db.info["tenant_id"]=tenant.id
+        db.info["actor_member_id"]=owner.id
+        admin.additional_permissions=[main.PERMISSION_MANAGE_WORK_SCHEDULES]
+        first.timezone_name="Asia/Colombo"
+        second.timezone_name="Africa/Johannesburg"
+        db.commit()
+        start=main.get_work_schedules(current_member=owner,db=db)
+        state=main.save_work_schedules({"action":"schedule","name":"Bulk test","timezone":"Asia/Colombo","from":start["today"],"days":[{"start":540,"end":1080,"breaks":[]}]*5+[None,None],"version":start["version"]},current_member=owner,db=db)
+        sid=next(iter(state["schedules"]))
+        payload={"action":"assign_many","version":state["version"],"member_ids":[first.id,second.id],"schedule_id":sid,"from":(datetime.now()+timedelta(days=2)).date().isoformat()}
+        for target in (outside,hidden,foreign):
+            with pytest.raises(HTTPException) as error:
+                main.save_work_schedules(dict(payload,member_ids=[first.id,target.id]),current_member=admin,db=db)
+            assert error.value.status_code==403
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules(dict(payload,member_ids=[first.id,first.id]),current_member=admin,db=db)
+        assert error.value.status_code==422
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules(payload,current_member=admin,db=db)
+        assert error.value.status_code==422
+        unchanged=main.get_work_schedules(current_member=admin,db=db)
+        assert unchanged["version"]==state["version"]
+        assert not next(m for m in unchanged["members"] if m["id"]==first.id)["assignments"]
+        second.timezone_name="Asia/Colombo"
+        db.commit()
+        changed=main.save_work_schedules(payload,current_member=admin,db=db)
+        assert all(next(m for m in changed["members"] if m["id"]==i)["assignments"][-1]["schedule_id"]==sid for i in (first.id,second.id))
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules(payload,current_member=admin,db=db)
+        assert error.value.status_code==409

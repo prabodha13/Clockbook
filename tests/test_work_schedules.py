@@ -18,6 +18,25 @@ class ScheduleTests(unittest.TestCase):
         self.sid=next(iter(self.cfg["schedules"]))
         self.member=SimpleNamespace(id="self",timezone_name="Asia/Colombo")
         ws.assign(self.cfg,self.member,{"from":TODAY.isoformat(),"schedule_id":self.sid},TODAY)
+    def test_bulk_assignment_all_or_nothing(self):
+        second=SimpleNamespace(id="second",timezone_name="Asia/Colombo")
+        mismatched=SimpleNamespace(id="wrong",timezone_name="Africa/Johannesburg")
+        payload={"from":"2026-12-22","schedule_id":self.sid}
+        before=__import__("copy").deepcopy(self.cfg)
+        with self.assertRaises(ValueError):
+            ws.assign_many(self.cfg,[(second,TODAY),(mismatched,TODAY)],payload)
+        self.assertEqual(self.cfg,before)
+        ws.assign_many(self.cfg,[(self.member,TODAY),(second,TODAY)],payload)
+        self.assertEqual(ws.schedule_for(self.cfg,second.id,date(2026,12,22))["timezone"],"Asia/Colombo")
+        self.assertEqual(ws.schedule_for(self.cfg,self.member.id,date(2026,12,22))["timezone"],"Asia/Colombo")
+        # Scheduled future changes are preserved, not overwritten wholesale.
+        ws.assign(self.cfg,second,{"from":"2027-01-01","schedule_id":None},TODAY)
+        ws.assign_many(self.cfg,[(second,TODAY)],{"from":"2026-12-23","schedule_id":self.sid})
+        self.assertIsNone(ws.schedule_for(self.cfg,second.id,date(2027,1,1)))
+        ws.assign_many(self.cfg,[(self.member,TODAY),(second,TODAY)],{"from":"2026-12-24","schedule_id":None})
+        self.assertIsNone(ws.schedule_for(self.cfg,second.id,date(2026,12,24)))
+        self.assertIsNotNone(ws.schedule_for(self.cfg,self.member.id,TODAY))
+
     def test_calamari_holiday_response(self):
         start, end = date(2027,1,1), date(2027,12,31)
         rows = [
