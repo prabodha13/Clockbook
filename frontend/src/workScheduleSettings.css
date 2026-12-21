@@ -17,3 +17,13 @@
 .ws-upload input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 .ws-skeleton{display:grid;gap:12px;padding:10px 0}.ws-skeleton span{height:22px;width:70%}
 @media(max-width:760px){.ws-day{grid-template-columns:1fr}.ws-day-label{padding-top:0}.ws-toolbar{align-items:flex-start}}
+
+/* Public holiday catalogue controls: align inputs and action on the same
+   bottom edge, even when the sidebar or viewport changes width. */
+.ws-calendar-controls,.ws-calendar-form{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;min-width:0;max-width:100%}
+.ws-calendar-controls>label{flex:0 1 340px;min-width:min(240px,100%)}
+.ws-calendar-form{flex:0 1 480px;margin:0}
+.ws-calendar-form>label{flex:1 1 230px;min-width:min(220px,100%)}
+.ws-calendar-controls label{display:grid;gap:4px;font-size:13px;line-height:18px}
+.ws-calendar-controls .cb-input,.ws-calendar-form>.cb-btn{height:38px;box-sizing:border-box}
+.ws-calendar-form>.cb-btn{flex:0 0 auto;justify-content:center}
