@@ -163,7 +163,7 @@ export function planningCapacityLabel(row,status) {
     'schedule_unverified':'Individual working hours are not configured; a weekly capacity alone cannot identify available time.',
   };
   if(status==='loading')return {label:'',busyLabel:'',loading:true,tone:'unknown',title:'Checking available planning time'};
-  if(!['ready','refreshing'].includes(status)||!row||!['ready','estimate'].includes(row.status)){
+  if(!['ready','refreshing'].includes(status)||!row||!['ready','estimate'].includes(row.status)||!Number.isFinite(row.untracked_busy_minutes)||!Number.isFinite(row.recorded_seconds)){
     return {label:'— free',busyLabel:'— busy',tone:'unknown',title:reasons[!['ready','refreshing'].includes(status)?status:row?.status]||'Availability unavailable.'};
   }
   const estimated=row.status==='estimate'||row.unestimated_tasks>0;
@@ -174,15 +174,20 @@ export function planningCapacityLabel(row,status) {
   const title=[
     'Available for additional planning: '+time,
     status==='refreshing'?'Refreshing availability; last successful calculation shown.':'',
-    'Net working time: '+estimateLabel(row.work_minutes),
-    'Elapsed working time: '+estimateLabel(row.elapsed_minutes),
-    'Calendar busy within working time: '+estimateLabel(row.busy_minutes),
-    'Remaining calendar busy time: '+estimateLabel(row.remaining_busy_minutes),
+    'Daily capacity after approved leave and lunch: '+estimateLabel(row.work_minutes),
+    'Approved leave / holiday deduction: '+estimateLabel(row.leave_minutes||0),
+    'Recorded time: '+estimateLabel(row.recorded_minutes),
+    'Calendar busy not already recorded: '+estimateLabel(row.untracked_busy_minutes),
+    'Total calendar busy: '+estimateLabel(row.busy_minutes),
+    Number.isFinite(row.remaining_slot_minutes)?'Time left in calendar before outstanding work: '+estimateLabel(row.remaining_slot_minutes):'Exact remaining calendar slots are not verified.',
+    Number.isFinite(row.schedulable_minutes)?'Capacity that can still fit into remaining time slots: '+estimateLabel(row.schedulable_minutes):'',
     'Outstanding estimated work: '+estimateLabel(row.remaining_planned_minutes),
     over?'Overplanned by '+estimateLabel(row.overplanned_minutes):'',
-    row.status==='estimate'?'* Leave and public holidays have not been verified (Calamari not connected).':'',
+    row.uncertainty==='leave_disconnected'?'* Leave and public holidays have not been verified (Calamari not connected).':'',
+    row.uncertainty==='leave_unverified'?'* Approved leave duration deducted; timing is unverified, so possible calendar overlap is conservatively reserved.':'',
+    row.uncertainty==='schedule_unverified'?'* Daily quota is based on weekly capacity divided by five; individual work times are not verified.':'',
     row.unestimated_tasks?'* '+row.unestimated_tasks+' unestimated task(s) are not deducted.':'',
-    'Based on the local 09:00–18:00 working day (12:15–13:15 lunch); excludes elapsed time today.',
+    'Free is unused daily workload capacity, not the hours left before finishing time.',
   ].filter(Boolean).join(' · ');
-  return {label,busyLabel:estimateLabel(row.busy_minutes)+' busy',tone:over?'over':row.available_minutes<=30?'low':'free',title};
+  return {label,busyLabel:estimateLabel(row.untracked_busy_minutes)+' busy',tone:over?'over':row.available_minutes<=30?'low':'free',title,recordedSeconds:row.recorded_seconds,plannedMinutes:row.remaining_planned_minutes,usedPercent:row.work_minutes>0?Math.min(100,(row.recorded_minutes+row.untracked_busy_minutes+row.remaining_planned_minutes)/row.work_minutes*100):0};
 }

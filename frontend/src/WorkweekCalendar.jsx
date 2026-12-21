@@ -228,13 +228,17 @@ export default function WorkweekCalendar({preferenceScope="",days,columns,queued
     <div ref={calendar} className="ww-time-scroll"><div className={'ww-time-grid'+(expandedMode?' ww-unscheduled-expanded':'')} style={{'--ww-time-days':days.length,'--ww-time-height':px(end-start)+'px'}}>
       <div className="ww-time-head ww-time-axis-head">Time</div>
       {days.map(day=>{
-        const totals=dailySummary?.[day],recorded=totals?.recorded_seconds,planned=totals?.estimated_minutes;
+        const totals=dailySummary?.[day];
         const capacity=planningCapacityLabel(planningCapacity?.[day],capacityStatus);
+        // All four amounts use a single server snapshot for reconciliation.
+        const hasCapacity=Number.isFinite(capacity.recordedSeconds);
+        const recorded=hasCapacity?capacity.recordedSeconds:totals?.recorded_seconds;
+        const planned=hasCapacity?capacity.plannedMinutes:totals?.estimated_minutes;
         const status=summaryError?'Recorded hours may be out of date':summaryLoading?'Loading recorded hours':'Recorded time attributed to the employee’s local work date';
         return <div key={'h'+day} className={'ww-time-head '+(day===ownToday?'ww-time-today':'')} title={status}>
           <div className="ww-time-day-title"><strong>{labelDate(day,{weekday:'long'})}</strong><small>{labelDate(day,{day:'numeric',month:'short'})}{day===today?' · Today':''}</small></div>
-          <div className="ww-time-recorded"><span className="ww-time-recorded-main">{(summaryLoading||initialLoading)?<span className="cb-skeleton-bar ww-time-summary-skeleton"/>:<strong>{recordedLabel(recorded)}</strong>}<small>recorded{summaryError?(dailySummary?' · stale':' · unavailable'):''}</small></span><span className={'ww-capacity-value ww-capacity-'+capacity.tone} title={capacity.title} aria-label={capacity.title}>{capacity.loading?<span className="cb-skeleton-bar ww-capacity-skeleton" aria-label="Checking available time"/>:capacity.label}</span></div>
-          <div className="ww-time-estimated"><small>{initialLoading?<span className="cb-skeleton-bar ww-loading-estimate"/>:Number.isFinite(planned)?estimateLabel(planned)+' planned':'— planned'}</small><div className="ww-time-progress" aria-label={planned>0?'Recorded versus planned estimate':'No scheduled estimate'}><span style={{width:planned>0&&Number.isFinite(recorded)?Math.min(100,recorded/(planned*60)*100)+'%':'0%'}}/></div><small className="ww-capacity-busy" title={capacity.title}>{capacity.busyLabel}</small></div>
+          <div className="ww-time-recorded"><span className="ww-time-recorded-main">{((summaryLoading&&!hasCapacity)||initialLoading)?<span className="cb-skeleton-bar ww-time-summary-skeleton"/>:<strong>{recordedLabel(recorded)}</strong>}<small>recorded{summaryError&&!hasCapacity?(dailySummary?' · stale':' · unavailable'):''}</small></span><span className={'ww-capacity-value ww-capacity-'+capacity.tone} title={capacity.title} aria-label={capacity.title}>{capacity.loading?<span className="cb-skeleton-bar ww-capacity-skeleton" aria-label="Checking available time"/>:capacity.label}</span></div>
+          <div className="ww-time-estimated"><small>{initialLoading?<span className="cb-skeleton-bar ww-loading-estimate"/>:Number.isFinite(planned)?estimateLabel(planned)+' planned':'— planned'}</small><div className="ww-time-progress" aria-label={hasCapacity?'Used or committed daily capacity':planned>0?'Recorded versus planned estimate':'No scheduled estimate'}><span style={{width:hasCapacity?capacity.usedPercent+'%':planned>0&&Number.isFinite(recorded)?Math.min(100,recorded/(planned*60)*100)+'%':'0%'}}/></div><small className="ww-capacity-busy" title={capacity.title}>{capacity.busyLabel}</small></div>
         </div>;
       })}
       <div className={'ww-time-no-label'+(untimedCollapsed?' ww-no-time-collapsed':'')}>
