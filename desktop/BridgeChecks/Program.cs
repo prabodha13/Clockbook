@@ -1,11 +1,14 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Security.Cryptography;
 using ClockBookQuickSwitch;
 
 const string origin = "https://clockbook.up.railway.app";
 const string address = "ws://127.0.0.1:47391/quick-switch";
-using var bridge = new Bridge(TimeSpan.FromSeconds(10));
+string trustPath=Path.Combine(Path.GetTempPath(),"ClockBookBridgeCheck-"+Guid.NewGuid().ToString("N"),"device.dat");
+var trust=new RememberedDevice(trustPath);
+using var bridge = new Bridge(TimeSpan.FromSeconds(10),trust);
 await bridge.Start();
 
 static void Require(bool good, string name)
@@ -149,4 +152,75 @@ await WaitDisconnected(bridge);
 await Task.Delay(10200);
 Require(!bridge.ReconnectPending,"reconnect window expires");
 Require(await Rejected(async () => {using var client=await Open(origin); await Handshake(client,new {v=2,type="resume",key=expiringKey,next=Key()});}),"expired resume key rejected");
+// Remembered-device tests run on the Windows CI runner with real current-user DPAPI.
+if (OperatingSystem.IsWindows())
+{
+    Require(Convert.ToHexString(RememberedDevice.Proof(Convert.FromHexString(new string('a',64)),"enroll","server",new string('1',64),new string('2',64))).ToLowerInvariant()=="0a6c0154cb31b8cb3a91825c4b47199b322b023e36e88dc24caf1a59d92b5c17","browser/native HMAC protocol vector");
+    await Task.Delay(100);
+    string optIn=bridge.NewCode();
+    byte[] codeBytes=Convert.FromHexString(optIn), remembered;
+    using (var client=await Open(origin))
+    {
+        var c=Key().ToLowerInvariant();
+        using var challenge=JsonDocument.Parse(await Handshake(client,new {v=3,type="enroll",client=c}));
+        string server=challenge.RootElement.GetProperty("server").GetString()!;
+        string serverProof=challenge.RootElement.GetProperty("proof").GetString()!;
+        Require(CryptographicOperations.FixedTimeEquals(Convert.FromHexString(serverProof),RememberedDevice.Proof(codeBytes,"enroll","server",c,server)),"enrollment authenticates desktop to browser");
+        var proof=Convert.ToHexString(RememberedDevice.Proof(codeBytes,"enroll","client",c,server)).ToLowerInvariant();
+        remembered=RememberedDevice.Proof(codeBytes,"enroll","key",c,server);
+        Require(await Handshake(client,new {v=3,type="proof",proof}) == "{\"v\":3,\"type\":\"paired\"}","remembered enrollment accepted");
+        await WaitConnected(bridge);
+        client.Abort();
+    }
+    CryptographicOperations.ZeroMemory(codeBytes);
+    await WaitDisconnected(bridge);
+    Require(!bridge.Connected && !bridge.ReconnectPending,"remembered browser disconnect does not keep session open or defer updates");
+    Require(File.ReadAllBytes(trustPath).Length>40 && File.ReadAllBytes(trustPath).AsSpan().IndexOf(remembered.AsSpan())<0,"DPAPI stores protected device record");
+    var reopened=new RememberedDevice(trustPath).Read();
+    Require(reopened!=null && CryptographicOperations.FixedTimeEquals(remembered,reopened),"remembered key survives native process storage reopen");
+    CryptographicOperations.ZeroMemory(reopened!);
+    string oldProof;
+    using (var client=await Open(origin))
+    {
+        var c=Key().ToLowerInvariant();
+        using var challenge=JsonDocument.Parse(await Handshake(client,new {v=3,type="remember",client=c}));
+        string server=challenge.RootElement.GetProperty("server").GetString()!;
+        Require(CryptographicOperations.FixedTimeEquals(Convert.FromHexString(challenge.RootElement.GetProperty("proof").GetString()!),RememberedDevice.Proof(remembered,"remember","server",c,server)),"desktop proves remembered key");
+        oldProof=Convert.ToHexString(RememberedDevice.Proof(remembered,"remember","client",c,server)).ToLowerInvariant();
+        Require(await Handshake(client,new {v=3,type="proof",proof=oldProof})=="{\"v\":3,\"type\":\"paired\"}","remembered connection requires fresh proof");
+        await WaitConnected(bridge); client.Abort();
+    }
+    await WaitDisconnected(bridge);
+    Require(await Rejected(async()=>{using var client=await Open("https://untrusted.example");}),"remembered connection retains origin restriction");
+    await Task.Delay(100);
+    Require(await Rejected(async()=>{
+        using var client=await Open(origin);
+        await Handshake(client,new {v=3,type="remember",client=Key().ToLowerInvariant()});
+        await Handshake(client,new {v=3,type="proof",proof=oldProof});
+    }),"remembered proof cannot be replayed");
+    await Task.Delay(100);
+    bridge.SetLocked(true);
+    Require(await Rejected(async()=>{using var client=await Open(origin);}),"remembered connection blocked while locked");
+    bridge.SetLocked(false);
+    await Task.Delay(100);
+    using (var client=await Open(origin))
+    {
+        var c=Key().ToLowerInvariant();
+        using var challenge=JsonDocument.Parse(await Handshake(client,new {v=3,type="remember",client=c}));
+        string server=challenge.RootElement.GetProperty("server").GetString()!;
+        var proof=Convert.ToHexString(RememberedDevice.Proof(remembered,"remember","client",c,server)).ToLowerInvariant();
+        await Handshake(client,new {v=3,type="proof",proof});
+        await WaitConnected(bridge);
+        await client.SendAsync(Encoding.UTF8.GetBytes("{\"v\":3,\"type\":\"forget-device\"}").AsMemory(),WebSocketMessageType.Text,true,CancellationToken.None);
+        await WaitDisconnected(bridge);
+    }
+    Require(!File.Exists(trustPath),"authenticated browser forget deletes protected credential");
+    // Exercise the tray's independent offline revocation as well.
+    trust.Save(remembered);
+    bridge.ForgetDevice();
+    Require(!File.Exists(trustPath),"tray forget deletes protected credential");
+    Require(await Rejected(async()=>{using var client=await Open(origin);}),"forgotten remembered credential cannot reconnect");
+    CryptographicOperations.ZeroMemory(remembered);
+    Directory.Delete(Path.GetDirectoryName(trustPath)!);
+}
 Console.WriteLine("Bridge checks passed.");

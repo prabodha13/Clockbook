@@ -49,6 +49,10 @@ Name: "{group}\ClockBook Quick Switch"; Filename: "{app}\ClockBookQuickSwitch.ex
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ClockBookQuickSwitch"; ValueData: """{app}\ClockBookQuickSwitch.exe"""; Tasks: startup; Flags: uninsdeletevalue
 
+[UninstallDelete]
+Type: files; Name: "{localappdata}\ClockBookQuickSwitch\remembered-device.dat"
+Type: files; Name: "{localappdata}\ClockBookQuickSwitch\remembered-device.dat.*.tmp"
+
 [Run]
 Filename: "{app}\ClockBookQuickSwitch.exe"; Description: "Launch ClockBook Quick Switch"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\ClockBookQuickSwitch.exe"; Flags: nowait skipifnotsilent

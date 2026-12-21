@@ -8,5 +8,6 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../ClockBookQuickSwitch/Bridge.cs" Link="Bridge.cs" />
+    <Compile Include="../ClockBookQuickSwitch/RememberedDevice.cs" Link="RememberedDevice.cs" />
   </ItemGroup>
 </Project>

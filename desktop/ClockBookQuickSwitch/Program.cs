@@ -95,6 +95,10 @@ internal sealed class Companion : Form
         var hideItem = menu.Items.Add("Hide Quick Switch", null, (_, _) => HideWindow());
         menu.Items.Add("Change shortcut", null, (_, _) => Configure());
         menu.Items.Add("Disconnect", null, (_, _) => bridge.Disconnect());
+        menu.Items.Add("Forget remembered browser", null, (_, _) => {
+            try { bridge.ForgetDevice(); tray.ShowBalloonTip(4000,"ClockBook Quick Switch","Remembered browser removed.",ToolTipIcon.Info); }
+            catch { tray.ShowBalloonTip(5000,"ClockBook Quick Switch","Could not remove device trust. Contact IT.",ToolTipIcon.Warning); }
+        });
         menu.Items.Add("Check for updates", null, (_, _) => { nextUpdate = DateTime.UtcNow; CheckUpdate(true); });
         menu.Items.Add("Exit", null, (_, _) => { exited = true; Close(); });
         tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "ClockBook Quick Switch", ContextMenuStrip = menu, Visible = true };
