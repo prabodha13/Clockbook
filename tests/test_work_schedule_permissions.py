@@ -45,6 +45,9 @@ def test_work_schedule_tenant_pod_demo_scope():
         with pytest.raises(HTTPException) as error:
             main.save_work_schedules({"action":"calendar","name":"Denied","version":state["version"]},current_member=admin,db=db)
         assert error.value.status_code==403
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules({"action":"delete_schedule","id":sid,"version":state["version"]},current_member=admin,db=db)
+        assert error.value.status_code==403
         changed=main.save_work_schedules({"action":"assign","member_id":staff.id,"schedule_id":sid,"from":today,"version":state["version"]},current_member=admin,db=db)
         assert next(m for m in changed["members"] if m["id"]==staff.id)["assignments"][0]["schedule_id"]==sid
         with pytest.raises(HTTPException) as error:
@@ -52,6 +55,21 @@ def test_work_schedule_tenant_pod_demo_scope():
         assert error.value.status_code==409
         with pytest.raises(HTTPException):
             main.get_work_schedules(current_member=staff,db=db)
+        # Shared catalogue deletion is allowed only for workspace-wide managers.
+        owner_state=main.get_work_schedules(current_member=owner,db=db)
+        assert owner_state["schedule_usage"][sid]=="in_use"
+        with pytest.raises(HTTPException) as error:
+            main.save_work_schedules({"action":"delete_schedule","id":sid,"version":owner_state["version"]},current_member=owner,db=db)
+        assert error.value.status_code==422
+        admin.pod_id=None
+        db.commit()
+        admin_state=main.get_work_schedules(current_member=admin,db=db)
+        assert admin_state["can_edit_catalogue"]
+        new=main.save_work_schedules({"action":"schedule","name":"Unused","timezone":str(main._member_zone(staff)),"from":today,"days":days,"calendar_id":cal,"version":admin_state["version"]},current_member=admin,db=db)
+        unused=next(k for k,schedule in new["schedules"].items() if schedule["name"]=="Unused")
+        assert new["schedule_usage"][unused]=="unused"
+        deleted=main.save_work_schedules({"action":"delete_schedule","id":unused,"version":new["version"]},current_member=admin,db=db)
+        assert unused not in deleted["schedules"] and sid in deleted["schedules"]
 
 
 def test_manual_holiday_calendar_does_not_add_calamari_holidays(monkeypatch):

@@ -49,4 +49,49 @@ class ScheduleTests(unittest.TestCase):
         ws.assign(self.cfg,self.member,{"from":"2026-12-22","schedule_id":None},TODAY)
         self.assertIsNone(ws.daily(self.cfg,"self",date(2026,12,22)))
         self.assertIsNotNone(ws.daily(self.cfg,"self",TODAY))
+    def test_paid_breaks_and_legacy_breaks(self):
+        row={"start":540,"end":1080,"breaks":[[600,615],[735,795]],"paid_breaks":[[600,615]]}
+        days=ws.validate_days([row]*5+[None,None])
+        schedule={"days":days}
+        self.assertEqual(ws.break_minutes(schedule,TODAY),(15,60))
+        self.assertEqual(ws.total(ws.work_windows(schedule,TODAY)),465)
+        self.assertEqual(ws.total(ws.work_windows(schedule,TODAY))+ws.break_minutes(schedule,TODAY)[0],480)
+        self.assertEqual(ws.break_minutes({"days":DAYS},TODAY),(0,60))
+        for paid in ([[601,615]],[[600,615],[600,615]],None):
+            with self.assertRaises(ValueError):
+                ws.validate_days([dict(row,paid_breaks=paid)]*7)
+        ws.mutate_catalogue(self.cfg,"schedule",dict(self.payload,id=self.sid,days=days),TODAY)
+        self.assertTrue(ws.is_break_event(self.cfg,"self",datetime(2026,12,21,4,30),datetime(2026,12,21,4,45),ZoneInfo("Asia/Colombo")))
+
+    def test_schedule_delete_unused_historical_and_active_future(self):
+        self.assertEqual(ws.schedule_usage(self.cfg,self.sid,TODAY),"in_use")
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"delete_schedule",{"id":self.sid},TODAY)
+        ws.mutate_catalogue(self.cfg,"schedule",dict(self.payload,name="Unused"),TODAY)
+        other=next(k for k in self.cfg["schedules"] if k!=self.sid)
+        self.assertEqual(ws.schedule_usage(self.cfg,other,TODAY),"unused")
+        ws.mutate_catalogue(self.cfg,"delete_schedule",{"id":other},TODAY)
+        self.assertNotIn(other,self.cfg["schedules"])
+        tomorrow=date(2026,12,22)
+        ws.assign(self.cfg,self.member,{"from":tomorrow.isoformat(),"schedule_id":None},TODAY)
+        self.assertEqual(ws.schedule_usage(self.cfg,self.sid,tomorrow),"historical")
+        ws.assign(self.cfg,self.member,{"from":"2026-12-23","schedule_id":self.sid},TODAY)
+        self.assertEqual(ws.schedule_usage(self.cfg,self.sid,tomorrow),"in_use")
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"delete_schedule",{"id":self.sid},tomorrow)
+        ws.assign(self.cfg,self.member,{"from":"2026-12-23","schedule_id":None},tomorrow)
+        ws.mutate_catalogue(self.cfg,"delete_schedule",{"id":self.sid},tomorrow)
+        self.assertTrue(self.cfg["schedules"][self.sid]["archived"])
+        self.assertIsNotNone(ws.schedule_for(self.cfg,"self",TODAY))
+        self.assertIsNone(ws.schedule_for(self.cfg,"self",tomorrow))
+        with self.assertRaises(ValueError):
+            ws.assign(self.cfg,self.member,{"from":"2026-12-24","schedule_id":self.sid},tomorrow)
+        with self.assertRaises(ValueError):
+            ws.mutate_catalogue(self.cfg,"schedule",dict(self.payload,id=self.sid,**{"from":tomorrow.isoformat()}),tomorrow)
+
+    def test_deleted_employee_does_not_block_archive(self):
+        self.assertEqual(ws.schedule_usage(self.cfg,self.sid,TODAY,set()),"historical")
+        ws.mutate_catalogue(self.cfg,"delete_schedule",{"id":self.sid},TODAY,set())
+        self.assertTrue(self.cfg["schedules"][self.sid]["archived"])
+
 if __name__=="__main__":unittest.main()

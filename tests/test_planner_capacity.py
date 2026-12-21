@@ -184,6 +184,18 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(result["2026-12-26"]["scheduled_minutes"],480)
         self.assertEqual(result["2026-12-23"]["available_minutes"],0)
 
+    def test_paid_breaks_do_not_consume_planner_capacity_twice(self):
+        hours={"start":540,"end":1080,"breaks":[[600,615],[735,795]],"paid_breaks":[[600,615]]}
+        self.configure([hours]*5+[None,None])
+        self.payload["busy"][WEEK.isoformat()]=[[600,615],[735,795],[900,960]]
+        result=self.get(self.payload,self.member,self.db)["days"][WEEK.isoformat()]
+        self.assertEqual(result["scheduled_minutes"],465)
+        self.assertEqual(result["paid_scheduled_minutes"],480)
+        self.assertEqual(result["paid_break_minutes"],15)
+        self.assertEqual(result["unpaid_break_minutes"],60)
+        self.assertEqual(result["busy_minutes"],60)
+        self.assertEqual(result["available_minutes"],405)
+
     def test_holiday_and_approved_leave_overlap(self):
         day="2026-12-22"
         self.configure([{"start":540,"end":1080,"breaks":[[720,780]]}]*5+[None]*2,
