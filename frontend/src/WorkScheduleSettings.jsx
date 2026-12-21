@@ -1,4 +1,6 @@
 import React,{useEffect,useState} from "react";
+import {Plus, X, Copy, Clock3, CalendarDays, Coffee, Pencil} from "lucide-react";
+import {dayStats,weekStats,suggestedBreak} from "./workSchedulePreview.js";
 import {api,getToken} from "./api";
 import "./workScheduleSettings.css";
 import {parseHolidayCSV,holidayCSV} from "./workScheduleCsv.js";
@@ -11,7 +13,67 @@ const hours=n=>Math.floor(n/60)+"h"+(n%60?" "+n%60+"m":"");
 const active=(rows,date)=>rows?.filter(r=>r.from<=date).slice(-1)[0];
 const blankSchedule=(today,tz)=>({name:"",timezone:tz||"Asia/Colombo",from:today,calendar_id:"",days:standard()});
 const durationLabel={full:"Full day",am:"First half",pm:"Second half"};
-function Time({value,onChange,label,disabled}){return <input className="cb-input ws-time" aria-label={label} type="text" inputMode="numeric" placeholder="HH:MM" key={value} defaultValue={clock(value)} disabled={disabled} required onChange={e=>e.target.setCustomValidity("")} onBlur={e=>{const m=minutes(e.target.value);if(m>=0){e.target.setCustomValidity("");onChange(m);}else e.target.setCustomValidity("Enter a valid 24-hour time (HH:MM)");}}/>;}
+function Time({value,onChange,label,disabled}){
+  const [text,setText]=useState(()=>clock(value));
+  useEffect(()=>setText(clock(value)),[value]);
+  return <input className="cb-input ws-time" aria-label={label} type="text" inputMode="numeric" placeholder="HH:MM" value={text} disabled={disabled} required pattern="([01][0-9]|2[0-3]):[0-5][0-9]|24:00" title="Enter a 24-hour time (HH:MM)" aria-invalid={minutes(text)<0}
+    onChange={e=>{const next=e.target.value,m=minutes(next);setText(next);if(m>=0)onChange(m);}}/>;
+}
+
+function WeeklyPreview({days,stats}){
+  const maximum=Math.max(1,...stats.rows.filter(r=>r.valid).map(r=>r.net));
+  return <aside className="ws-week-preview" aria-label="Weekly capacity summary">
+    <div className="ws-preview-title"><Clock3 size={17} aria-hidden="true"/> Weekly capacity</div>
+    <strong className="ws-preview-total">{stats.valid?hours(stats.net):"—"}</strong>
+    <div className="ws-preview-caption">{stats.workingDays} working {stats.workingDays===1?"day":"days"} / week</div>
+    <div className="ws-preview-totals"><div><span>Scheduled hours</span><strong>{stats.valid?hours(stats.gross):"—"}</strong></div><div><span>Unpaid breaks</span><strong>{stats.valid?hours(stats.breaks):"—"}</strong></div></div>
+    <div className="ws-preview-days">{stats.rows.map((r,i)=><div key={i} className={"ws-preview-day"+(!days[i]?" is-off":"")}>
+      <span>{weekdays[i].slice(0,3)}</span><div className="ws-preview-track" aria-hidden="true"><span style={{width:r.valid?(r.net/maximum*100)+"%":"0%"}}/></div><strong>{!days[i]?"Off":r.valid?hours(r.net):"—"}</strong>
+    </div>)}</div>
+    <div className="ws-preview-caption">Breaks do not count towards planning capacity.</div>
+  </aside>;
+}
+
+function ScheduleEditor({draft,setDraft,calendars,today,editable,busy,onSave,onCancel}){
+  const stats=weekStats(draft.days);
+  const [copyRevision,setCopyRevision]=useState(0);
+  const updateDay=(i,row)=>setDraft(current=>({...current,days:current.days.map((r,j)=>i===j?row:r)}));
+  const copyMonday=e=>{const invalid=e.currentTarget.form?.querySelector('[aria-label^="Monday"]:invalid');if(invalid){invalid.reportValidity();return;}setDraft(current=>({...current,days:current.days.map((r,i)=>i>0&&i<5&&r?structuredClone(current.days[0]):r)}));setCopyRevision(r=>r+1);};
+  return <form className="ws-schedule-editor" onSubmit={e=>{e.preventDefault();if(stats.valid)onSave();}}>
+    <header className="ws-editor-header"><h2>{draft.id?"Edit work schedule":"New work schedule"}</h2></header>
+    <div className="ws-editor-details ws-fields">
+      <label>Schedule name<input className="cb-input" required maxLength={120} placeholder="e.g. Sri Lanka Standard" value={draft.name} onChange={e=>setDraft(d=>({...d,name:e.target.value}))}/></label>
+      <label>Time zone<input className="cb-input" required disabled={!!draft.id} value={draft.timezone} onChange={e=>setDraft(d=>({...d,timezone:e.target.value}))}/></label>
+      <label>Effective from<input className="cb-input" type="date" required min={today} value={draft.from} onChange={e=>setDraft(d=>({...d,from:e.target.value}))}/></label>
+      <label>Public holiday calendar<select className="cb-input" value={draft.calendar_id} onChange={e=>setDraft(d=>({...d,calendar_id:e.target.value}))}><option value="">Use existing Calamari holidays</option>{calendars.map(([id,c])=><option key={id} value={id}>{c.name}</option>)}</select></label>
+    </div>
+    <div className="ws-editor-body">
+      <div className="ws-week-editor">
+        <div className="ws-week-heading"><div><h3>Weekly working hours</h3><span className="cb-hint">24-hour times · unpaid breaks</span></div><button type="button" className="cb-btn cb-btn-sm" onClick={copyMonday} disabled={busy||!draft.days[0]||!stats.rows[0].valid||!draft.days.slice(1,5).some(Boolean)} title="Copy Monday hours and breaks to Tuesday–Friday working days only"><Copy size={13}/> Copy Monday to weekdays</button></div>
+        <div className="ws-week-table">
+          <div className="ws-day-head" aria-hidden="true"><span>Working day</span><span>Working hours</span><span>Unpaid breaks</span><span>Net hours</span></div>
+          {draft.days.map((d,i)=>{
+            const row=stats.rows[i],nextBreak=suggestedBreak(d);
+            return <div key={i+":"+(i>0&&i<5?copyRevision:0)} className={"ws-day"+(!d?" ws-day-off":"")+(!row.valid?" ws-day-invalid":"")}>
+              <label className="ws-day-label"><input type="checkbox" checked={!!d} disabled={busy} onChange={e=>updateDay(i,e.target.checked?{start:540,end:1080,breaks:[[735,795]]}:null)}/><span>{weekdays[i]}</span></label>
+              {d?<>
+                <div className="ws-day-times"><span className="ws-mobile-field">Working hours</span><div className="ws-time-pair"><Time label={weekdays[i]+" start"} value={d.start} disabled={busy} onChange={start=>updateDay(i,{...d,start})}/><span className="ws-to">to</span><Time label={weekdays[i]+" end"} value={d.end} disabled={busy} onChange={end=>updateDay(i,{...d,end})}/></div></div>
+                <div className="ws-breaks"><span className="ws-mobile-field">Unpaid breaks</span><div className="ws-break-items">
+                  {d.breaks.map(([a,b],j)=><div key={j} className="ws-break-pair"><Time label={weekdays[i]+" break "+(j+1)+" start"} value={a} disabled={busy} onChange={v=>updateDay(i,{...d,breaks:d.breaks.map((r,k)=>k===j?[v,b]:r)})}/><span className="ws-to">to</span><Time label={weekdays[i]+" break "+(j+1)+" end"} value={b} disabled={busy} onChange={v=>updateDay(i,{...d,breaks:d.breaks.map((r,k)=>k===j?[a,v]:r)})}/><button type="button" className="ws-remove-break" aria-label={"Remove "+weekdays[i]+" break "+(j+1)} title="Remove break" disabled={busy} onClick={()=>updateDay(i,{...d,breaks:d.breaks.filter((_,k)=>k!==j)})}><X size={14}/></button></div>)}
+                  <button type="button" className="ws-add-break cb-btn cb-btn-sm" onClick={()=>updateDay(i,{...d,breaks:[...d.breaks,nextBreak]})} disabled={busy||!nextBreak}><Plus size={13}/> Break</button>
+                </div></div>
+                <div className="ws-day-capacity"><span className="ws-mobile-field">Net hours</span><strong>{row.valid?hours(row.net):"Check times"}</strong>{row.valid&&row.breaks>0&&<small>{hours(row.breaks)} break</small>}</div>
+              </>:<><span className="ws-off-label">Non-working day</span><span className="ws-off-break">—</span><div className="ws-day-capacity"><strong>0h</strong></div></>}
+            </div>;
+          })}
+        </div>
+        {!stats.valid&&<div role="alert" className="cb-error">Check working hours and breaks. Breaks must be within working hours and cannot overlap.</div>}
+      </div>
+      <WeeklyPreview days={draft.days} stats={stats}/>
+    </div>
+    <footer className="ws-editor-footer"><div className="ws-inline"><strong>{stats.valid?hours(stats.net):"—"}</strong><span>weekly working capacity</span></div><div className="ws-inline"><button type="button" className="cb-btn" disabled={busy} onClick={onCancel}>Cancel</button><button className="cb-btn cb-btn-primary" disabled={!editable||!stats.valid}>Save schedule</button></div></footer>
+  </form>;
+}
 
 export default function WorkScheduleSettings({demoAdmin=false,timezone}){
   const [data,setData]=useState(null),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[tab,setTab]=useState("schedules"),[draft,setDraft]=useState(null),[calendar,setCalendar]=useState(""),[calendarName,setCalendarName]=useState(""),[holiday,setHoliday]=useState(null),[year,setYear]=useState(""),[importRows,setImportRows]=useState(null),[person,setPerson]=useState(""),[assigned,setAssigned]=useState(""),[from,setFrom]=useState("");
@@ -23,7 +85,6 @@ export default function WorkScheduleSettings({demoAdmin=false,timezone}){
   const selectedCalendar=data.calendars[calendar], entries=Object.entries(selectedCalendar?.entries||{}).filter(([d])=>d.startsWith(year+"-")).sort();
   const member=data.members.find(m=>m.id===person);
   const current=active(member?.assignments,data.today);
-  const updateDay=(i,row)=>setDraft(d=>({...d,days:d.days.map((r,j)=>i===j?row:r)}));
   const selectCalendar=id=>{setCalendar(id);setCalendarName(data.calendars[id]?.name||"");setHoliday(null);setImportRows(null);};
   const editSchedule=(id,s)=>{const rev=s.revisions.at(-1);setDraft({id,name:s.name,...structuredClone(rev),from:rev.from>data.today?rev.from:data.today,calendar_id:rev.calendar_id||""});};
   function download(){const blob=new Blob([holidayCSV(entries.map(([date,h])=>({date,...h})))],{type:"text/csv;charset=utf-8"});const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="clockbook-holidays-"+year+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -35,15 +96,19 @@ export default function WorkScheduleSettings({demoAdmin=false,timezone}){
     {notice&&<div role="status" className="cb-hint">{notice}</div>}
     {error&&<div role="alert" className="cb-error">{error} <button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>{setError("");setReload(r=>r+1);}}>Reload</button></div>}
     {tab==="schedules"&&<>
-      <div className="ws-toolbar"><span className="cb-hint">Working days, unpaid breaks and holiday calendar determine Planner capacity.</span>{data.can_edit_catalogue&&<button type="button" className="cb-btn cb-btn-primary" disabled={busy} onClick={()=>setDraft(blankSchedule(data.today,timezone))}>+ New schedule</button>}</div>
-      {!schedules.length&&!draft&&<div className="cb-empty">No work schedules yet.</div>}
-      {schedules.map(([id,s])=>{const rev=active(s.revisions,data.today)||s.revisions[0];return <div key={id} className="ws-list-row"><div><strong>{s.name}</strong><div className="cb-hint">{rev.timezone} · {hours(weekly(rev.days))}/week · {data.calendars[rev.calendar_id]?.name||"Calamari holidays"} · Effective {rev.from}{s.revisions.at(-1).from>data.today?" · Future revision "+s.revisions.at(-1).from:""}</div></div>{data.can_edit_catalogue&&<button type="button" className="cb-btn cb-btn-sm" disabled={busy} onClick={()=>editSchedule(id,s)}>Edit schedule</button>}</div>;})}
-      {draft&&<form className="ws-edit" onSubmit={e=>{e.preventDefault();save({action:"schedule",...draft},()=>setDraft(null));}}>
-        <div className="ws-fields"><label>Schedule name<input className="cb-input" required maxLength={120} value={draft.name} onChange={e=>setDraft(d=>({...d,name:e.target.value}))}/></label><label>Time zone<input className="cb-input" required disabled={!!draft.id} value={draft.timezone} onChange={e=>setDraft(d=>({...d,timezone:e.target.value}))}/></label><label>Effective from<input className="cb-input" type="date" required min={data.today} value={draft.from} onChange={e=>setDraft(d=>({...d,from:e.target.value}))}/></label><label>Public holiday calendar<select className="cb-input" value={draft.calendar_id} onChange={e=>setDraft(d=>({...d,calendar_id:e.target.value}))}><option value="">Use existing Calamari holidays</option>{calendars.map(([id,c])=><option key={id} value={id}>{c.name}</option>)}</select></label></div>
-        <div className="cb-hint">Use 24-hour times. Breaks are excluded from capacity. Different days can have different hours.</div>
-        {draft.days.map((d,i)=><div className="ws-day" key={i}><label className="ws-day-label"><input type="checkbox" checked={!!d} onChange={e=>updateDay(i,e.target.checked?{start:540,end:1080,breaks:[[735,795]]}:null)}/>{weekdays[i]}</label>{d?<><div className="ws-inline"><Time label={weekdays[i]+" start"} value={d.start} onChange={start=>updateDay(i,{...d,start})}/><span>to</span><Time label={weekdays[i]+" end"} value={d.end} onChange={end=>updateDay(i,{...d,end})}/></div><div className="ws-breaks">{d.breaks.map(([a,b],j)=><div key={j} className="ws-inline"><span className="cb-hint">Break</span><Time label={weekdays[i]+" break "+(j+1)+" start"} value={a} onChange={v=>updateDay(i,{...d,breaks:d.breaks.map((r,k)=>k===j?[v,b]:r)})}/><span>to</span><Time label={weekdays[i]+" break "+(j+1)+" end"} value={b} onChange={v=>updateDay(i,{...d,breaks:d.breaks.map((r,k)=>k===j?[a,v]:r)})}/><button type="button" className="cb-btn cb-btn-sm" aria-label={"Remove "+weekdays[i]+" break "+(j+1)} onClick={()=>updateDay(i,{...d,breaks:d.breaks.filter((_,k)=>k!==j)})}>×</button></div>)}<button type="button" className="cb-btn cb-btn-sm" onClick={()=>updateDay(i,{...d,breaks:[...d.breaks,[735,795]]})} disabled={d.breaks.length>=12}>+ Break</button></div></>:<span className="cb-hint">Non-working day</span>}</div>)}
-        <div className="ws-toolbar"><strong>Weekly capacity: {hours(weekly(draft.days))}</strong><div className="ws-inline"><button type="button" className="cb-btn" onClick={()=>setDraft(null)}>Cancel</button><button className="cb-btn cb-btn-primary" disabled={!editable}>Save schedule</button></div></div>
-      </form>}
+      <div className="ws-toolbar"><span className="cb-hint">Working days, unpaid breaks and holiday calendar determine Planner capacity.</span>{data.can_edit_catalogue&&!draft&&<button type="button" className="cb-btn cb-btn-primary" disabled={busy} onClick={()=>setDraft(blankSchedule(data.today,timezone))}><Plus size={16}/> New schedule</button>}</div>
+      {!schedules.length&&!draft&&<div className="ws-schedule-empty"><CalendarDays size={26}/><strong>No work schedules yet</strong><span className="cb-hint">Create a schedule to define weekly working hours.</span></div>}
+      {schedules.length>0&&<div className="ws-schedule-cards">{schedules.map(([id,s])=>{
+        const rev=active(s.revisions,data.today)||s.revisions[0],stats=weekStats(rev.days);
+        return <article key={id} className={"ws-schedule-card"+(draft?.id===id?" is-editing":"")}>
+          <div className="ws-card-head"><div><strong>{s.name}</strong><div className="cb-hint">{rev.timezone}</div></div><div className="ws-card-hours"><strong>{hours(weekly(rev.days))}</strong><small>per week</small></div></div>
+          <div className="ws-card-days">{rev.days.map((day,i)=><span key={i} className={day?"is-working":""} title={weekdays[i]+": "+(day?hours(dayStats(day).net):"Non-working")}>{weekdays[i].slice(0,3)}</span>)}</div>
+          <div className="ws-card-detail"><CalendarDays size={14}/><span>{data.calendars[rev.calendar_id]?.name||"Calamari holidays"}</span></div><div className="ws-card-detail"><Coffee size={14}/><span>{hours(stats.breaks)} unpaid breaks / week</span></div>
+          <div className="ws-card-footer"><small>Effective {rev.from}{s.revisions.at(-1).from>data.today?" · Future revision "+s.revisions.at(-1).from:""}</small>{data.can_edit_catalogue&&<button type="button" className="cb-btn cb-btn-sm" disabled={busy||!!draft} onClick={()=>editSchedule(id,s)}><Pencil size={13}/> Edit</button>}</div>
+        </article>;
+      })}</div>}
+      {draft&&<ScheduleEditor draft={draft} setDraft={setDraft} calendars={calendars} today={data.today} editable={editable} busy={busy} onSave={()=>save({action:"schedule",...draft},()=>setDraft(null))} onCancel={()=>setDraft(null)}/>}
+
     </>}
     {tab==="holidays"&&<>
       <div className="ws-calendar-controls"><label>Holiday calendar<select className="cb-input" value={calendar} onChange={e=>selectCalendar(e.target.value)}><option value="">Select / create calendar</option>{calendars.map(([id,c])=><option key={id} value={id}>{c.name}</option>)}</select></label>{data.can_edit_catalogue&&<form className="ws-calendar-form" onSubmit={e=>{e.preventDefault();save({action:"calendar",id:calendar||undefined,name:calendarName},v=>{const id=Object.keys(v.calendars).find(id=>v.calendars[id].name===calendarName.trim());setCalendar(id||"");});}}><label>{calendar?"Calendar name":"New calendar name"}<input className="cb-input" required maxLength={120} value={calendarName} onChange={e=>setCalendarName(e.target.value)}/></label><button className="cb-btn cb-btn-primary" disabled={!editable}>{calendar?"Rename":"Create calendar"}</button></form>}</div>
