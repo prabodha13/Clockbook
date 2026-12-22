@@ -36,11 +36,14 @@ export function useQuickSwitch(options) {
   const pairedVersion = useRef(0);
   const identity = useRef(null);
   const reload = useRef(isReload());
+  const offlineReconnect = useRef(false);
+  const rememberIntent = useRef(false);
   const [status, setStatus] = useState("Disconnected");
   const [remembered,setRemembered] = useState(false);
   function stopTransport(forget) {
     operation.current++;
     clearTimeout(retry.current);
+    retry.current = null;
     const old = socket.current;
     socket.current = null;
     if (forget) {
@@ -54,6 +57,8 @@ export function useQuickSwitch(options) {
     if (old) old.close();
   }
   function disconnect() {
+    offlineReconnect.current = false;
+    rememberIntent.current = false;
     stopTransport(true);
     setStatus("Disconnected");
   }
@@ -63,12 +68,20 @@ export function useQuickSwitch(options) {
   }
   function startRemembered(entry, scope, token, op, n=0) {
     if (operation.current !== op || !eligible(scope,token)) return;
-    if(entry.expires<=Date.now()) { setRemembered(false); setStatus("Remembered device expired. Pair again."); return; }
+    if(entry.expires<=Date.now()) { rememberIntent.current=false; setRemembered(false); setStatus("Remembered device expired. Pair again."); return; }
+    // Keep the persistent trust separate from the live connection. Windows
+    // startup or a locked companion may take longer than the first few tries.
+    rememberIntent.current=true;
+    if(n===0) setStatus("Connecting…");
     let client;
     try { client=deviceNonce(); } catch (_) { setStatus("Disconnected"); return; }
     openSocket({v:3,type:"remember",client},null,scope,token,op,()=>{
-      if (n<4 && operation.current===op) retry.current=setTimeout(()=>startRemembered(entry,scope,token,op,n+1),1000*(n+1));
-      else setStatus("Remembered device unavailable. Start Quick Switch or pair again.");
+      if (operation.current!==op || !eligible(scope,token)) return;
+      if(n>=4) setStatus("Remembered device. Waiting for Quick Switch…");
+      retry.current=setTimeout(()=>{
+        retry.current=null;
+        startRemembered(entry,scope,token,op,n+1);
+      },Math.min(30000,1000*2**Math.min(n,5)));
     },{key:entry.key,scope:live.current.rememberScope});
   }
   async function reconnectRemembered() {
@@ -107,16 +120,36 @@ export function useQuickSwitch(options) {
     // Close the transport on page exit; remembered trust does not keep the
     // connection open. A new verified sign-in is required before reconnecting.
     const hide = () => stopTransport(false);
-    const show = event => { if (event.persisted) disconnect(); };
+    const show = event => { if (event.persisted && rememberIntent.current) reconnectRemembered(); else if(event.persisted) disconnect(); };
+    const offline = () => {
+      // A temporary network loss must not erase the remembered credential.
+      stopTransport(true);
+      offlineReconnect.current = rememberIntent.current;
+      setStatus("Disconnected");
+    };
+    const online = () => {
+      if (!offlineReconnect.current) return;
+      offlineReconnect.current = false;
+      reconnectRemembered();
+    };
+    const focus = () => {
+      // A suspended Windows companion closes its socket. Retry when the
+      // user returns to ClockBook, unless they explicitly disconnected here.
+      if (rememberIntent.current && !socket.current && retry.current===null) reconnectRemembered();
+    };
+    window.addEventListener("focus", focus);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
     window.addEventListener("clockbook-session-revoked", forgetRemembered);
-    window.addEventListener("offline", disconnect);
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", online);
     return () => {
+      window.removeEventListener("focus", focus);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
       window.removeEventListener("clockbook-session-revoked", forgetRemembered);
-      window.removeEventListener("offline", disconnect);
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", online);
       stopTransport(false);
     };
   }, []);
@@ -135,28 +168,20 @@ export function useQuickSwitch(options) {
     identity.current = {scope,token};
     const saved = reload.current ? readResume() : null;
     reload.current = false;
-    if (!saved) {
-      clearResume();
-      if (options.rememberScope) {
-        const op=++operation.current;
-        (async()=>{
-          try {
-            const entry=await readDevice(options.rememberScope);
-            if(operation.current!==op || !eligible(scope,token)) return;
-            setRemembered(!!entry);
-            if(entry) { setStatus("Connecting…"); startRemembered(entry,scope,token,op); }
-          } catch (_) { /* no persistent browser storage: ordinary pairing still works */ }
-        })();
-      }
-      return;
-    }
     const op = ++operation.current;
-    if(options.rememberScope) readDevice(options.rememberScope).then(entry=>{
-      if(operation.current===op && eligible(scope,token)) setRemembered(!!entry);
-    }).catch(()=>{});
-    // Never allow a saved credential to cross a login or workspace change.
-    setStatus("Connecting…");
+    // Prefer durable remembered trust over the short-lived reload key.
+    // Browser session restoration after reboot can retain an obsolete v2 key.
+    if(saved || options.rememberScope) setStatus("Connecting…");
     (async () => {
+      let entry=null;
+      if(options.rememberScope) {
+        try { entry=await readDevice(options.rememberScope); } catch (_) { /* ordinary pairing still works */ }
+        if(operation.current!==op || !eligible(scope,token)) return;
+        setRemembered(!!entry);
+      }
+      if(entry) { clearResume(); startRemembered(entry,scope,token,op); return; }
+      if(!saved) { clearResume(); setStatus("Disconnected"); return; }
+      // Never allow a saved credential to cross a login or workspace change.
       try {
         const binding = await sessionBinding(scope, token);
         if (operation.current !== op || !eligible(scope,token)) return;
@@ -225,7 +250,10 @@ export function useQuickSwitch(options) {
       socket.current = null;
       pairedVersion.current = 0;
       if (!paired && eligible(scope,token)) failed();
-      else { clearResume(); setStatus("Disconnected. Open the companion to pair again."); }
+      else {
+        clearResume();
+        setStatus(handshake.v===3 && paired ? "Device remembered. Reconnect when Quick Switch is running." : "Disconnected. Open the companion to pair again.");
+      }
     };
     ws.onerror = () => { if (socket.current === ws) ws.close(); };
     ws.onmessage = async ({data}) => {
@@ -247,12 +275,16 @@ export function useQuickSwitch(options) {
         paired = true;
         pairedVersion.current = handshake.v;
         clearTimeout(deadline);
+        clearTimeout(retry.current); retry.current=null;
         if (handshake.v === 2) saveResume(binding,handshake.next);
         if (handshake.v===3 && handshake.type==="enroll") {
           try {
             await saveDevice(deviceAuth.scope,derived);
             if(!current()) return;
+            rememberIntent.current=true;
             setRemembered(true);
+            // Best effort only; managed browser policy may disallow persistence.
+            try { globalThis.navigator?.storage?.persist?.()?.catch(()=>{}); } catch (_) {}
           } catch (_) {
             if(current()) {
               try { ws.send('{"v":3,"type":"forget-device"}'); } catch (_) {}
@@ -316,6 +348,7 @@ export default function QuickSwitchSetup({connection, openRequest = 0}) {
   }, [openRequest]);
   const connected = connection.status === "Connected";
   const connecting = connection.status === "Connecting…";
+  const waiting = connection.status === "Remembered device. Waiting for Quick Switch…";
   useEffect(() => () => downloadRequest.current?.abort(), []);
   function closeSetup() {
     downloadRequest.current?.abort();
@@ -362,6 +395,8 @@ export default function QuickSwitchSetup({connection, openRequest = 0}) {
             {downloadError && <div className="cb-hint" role="status" style={{margin:0}}>{downloadError}</div>}
           </>}
           <div><strong>Connection:</strong> {connection.status}</div>
+          {connection.remembered && <div className="cb-hint" style={{margin:0}}>This device is remembered for 90 days. Sign in to the same account and keep Quick Switch running to reconnect.</div>}
+          {waiting && <div className="cb-hint" style={{margin:0}}>Open ClockBook Quick Switch from the Windows Start menu if it has not started automatically. If remembered trust is still valid, it will reconnect automatically.</div>}
           {!connected && !connecting && <>
           <div className="cb-hint">In the Windows system tray, open ClockBook Quick Switch and choose Pair browser. Paste the one-time code below. Allow local network access if your browser asks.</div>
           <label htmlFor="cb-quick-switch-pair">One-time pairing code</label>
@@ -373,7 +408,7 @@ export default function QuickSwitchSetup({connection, openRequest = 0}) {
           <button className="cb-btn cb-btn-primary" disabled={!PAIR_CODE.test(code.trim())} onClick={()=>{connection.connect(code,remember);setCode("");setRemember(false);}}>Connect companion</button>
           {connection.remembered && <button className="cb-btn" onClick={connection.reconnectRemembered}>Reconnect remembered device</button>}
           </>}
-          {(connected || connecting) && <button className="cb-btn" onClick={()=>connection.disconnect()}>{connecting ? "Cancel connection" : "Disconnect"}</button>}
+          {(connected || connecting || waiting) && <button className="cb-btn" onClick={()=>connection.disconnect()}>{connecting || waiting ? "Cancel connection" : "Disconnect"}</button>}
           {connection.remembered && !connecting && <button className="cb-btn" onClick={connection.forgetRemembered}>Forget this device</button>}
           <div className="cb-hint">Close setup before using Quick Switch. Default shortcut: Ctrl + Alt + Space. Change it in the companion's tray menu.</div>
         </div>
