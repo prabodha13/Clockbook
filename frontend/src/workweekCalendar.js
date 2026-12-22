@@ -130,6 +130,52 @@ export function meetingConflict(events,start,minutes){
 }
 export const MEETING_CONFLICT_MESSAGE='This planned time overlaps Google Calendar busy time. Continue anyway?';
 
+// A submitted, linked meeting releases only its unused trailing reservation.
+// Never change Google Calendar, other attendees' schedules, or recorded time.
+export function releaseCompletedMeetingTime(days,tasks,ownerId,today,zone){
+  const events=days?.[today];
+  if(!ownerId||!Array.isArray(events)||!events.length)return days||{};
+  let formatter;
+  try{formatter=new Intl.DateTimeFormat('en-GB',{timeZone:zone||'UTC',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});}
+  catch{return days;}
+  const local=value=>{
+    if(typeof value!=='string')return null;
+    const ms=Date.parse(/Z$|[+-]\d{2}:?\d{2}$/.test(value)?value:value+'Z');
+    if(!Number.isFinite(ms))return null;
+    const p=Object.fromEntries(formatter.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));
+    return {ms,day:p.year+'-'+p.month+'-'+p.day,minute:Number(p.hour)*60+Number(p.minute)+Number(p.second)/60+(ms%1000)/60000};
+  };
+  const linked=new Map(),counts=new Map();
+  for(const rows of Object.values(days))for(const event of rows||[])counts.set(event.id,(counts.get(event.id)||0)+1);
+  for(const task of tasks||[]){
+    if(task.owner_id!==ownerId||!task.source_calendar_event_id)continue;
+    const id=task.source_calendar_event_id;
+    linked.set(id,[...(linked.get(id)||[]),task]);
+  }
+  let changed=false;
+  const result=events.map(event=>{
+    // All-day, multi-day, midnight-boundary and ambiguous mappings stay busy.
+    if(event.all_day||counts.get(event.id)!==1||event.start_minute<=0||event.end_minute>=1440)return event;
+    const matches=linked.get(event.id)||[];
+    if(matches.length!==1)return event;
+    const task=matches[0];
+    if(task.status!=='submitted'||!task.segments?.length)return event;
+    const submitted=local(task.submitted_at);
+    if(!submitted||submitted.day!==today)return event;
+    const ranges=task.segments.map(seg=>[local(seg.start),local(seg.end)]);
+    if(ranges.some(([a,b])=>!a||!b||a.day!==today||b.day!==today||b.ms<=a.ms||b.ms>submitted.ms||b.minute<=a.minute))return event;
+    // An old task for a rescheduled event, or a meeting that never actually
+    // overlapped the booking, does not establish that this reservation ended.
+    if(!ranges.some(([a,b])=>a.minute<event.end_minute&&b.minute>event.start_minute))return event;
+    const finish=Math.ceil(Math.max(...ranges.map(([,b])=>b.minute)));
+    if(finish<=event.start_minute||finish>=event.end_minute)return event;
+    changed=true;
+    return {...event,end_minute:finish,scheduled_end_minute:event.end_minute,released_minutes:event.end_minute-finish};
+  });
+  return changed?{...days,[today]:result}:days;
+}
+
+
 
 // Actual first-start display comes from the immutable timer segment data,
 // never the planned slot. Legacy offset-free segment timestamps mean UTC.

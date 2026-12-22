@@ -6,7 +6,7 @@ import {userLocalClock} from './DashboardEnhancements.jsx';
 import {groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, readQueueExpansion, saveQueueExpansion} from './dashboardTodoGroups.js';
 import {shiftDay, mondayOf, weekDays, partitionWork, relativeWeekLabel, planningDestinations, missedPlanDate, outstandingPlannedWork, deadlineStatus, earliestDeadline, groupScheduledByDeadline, isActivePlannedTask, isRecordedCalendarTask, calendarColumnsWithRecordedWork} from './workweekDates.js';
 import './workweek.css';
-import {taskColour,localMinuteOfDay,meetingConflict,MEETING_CONFLICT_MESSAGE} from './workweekCalendar.js';
+import {taskColour,localMinuteOfDay,meetingConflict,MEETING_CONFLICT_MESSAGE,releaseCompletedMeetingTime} from './workweekCalendar.js';
 import {useWorkweekSnapshot} from './useWorkweekSnapshot.js';
 import WorkweekCalendar from './WorkweekCalendar.jsx';
 import './workweekCalendar.css';
@@ -114,13 +114,14 @@ export default function Workweek({tasks,members,currentUser,now,isAdmin,onRefres
   const weekLoading=!groupingReady||(showCalendar&&summary.loading&&!summary.data);
   const ownCalendar=member.id===currentUser.id;
   const calendarSnapshot=useWorkweekSnapshot({key:calendarKey,enabled:showWeek&&ownCalendar&&!!member.google_calendar_connected,load:()=>api.getWorkweekCalendar(week),interval:120000});
-  const calendarEvents=calendarSnapshot.data?.days||{};
+  const calendarEvents=useMemo(()=>ownCalendar?releaseCompletedMeetingTime(calendarSnapshot.data?.days||{},tasks,member.id,today,member.timezone_name):{},
+    [calendarSnapshot.data,tasks,ownCalendar,member.id,today,member.timezone_name]);
   const calendarStatus=!ownCalendar?'own-only':!member.google_calendar_connected||calendarSnapshot.data?.connected===false?'disconnected':calendarSnapshot.error?'error':calendarSnapshot.loading&&!calendarSnapshot.data?'loading':'ready';
-  // Strip event titles and IDs. The preview reuses the successful Google
+  // Strip event titles and IDs after releasing completed meeting tails. The preview reuses the successful Google
   // snapshot and never makes another Google request when tasks change.
   const capacityBusy=useMemo(()=>Object.fromEntries(days.map(day=>[day,
     (calendarEvents[day]||[]).map(event=>[event.start_minute,event.end_minute])
-      .sort((a,b)=>a[0]-b[0]||a[1]-b[1])])),[calendarSnapshot.data,week]);
+      .sort((a,b)=>a[0]-b[0]||a[1]-b[1])])),[calendarEvents,week]);
   const verifiedCalendar=calendarStatus==='ready'&&!!calendarSnapshot.data?.connected;
   const canPreview=ownCalendar&&(verifiedCalendar||calendarStatus==='disconnected'||calendarStatus==='error');
   const previewBusy=verifiedCalendar?capacityBusy:Object.fromEntries(days.map(day=>[day,[]]));

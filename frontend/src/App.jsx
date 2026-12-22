@@ -9457,7 +9457,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
       <div className="cb-card-list">
         {staffDirectoryMembers.map((m) => {
           const protectedSuperAdmin = currentUser?.role === "admin" && m.role === "super_admin";
-          const podAssignmentOnly = protectedSuperAdmin || (currentUser?.role === "admin" && !!currentUser.pod_id && m.pod_id !== currentUser.pod_id && m.id !== currentUser.id);
+          const podAssignmentOnly = m.profile_limited || protectedSuperAdmin || (currentUser?.role === "admin" && !!currentUser.pod_id && m.pod_id !== currentUser.pod_id && m.id !== currentUser.id);
           // Cross-pod assignment visibility does not confer permission to edit staff settings.
           return <div className="cb-row" key={m.id}>
             <div className="cb-row-main" style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -9475,7 +9475,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
               </div>
             </div>
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              {isAdmin && (
+              {isAdmin && !m.profile_limited && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5, color: "var(--muted)", whiteSpace: "nowrap" }}>
                   <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     Capacity
@@ -9512,7 +9512,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                   </label>
                 </div>
               )}
-              {isAdmin && (
+              {isAdmin && !m.profile_limited && (
                 <select
                   className="cb-select"
                   style={{ width: 118, minWidth: 118, padding: "6px 24px 6px 10px", fontSize: 12.5 }}
@@ -9526,7 +9526,7 @@ function StaffView({ members, currentUser, isAdmin, isDemoAdminMode = false, onA
                   <option value="remote">Remote</option>
                 </select>
               )}
-              {isAdmin && (
+              {isAdmin && !m.profile_limited && (
                 <div style={{ width: 180, minWidth: 180 }}>
                   {podAssignmentOnly ? (
                     <input className="cb-input" type="text" disabled readOnly
@@ -13455,6 +13455,9 @@ export default function App() {
   } : null;
   const isAdmin = effectiveCurrentUser ? isAdminRole(effectiveCurrentUser.role) : false;
   const effectiveIsSuperAdmin = effectiveCurrentUser?.role === "super_admin";
+  const collaborationMembers = realIsSuperAdmin && !effectiveIsSuperAdmin
+    ? members.filter(m => m.role !== "super_admin" || m.id === currentUser.id).map(m => m.id === currentUser.id ? effectiveCurrentUser : m)
+    : members;
   const staffUtilisationHistory = useStaffUtilisationHistory(currentUser?.id, activeWorkspaceId, authState === "ready" && isAdmin && hasAdditionalPermission(effectiveCurrentUser, ACCESS_PERMISSION.MANAGE_UTILISATION), view === "staff", realIsSuperAdmin && effectiveRole === "admin", effectiveCurrentUser?.pod_id);
   const allowedReportModes = reportModesForMember(effectiveCurrentUser);
   const canViewReports = allowedReportModes.length > 0;
@@ -14568,7 +14571,10 @@ export default function App() {
       const current = members.find((m) => m.id === memberId);
       const updated = await api.updateMemberPod(memberId, podId, current?.version || 1);
       setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-      if (updated.id === currentUser.id) setCurrentUser(updated);
+      if (updated.id === currentUser.id) {
+        setCurrentUser(updated);
+        if (current?.pod_id !== updated.pod_id) await loadAll();
+      }
     } catch (err) {
       showToast(err.message, true);
     }
@@ -15629,7 +15635,7 @@ export default function App() {
                     raisedAt: Date.now(),
                   });
                 }}
-                members={members}
+                members={collaborationMembers}
                 currentUser={effectiveCurrentUser}
               />
             )}
@@ -15732,7 +15738,7 @@ export default function App() {
 
       {showQuickMeeting && (
         <QuickMeetingModal
-          members={members} currentUser={currentUser} clients={clients}
+          members={collaborationMembers} currentUser={currentUser} clients={clients}
           calendarConnected={!!currentUser.google_calendar_connected}
           onClose={() => setShowQuickMeeting(false)} onCreate={createQuickMeeting}
           onReconnectCalendar={connectGoogleCalendar}
@@ -15740,7 +15746,7 @@ export default function App() {
       )}
       {showAdHocMeeting && (
         <AdHocMeetingModal
-          members={members} currentUser={effectiveCurrentUser}
+          members={collaborationMembers} currentUser={effectiveCurrentUser}
           onClose={() => setShowAdHocMeeting(false)} onStart={startAdHocMeeting}
         />
       )}
@@ -15753,7 +15759,7 @@ export default function App() {
       )}
       {showManualHelp && (
         <ManualHelpModal
-          members={members} currentUser={effectiveCurrentUser}
+          members={collaborationMembers} currentUser={effectiveCurrentUser}
           onClose={() => setShowManualHelp(false)} onConfirm={logManualHelp}
         />
       )}
@@ -15877,7 +15883,7 @@ export default function App() {
         <SleepAlertModal
           alert={sleepAlert}
           recoveryPending={!!idleNoTrackAlert || showForgottenRecovery || forgotToTrackGapMsRef.current != null}
-          members={members}
+          members={collaborationMembers}
           currentUser={currentUser}
           onDismiss={clearAwayAlert}
           onResume={async () => {
@@ -15895,7 +15901,7 @@ export default function App() {
       {idleNoTrackAlert && !sleepAlert && noTrackSnoozeUntil <= Date.now() && !isScreenLockedRef.current && (
         <IdleNoTrackModal
           alert={idleNoTrackAlert}
-          members={members}
+          members={collaborationMembers}
           currentUser={currentUser}
           onSnooze={(snoozeMs) => {
             // Original ClockBook behaviour: snooze abandons the pending recovery
