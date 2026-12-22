@@ -52,7 +52,7 @@ function harness(navigation, initial=identity) {
     setTimeout(fn,ms){timers.set(++ti,{fn,ms});return ti},clearTimeout:id=>timers.delete(id)};
   vm.runInNewContext(source,ctx);
   function render(next=options){options=next;si=ri=ei=0;const result=ctx.module.exports.useQuickSwitch(options);const pending=queue;queue=[];pending.forEach(f=>f());return result}
-  return {render,sockets,emit:(k,v={})=>listeners.get(k)?.(v),runRetry(){const t=[...timers].find(([,v])=>v.ms<12000);assert(t);timers.delete(t[0]);t[1].fn()}};
+  return {render,sockets,emit:(k,v={})=>listeners.get(k)?.(v),runRetry(){const t=[...timers].find(([,v])=>v.ms!==12000);assert(t);timers.delete(t[0]);t[1].fn()}};
 }
 const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeout(r,5));assert(fn())};
 (async()=>{
@@ -98,14 +98,38 @@ const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeo
   assert(await deviceModule.readDevice(deviceScope));
   const differentAccount=harness('navigate',{...withDevice,rememberScope:'different-account',scope:'different-account'});
   differentAccount.render();await new Promise(r=>setTimeout(r,30));assert.equal(differentAccount.sockets.length,0);
-  const tomorrow=harness('navigate',{...withDevice,token:'fresh-session-token',scope:'new-tab-scope'});tomorrow.render();await wait(()=>tomorrow.sockets.length===1);
-  const t=tomorrow.sockets[0];t.open();assert.equal(t.sent[0].type,'remember');
+  // Browser restoration may retain an obsolete same-tab resume credential.
+  // The durable device must take precedence, even with a different login.
+  storage.set(key,JSON.stringify(saved));
+  const tomorrow=harness('reload',{...withDevice,token:'fresh-session-token',scope:'new-tab-scope'});tomorrow.render();await wait(()=>tomorrow.sockets.length===1);
+  assert(!storage.has(key));
+  // Windows companion may not be ready until well after the original retry limit.
+  for(let i=0;i<7;i++){tomorrow.sockets.at(-1).close();tomorrow.runRetry();}
+  assert.match(tomorrow.render().status,/Waiting for Quick Switch/);
+  assert(tomorrow.render().remembered);
+  const t=tomorrow.sockets.at(-1);t.open();assert.equal(t.sent[0].type,'remember');
   const c2=t.sent[0].client, s2='c'.repeat(64);
   await t.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s2,proof:proof(derived,'remember','server',c2,s2)})});
   assert.equal(t.sent[1].proof,proof(derived,'remember','client',c2,s2));await t.ack(3);
   assert.equal(tomorrow.render().status,'Connected');
+  tomorrow.emit('offline');assert.equal(t.readyState,3);
+  const beforeOnline=tomorrow.sockets.length;
+  tomorrow.emit('online');await wait(()=>tomorrow.sockets.length===beforeOnline+1);
+  const online=tomorrow.sockets.at(-1);online.open();
+  const c3=online.sent[0].client,s3='d'.repeat(64);
+  await online.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s3,proof:proof(derived,'remember','server',c3,s3)})});await online.ack(3);
+  assert.equal(tomorrow.render().status,'Connected');
+  // A suspended desktop drops the socket; returning to the signed-in tab
+  // uses the durable key rather than prompting for pairing.
+  online.close();tomorrow.emit('focus');await wait(()=>tomorrow.sockets.length===beforeOnline+2);
+  tomorrow.render().disconnect();tomorrow.emit('offline');tomorrow.emit('online');tomorrow.emit('focus');
+  await new Promise(r=>setTimeout(r,20));assert.equal(tomorrow.sockets.length,beforeOnline+2);
+  await tomorrow.render().reconnectRemembered();
+  const manual=tomorrow.sockets.at(-1);manual.open();
+  const c4=manual.sent[0].client,s4='e'.repeat(64);
+  await manual.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s4,proof:proof(derived,'remember','server',c4,s4)})});await manual.ack(3);
   await tomorrow.render().forgetRemembered();
-  assert.equal(t.sent.at(-1).type,'forget-device');
+  assert.equal(manual.sent.at(-1).type,'forget-device');
   assert.equal(await deviceModule.readDevice(deviceScope),null);
   const fake=await deviceModule.pairingSecret(code);
   await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll',c,{v:3,type:'challenge',server,proof:'0'.repeat(64)}));
@@ -115,6 +139,6 @@ const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeo
   records.get('remembered').expires=Date.now()-1;
   assert.equal(await deviceModule.readDevice(deviceScope),null);
   await deviceModule.forgetDevice(deviceScope);
-  console.log('PASS: remembered opt-in, mutual proof, nonextractable key, fresh login, account isolation, forget, replay/reflection rejection and expiry');
+  console.log('PASS: remembered opt-in, mutual proof, nonextractable key, fresh login, restored browser, slow Windows startup, network recovery, manual disconnect, account isolation, forget, replay/reflection rejection and expiry');
 })().catch(error=>{console.error(error);process.exitCode=1});
 
