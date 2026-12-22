@@ -5896,7 +5896,7 @@ def workweek_summary(owner_id: str, week_start: date, current_member: models.Mem
     return {"owner_id": member.id, "week_start": week_start.isoformat(), "days": result}
 
 
-def _planner_busy_events_by_day(items, member, week_start):
+def _planner_busy_events_by_day(items, member, week_start, schedule_config=None):
     """Calendar events are display-only local wall-clock blocks, not tasks."""
     zone = _member_zone(member)
     email = (member.email or "").strip().lower()
@@ -5939,7 +5939,20 @@ def _planner_busy_events_by_day(items, member, week_start):
                 if end <= start:  # Fall-back clock repetition: show conservative busy bounds.
                     start, end = min(start, end), min(1440, max(start, end) + 60)
                 if start < end:
-                    rows.append({"id": identifier, "title": title, "start_minute": start, "end_minute": end, "all_day": False})
+                    row = {"id": identifier, "title": title, "start_minute": start, "end_minute": end, "all_day": False}
+                    # Only identifiable, single-day video meetings can expire. Ordinary
+                    # appointments, leave, focus time, all-day and overnight events stay busy.
+                    video = bool(item.get("hangoutLink")) or any(
+                        isinstance(ep, dict) and ep.get("entryPointType") == "video" and bool(ep.get("uri"))
+                        for ep in (item.get("conferenceData") or {}).get("entryPoints", [])
+                    )
+                    # A scheduled break is not a meeting reservation even if it has a video link.
+                    if (video and item.get("eventType", "default") == "default"
+                            and a == begin and b == finish and start > 0 and end < 1440
+                            and schedule_config is not None
+                            and not work_schedules.is_break_event(schedule_config, member.id, begin, finish, zone)):
+                        row["meeting_ends_at"] = finish.isoformat() + "Z"
+                    rows.append(row)
         except (TypeError, ValueError, OverflowError, AttributeError):
             continue
     for rows in result.values():
@@ -5974,7 +5987,8 @@ def workweek_calendar(week_start: date, current_member: models.Member = Depends(
             items.extend(page.get("items") or [])
             next_page = page.get("nextPageToken")
             if not next_page:
-                return {"connected": True, "days": _planner_busy_events_by_day(items, current_member, week_start)}
+                _, schedule_config = _work_schedule_config(db, current_member) if db is not None else (None, None)
+                return {"connected": True, "days": _planner_busy_events_by_day(items, current_member, week_start, schedule_config)}
             if next_page in seen:
                 break
             seen.add(next_page)
