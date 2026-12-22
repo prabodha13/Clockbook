@@ -139,7 +139,7 @@ assert.match(css,/\.ww-loading-time-block\{position:absolute/);
 console.log('PASS: My week has real grid-shaped shimmer even for empty work; initial loads do not replace successful snapshots on refresh');
 assert.match(calendar,/height=Math.max\(19,px\(finish-at\)-2\),compact=height<34/);
 assert.match(calendar,/ww-time-calendar-event-compact/);
-assert.match(calendar,/title=\{title\+' · '\+time\+' \(Google Calendar\)'\}/);
+assert.match(calendar,/title=\{title\+' · '\+time\+' \(Google Calendar\)'\+release\}/);
 assert.match(calendar,/!compact&&<small>\{time\}<\/small>/);
 assert.match(css,/\.ww-time-calendar-event-compact\{display:flex;align-items:center;padding:0 4px\}/);
 console.log('PASS: short Google Calendar overlays use readable single-line labels and complete event title/time tooltips');
@@ -233,3 +233,9 @@ assert.match(weekSource,/const canDropLane=.*ids\.every\(id=>own\.some\(t=>t\.id
 assert.match(weekSource,/dragOver===AVAILABLE\?"Drop to Available work":"Available work"/);
 assert.match(weekSource,/if\(day===AVAILABLE\)setFocusedTaskId/);
 console.log('PASS: explicit queued-only return action, shared drop guard, and collapsed sidebar return feedback');
+
+assert.match(calendar,/ww-time-calendar-released/);
+assert.match(calendar,/busyRows\(day\)\.filter\(t=>!t\.calendarEvent\.reservation_released\)/);
+assert.match(weekSource,/filter\(event=>!event\.reservation_released\)/);
+assert.match(css,/\.ww-time-calendar-event\.ww-time-calendar-released\{[^}]*pointer-events:none/);
+console.log('PASS: released reservations remain visible without blocking layout, drops or capacity');
