@@ -126,7 +126,7 @@ export function recordedLabel(seconds){
 export function meetingConflict(events,start,minutes){
   if(!Number.isInteger(start)||start<0||start>=1440)return false;
   const end=Math.min(1440,start+(Number.isInteger(minutes)&&minutes>0?minutes:30));
-  return (events||[]).some(e=>Number.isInteger(e.start_minute)&&Number.isInteger(e.end_minute)&&e.start_minute<end&&e.end_minute>start);
+  return (events||[]).some(e=>!e.reservation_released&&Number.isInteger(e.start_minute)&&Number.isInteger(e.end_minute)&&e.start_minute<end&&e.end_minute>start);
 }
 export const MEETING_CONFLICT_MESSAGE='This planned time overlaps Google Calendar busy time. Continue anyway?';
 
@@ -175,6 +175,46 @@ export function releaseCompletedMeetingTime(days,tasks,ownerId,today,zone){
   return changed?{...days,[today]:result}:days;
 }
 
+
+
+// Scheduled expiry is advisory and applies to today's own verified calendar only.
+// Never label an employee as absent: an untracked meeting may have been attended.
+// A running or paused linked timer (including Quick Meeting) keeps the reservation.
+export function releaseExpiredMeetingTime(days,tasks,ownerId,today,nowMs){
+  const events=days?.[today];
+  if(!ownerId||!Array.isArray(events)||!events.length||!Number.isFinite(nowMs))return days||{};
+  const matches=new Map(),counts=new Map();
+  for(const rows of Object.values(days))for(const event of rows||[])counts.set(event.id,(counts.get(event.id)||0)+1);
+  for(const task of tasks||[]){
+    if(task.owner_id!==ownerId||!task.source_calendar_event_id)continue;
+    const id=task.source_calendar_event_id;
+    matches.set(id,[...(matches.get(id)||[]),task]);
+  }
+  const utcMs=value=>typeof value==='string'&&value
+    ?Date.parse(/Z$|[+-]\d{2}:?\d{2}$/.test(value)?value:value+'Z'):NaN;
+  let changed=false;
+  const result=events.map(event=>{
+    const end=utcMs(event.meeting_ends_at);
+    if(!Number.isFinite(end)||end>nowMs||event.all_day||counts.get(event.id)!==1||event.start_minute<=0||event.end_minute>=1440)return event;
+    const linked=matches.get(event.id)||[];
+    if(linked.length>1)return event;
+    if(linked.some(t=>{
+      if(t.status==='todo')return !Array.isArray(t.segments)||t.segments.length!==0;
+      if(t.status!=='submitted'||!Array.isArray(t.segments)||!t.segments.length)return true;
+      const submitted=utcMs(t.submitted_at);
+      return !Number.isFinite(submitted)||submitted>nowMs||t.segments.some(seg=>{
+        const a=utcMs(seg?.start),b=utcMs(seg?.end);
+        return !Number.isFinite(a)||!Number.isFinite(b)||b<=a||b>submitted;
+      });
+    }))return event;
+    changed=true;
+    // Restore the full booked visual range if the previous early-release pass shortened it.
+    // Exclude this marker from capacity and conflicts, retaining all actual tracked time.
+    return {...event,end_minute:event.scheduled_end_minute||event.end_minute,
+      reservation_released:true,release_reason:'meeting_ended'};
+  });
+  return changed?{...days,[today]:result}:days;
+}
 
 
 // Actual first-start display comes from the immutable timer segment data,

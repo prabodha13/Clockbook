@@ -288,3 +288,8 @@
   .ww-time-recorded-main strong{font-size:14px}
   .ww-capacity-value{font-size:10px}
 }
+
+/* Expired meeting reservations are visual history, not overlap columns or drop blockers. */
+.ww-time-calendar-event.ww-time-calendar-released{background:#eff2efb3;color:#5b6c63;border:1px dashed #acb9af;pointer-events:none;z-index:0;padding:3px 5px}
+.ww-time-calendar-released strong span{flex:1}
+.ww-time-calendar-released strong small{margin:0;font-weight:500;flex:none;color:#5b6c63}
