@@ -67,6 +67,18 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(overlap["untracked_busy_minutes"],40)
         self.assertEqual(overlap["available_minutes"],420)
 
+    def test_expired_reservation_retains_other_recorded_time(self):
+        # Meeting ended untracked, but an independent ad hoc timer was recorded
+        # during 20 minutes. Another appointment also overlaps the old booking.
+        base=dict(recorded_seconds=20*60,recorded_ranges=[(600,620)])
+        booked=cap.day_capacity(cap.OFFICE,[(600,660),(640,680)],680,0,**base)
+        released=cap.day_capacity(cap.OFFICE,[(640,680)],680,0,**base)
+        self.assertEqual(released["recorded_minutes"],20)
+        self.assertEqual(released["untracked_busy_minutes"],40)
+        self.assertEqual(released["available_minutes"],420)
+        self.assertEqual(released["available_minutes"]-booked["available_minutes"],20)
+        self.assertEqual(cap.day_capacity(cap.OFFICE,[],680,0)["available_minutes"],480)
+
     def test_cancelled_meeting_releases_capacity(self):
         self.assertEqual(cap.day_capacity(cap.OFFICE,[],0,60)['available_minutes']-
                          cap.day_capacity(cap.OFFICE,[(840,900)],0,60)['available_minutes'],60)
@@ -87,7 +99,7 @@ class EndpointTests(unittest.TestCase):
         for fn in nodes:
             fn.decorator_list=[]
             for arg in fn.args.args: arg.annotation=None
-            fn.args.defaults=[]
+            if fn.name != "_planner_busy_events_by_day": fn.args.defaults=[]
         self.db=MagicMock()
         self.member=NS(tenant_id='tenant',id='self',google_refresh_token='connected',weekly_capacity_hours=40,role='member',pod_id=None,timezone_name='UTC',email='self@example.org')
         self.leave=Mock(return_value=({}, {}, 'ready'))
@@ -144,6 +156,28 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(cancelled[key],[])
         self.payload['busy'][key]=[]
         self.assertEqual(self.get(self.payload,self.member,self.db)['days'][key]['available_minutes'],480)
+    def test_only_identifiable_video_meetings_receive_expiry_metadata(self):
+        event=dict(id="meeting", start={"dateTime":"2026-12-22T10:00:00Z"},
+                   end={"dateTime":"2026-12-22T11:00:00Z"}, hangoutLink="https://meet.google.com/example")
+        conference=dict(event,id="conference",hangoutLink=None,conferenceData={"entryPoints":[{"entryPointType":"video","uri":"https://meet.google.com/example"}]})
+        ordinary=dict(event,id="ordinary",hangoutLink=None)
+        focus=dict(event,id="focus",eventType="focusTime")
+        overnight=dict(event,id="overnight",end={"dateTime":"2026-12-23T01:00:00Z"})
+        lunch=dict(event,id="lunch",start={"dateTime":"2026-12-22T12:15:00Z"},end={"dateTime":"2026-12-22T13:15:00Z"})
+        # A real assigned schedule: the calendar mapper honours the configured break,
+        # not the title or a hard-coded time.
+        ws.mutate_catalogue(self.config,"schedule",{"name":"Office","from":WEEK.isoformat(),
+            "timezone":"UTC","days":[{"start":540,"end":1080,"breaks":[[735,795]]}]*5+[None,None]},WEEK)
+        schedule_id=next(iter(self.config["schedules"]))
+        ws.assign(self.config,self.member,{"from":WEEK.isoformat(),"schedule_id":schedule_id},WEEK)
+        data=self.env["_planner_busy_events_by_day"]([event,conference,ordinary,focus,overnight,lunch],self.member,WEEK,self.config)
+        by_id={row["id"]:row for row in data["2026-12-22"]}
+        for ident in ("meeting","conference"):
+            self.assertEqual(by_id[ident]["meeting_ends_at"],"2026-12-22T11:00:00Z")
+        for ident in ("ordinary","focus","overnight","lunch"):
+            self.assertNotIn("meeting_ends_at",by_id[ident])
+        self.assertNotIn("meeting_ends_at",data["2026-12-23"][0])
+
     def test_unknown_leave_no_invented_capacity(self):
         key='2026-12-22'
         self.leave.return_value=({key:14400},{key:[None]},'ready')
