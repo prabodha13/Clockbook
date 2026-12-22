@@ -2071,12 +2071,17 @@ def get_calendar_events(start: str = None, end: str = None, current_member: mode
     return {"connected": True, "events": events}
 
 
+def _visible_collaboration_member(actor, member):
+    return bool(member and member.tenant_id == actor.tenant_id and (
+        member.id == actor.id or actor.role == "super_admin" or member.role != "super_admin"))
+
+
 def _calendar_attendee_emails(payload, current_member, db):
     attendee_emails = []
     seen_emails = set()
     for member_id in getattr(payload, "attendee_member_ids", []) or []:
         member = db.get(models.Member, member_id)
-        if not member or member.tenant_id != current_member.tenant_id:
+        if not _visible_collaboration_member(current_member, member):
             raise HTTPException(404, "One of the selected Clockbook users was not found")
         if current_member.role == "admin" and current_member.pod_id and member.pod_id != current_member.pod_id:
             raise HTTPException(403, "One of the selected Clockbook users is outside your permitted scope")
@@ -2277,7 +2282,7 @@ def quick_meeting_availability(payload: dict, current_member: models.Member = De
         member = db.query(models.Member).filter(
             models.Member.id == member_id, models.Member.tenant_id == current_member.tenant_id
         ).first()
-        if not member:
+        if not _visible_collaboration_member(current_member, member):
             raise HTTPException(403, "One or more invitees are not available")
         if current_member.role == "admin" and current_member.pod_id and member.pod_id != current_member.pod_id:
             raise HTTPException(403, "One or more invitees are not available")
@@ -2369,8 +2374,10 @@ def create_quick_meeting(payload: schemas.QuickMeetingCreate, current_member: mo
     seen_emails = set()
     for member_id in payload.attendee_member_ids:
         member = db.get(models.Member, member_id)
-        if not member:
+        if not _visible_collaboration_member(current_member, member):
             raise HTTPException(404, "One of the selected Clockbook users was not found")
+        if current_member.role == "admin" and current_member.pod_id and member.pod_id != current_member.pod_id:
+            raise HTTPException(403, "One of the selected Clockbook users is outside your permitted scope")
         if member.id == current_member.id:
             continue
         email = (member.email or "").strip().lower()
@@ -2915,9 +2922,26 @@ def revoke_tenant_invitation(invitation_id: str, current_member: models.Member =
 # Members
 # ---------------------------------------------------------------
 
-@app.get("/api/members", response_model=list[schemas.MemberOut])
+def _member_directory_profile(actor, member):
+    if member.id == actor.id or _member_in_admin_scope(actor, member):
+        return schemas.MemberOut.model_validate(member)
+    return schemas.MemberDirectoryOut(
+        id=member.id, name=member.name, color_idx=member.color_idx,
+        role=member.role, email=member.email,
+        pod_id=member.pod_id if actor.role == "admin" else None,
+        version=member.version if actor.role == "admin" and _has_permission(actor, PERMISSION_ASSIGN_PODS_ACROSS_PODS) else None,
+    )
+
+
+@app.get("/api/members", response_model=list[schemas.MemberOut | schemas.MemberDirectoryOut])
 def list_members(current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    return db.query(models.Member).filter(models.Member.tenant_id == current_member.tenant_id).all()
+    query = db.query(models.Member).filter(models.Member.tenant_id == current_member.tenant_id)
+    if current_member.role != "super_admin":
+        query = query.filter(or_(models.Member.role != "super_admin", models.Member.id == current_member.id))
+    # Staff can still choose ordinary colleagues for Help and meetings.
+    # A pod-scoped admin gets no out-of-pod personal settings, even if
+    # allowed to reassign pods. Don't return sensitive fields as defaults.
+    return [_member_directory_profile(current_member, member) for member in query.all()]
 
 
 @app.post("/api/members", response_model=schemas.MemberOut, status_code=201)
@@ -3430,7 +3454,7 @@ def start_ad_hoc_meeting(payload: schemas.AdHocMeetingCreate, current_member: mo
     colleague = None
     if payload.colleague_id:
         colleague = db.get(models.Member, payload.colleague_id)
-        if not colleague:
+        if not _visible_collaboration_member(current_member, colleague):
             raise HTTPException(404, "Colleague not found")
         if colleague.id == current_member.id:
             raise HTTPException(400, "Select another colleague")
@@ -3470,7 +3494,7 @@ def finish_ad_hoc_meeting(task_id: str, payload: schemas.AdHocMeetingFinish, cur
     colleague = None
     if payload.colleague_id:
         colleague = db.get(models.Member, payload.colleague_id)
-        if not colleague:
+        if not _visible_collaboration_member(current_member, colleague):
             raise HTTPException(404, "Colleague not found")
         if colleague.id == current_member.id:
             raise HTTPException(400, "Select another colleague")
@@ -3535,7 +3559,7 @@ def create_help_event(payload: schemas.HelpEventCreate, current_member: models.M
     if not context:
         raise HTTPException(400, "Help context is required")
     colleague = db.get(models.Member, payload.colleague_id)
-    if not colleague:
+    if not _visible_collaboration_member(current_member, colleague):
         raise HTTPException(404, "Colleague not found")
 
     linked_inactivity = None
@@ -5082,7 +5106,17 @@ def list_bank_accounts(current_member: models.Member = Depends(get_current_membe
 
 @app.post("/api/bank-accounts", response_model=schemas.BankAccountOut, status_code=201)
 def create_bank_account(payload: schemas.BankAccountCreate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
-    account = models.BankAccount(client_id=payload.client_id, name=payload.name.strip())
+    client = db.query(models.Client).filter(
+        models.Client.id == payload.client_id,
+        models.Client.tenant_id == current_member.tenant_id,
+        models.Client.id != _unassigned_client_id(current_member.tenant_id),
+    ).first()
+    if not client:
+        raise HTTPException(404, "Client not found")
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(400, "Enter a bank account name")
+    account = models.BankAccount(tenant_id=current_member.tenant_id, client_id=client.id, name=name)
     db.add(account)
     db.commit()
     db.refresh(account)
@@ -5179,7 +5213,7 @@ def delete_pod(pod_id: str, current_member: models.Member = Depends(get_current_
     return None
 
 
-@app.patch("/api/members/{member_id}/pod", response_model=schemas.MemberOut)
+@app.patch("/api/members/{member_id}/pod", response_model=schemas.MemberOut | schemas.MemberDirectoryOut)
 def update_member_pod(member_id: str, payload: schemas.MemberPodUpdate, current_member: models.Member = Depends(get_current_member), db: Session = Depends(get_db)):
     if current_member.role not in ("admin", "super_admin"):
         raise HTTPException(403, "You do not have permission to change pod assignments")
@@ -5209,7 +5243,7 @@ def update_member_pod(member_id: str, payload: schemas.MemberPodUpdate, current_
     member.pod_id = payload.pod_id
     db.commit()
     db.refresh(member)
-    return member
+    return _member_directory_profile(current_member, member)
 
 
 @app.get("/api/task-types", response_model=list[schemas.TaskTypeOut])

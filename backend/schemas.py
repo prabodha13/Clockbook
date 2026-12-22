@@ -47,6 +47,18 @@ class MemberOut(BaseModel):
     staff_tour_completed: bool = False
 
 
+class MemberDirectoryOut(BaseModel):
+    """Minimal colleague selector data, not a staff-management profile."""
+    id: str
+    name: str
+    color_idx: int
+    role: Literal["member", "admin"]
+    email: Optional[str] = None  # business address used by calendar invitations
+    pod_id: Optional[str] = None  # required only for admin selection scope
+    version: Optional[int] = None
+    profile_limited: Literal[True] = True
+
+
 class BirthdayPreferences(BaseModel):
     month: Optional[int] = Field(default=None, ge=1, le=12)
     day: Optional[int] = Field(default=None, ge=1, le=31)
