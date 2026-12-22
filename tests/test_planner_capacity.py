@@ -54,6 +54,19 @@ class CalculationTests(unittest.TestCase):
         self.assertEqual(row['untracked_busy_minutes'],30)
         self.assertEqual(row['available_minutes'],300)
 
+    def test_completed_meeting_tail_releases_only_unused_booking(self):
+        # The Planner submits reconciled busy intervals; the existing server
+        # arithmetic must deduct the actual work only once.
+        base=dict(recorded_seconds=20*60, recorded_ranges=[(600,620)])
+        booked=cap.day_capacity(cap.OFFICE,[(600,660)],620,0,**base)
+        completed=cap.day_capacity(cap.OFFICE,[(600,620)],620,0,**base)
+        self.assertEqual(completed["available_minutes"]-booked["available_minutes"],40)
+        self.assertEqual(completed["available_minutes"],460)
+        self.assertEqual(completed["remaining_busy_minutes"],0)
+        overlap=cap.day_capacity(cap.OFFICE,[(600,620),(640,680)],620,0,**base)
+        self.assertEqual(overlap["untracked_busy_minutes"],40)
+        self.assertEqual(overlap["available_minutes"],420)
+
     def test_cancelled_meeting_releases_capacity(self):
         self.assertEqual(cap.day_capacity(cap.OFFICE,[],0,60)['available_minutes']-
                          cap.day_capacity(cap.OFFICE,[(840,900)],0,60)['available_minutes'],60)
