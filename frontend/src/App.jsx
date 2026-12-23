@@ -4242,7 +4242,7 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
   );
 }
 
-function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, onAddTask, onUpdateTask, onDeleteTask, onMoveTask, onDeleteTemplate, onRenameTemplate }) {
+function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, onAddTask, onUpdateTask, onDeleteTask, onMoveTask, onDeleteTemplate, onRenameTemplate, visible = true }) {
   const [isEditingHeader, setIsEditingHeader] = useState(false);
   const [editedField, setEditedField] = useState(template.field);
   const [editedName, setEditedName] = useState(template.name);
@@ -4296,52 +4296,59 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
   }
 
   return (
-    <div className="cb-tmpl-card">
-      {isEditingHeader ? (
-        <div className="cb-tmpl-head" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-          <input spellCheck={false} lang="en" className="cb-input" style={{ width: 160 }} value={editedField} onChange={(e) => setEditedField(e.target.value)} placeholder="Field" autoFocus />
-          <input spellCheck={false} lang="en" className="cb-input" style={{ width: 220 }} value={editedName} onChange={(e) => setEditedName(e.target.value)} placeholder="Template name" />
-          <select className="cb-select" style={{ width: 210 }} value={editedCategory} onChange={(e) => setEditedCategory(e.target.value)}>
-            <option value="">No main category (use task type)</option>
-            {TEMPLATE_CATEGORY_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <button className="cb-btn cb-btn-sm cb-btn-primary" disabled={renaming} onClick={saveHeader}>Save</button>
-          <button className="cb-btn cb-btn-sm cb-btn-ghost" disabled={renaming} onClick={() => setIsEditingHeader(false)}>Cancel</button>
-        </div>
+    <>
+      {isAdmin && isEditingHeader ? (
+        <tr hidden={!visible}>
+          <td colSpan={4} className="cb-template-rename-cell">
+            <div className="cb-template-rename">
+              <label className="cb-field"><span className="cb-label">Field</span><input spellCheck={false} lang="en" className="cb-input" value={editedField} onChange={(e) => setEditedField(e.target.value)} placeholder="Field" autoFocus /></label>
+              <label className="cb-field"><span className="cb-label">Template name</span><input spellCheck={false} lang="en" className="cb-input" value={editedName} onChange={(e) => setEditedName(e.target.value)} placeholder="Template name" /></label>
+              <label className="cb-field"><span className="cb-label">Main category</span><select className="cb-select" value={editedCategory} onChange={(e) => setEditedCategory(e.target.value)}>
+                <option value="">Use each task's Task Type</option>
+                {TEMPLATE_CATEGORY_OPTIONS.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select></label>
+              <div className="cb-client-actions">
+                <button className="cb-btn cb-btn-sm cb-btn-primary" disabled={renaming} onClick={saveHeader}>Save</button>
+                <button className="cb-btn cb-btn-sm cb-btn-ghost" disabled={renaming} onClick={() => setIsEditingHeader(false)}>Cancel</button>
+              </div>
+            </div>
+          </td>
+        </tr>
       ) : (
-        <button className="cb-tmpl-head cb-tmpl-head-toggle" onClick={() => setExpanded((v) => !v)}>
-          <div>
-            <div className="cb-tmpl-field" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              {template.field}
-              {isAdmin && (
-                <span
-                  role="button" tabIndex={0} title="Rename template" onClick={startEditingHeader}
-                  onKeyDown={(e) => { if (e.key === "Enter") startEditingHeader(e); }}
-                  className="cb-icon-btn" style={{ padding: 3 }}
-                >
-                  <Edit3 size={12} />
-                </span>
-              )}
+        <tr className={`cb-template-summary ${expanded ? "cb-template-summary-open" : ""}`} hidden={!visible} onClick={() => setExpanded(v => !v)}>
+          <td>
+            <button type="button" className="cb-template-name-button" aria-expanded={expanded} onClick={e => { e.stopPropagation(); setExpanded(v => !v); }}>
+              <span className="cb-template-icon"><ListTree size={16} /></span>
+              <span><strong>{template.name}</strong>
+                {String(template.field || "").trim().toLowerCase() !== String(template.name || "").trim().toLowerCase() && template.field && <small>{template.field}</small>}
+              </span>
+            </button>
+          </td>
+          <td><span className={`cb-template-category ${template.category ? "" : "cb-template-category-fallback"}`}>{template.category || "Use task types"}</span></td>
+          <td className="num cb-mono">{template.tasks.length}</td>
+          <td>
+            <div className="cb-template-row-actions">
+              {isAdmin && <button type="button" className="cb-icon-btn" title="Edit template details" aria-label={`Edit template ${template.name}`} onClick={startEditingHeader}><Edit3 size={14} /></button>}
+              <button type="button" className="cb-template-view-button" aria-label={`${expanded ? "Hide" : "View"} tasks for ${template.name}`} aria-expanded={expanded} onClick={e => { e.stopPropagation(); setExpanded(v => !v); }}>
+                {expanded ? "Hide tasks" : "View tasks"} {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </button>
             </div>
-            <div className="cb-tmpl-name">{template.name}</div>
-            <div style={{ marginTop: 4, fontSize: 12, color: "var(--ink-soft)" }}>
-              Main category: <span style={{ fontWeight: 600 }}>{template.category || "Task type fallback"}</span>
-            </div>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <span style={{ fontSize: 12, color: "var(--ink-soft)" }}>{template.tasks.length} task{template.tasks.length === 1 ? "" : "s"}</span>
-            <ChevronDown size={16} style={{ transform: expanded ? "rotate(180deg)" : "none", transition: "transform 0.15s" }} />
-          </div>
-        </button>
+          </td>
+        </tr>
       )}
       {expanded && (
-        <>
+        <tr className="cb-template-expanded" hidden={!visible}>
+          <td colSpan={4}>
+            <div className="cb-template-task-heading">
+              <strong>Template tasks</strong>
           {isAdmin && (
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, padding: "10px 16px 0" }}>
-              <button className="cb-btn cb-btn-sm" onClick={() => setAddingTask((v) => !v)}><Plus size={13} />Task</button>
-              <button className="cb-icon-btn cb-btn-danger" title="Delete template" onClick={() => onDeleteTemplate(template.id)}><Trash2 size={14} /></button>
+            <div className="cb-client-actions">
+              <button className="cb-btn cb-btn-sm" onClick={() => setAddingTask((v) => !v)}><Plus size={13} />{addingTask ? "Cancel new task" : "Add task"}</button>
+              <button className="cb-icon-btn cb-btn-danger" title="Delete template" aria-label="Delete template" onClick={() => onDeleteTemplate(template.id)}><Trash2 size={14} /></button>
             </div>
           )}
+            </div>
+          {isAdmin && (template.tasks.length > 0 || addingTask) && <div className="cb-tmpl-task-row cb-template-task-labels"><span>Task name</span><span>Role</span><span>Task type</span><span>Actions</span></div>}
           {template.tasks.map((t, taskIndex) =>
             isAdmin ? (
               <TemplateTaskEditor
@@ -4411,9 +4418,10 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
             </form>
           )}
           {template.tasks.length === 0 && !addingTask && <div className="cb-empty">No tasks yet in this template.</div>}
-        </>
+          </td>
+        </tr>
       )}
-    </div>
+    </>
   );
 }
 
@@ -6098,6 +6106,21 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
   const [field, setField] = useState("");
   const [name, setName] = useState("");
   const [category, setCategory] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [sortOrder, setSortOrder] = useState("asc");
+
+  const sortedTemplates = useMemo(() => [...templates].sort((a,b) =>
+    (sortOrder === "desc" ? -1 : 1) * String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" })
+  ), [templates, sortOrder]);
+  const categories = useMemo(() => [...new Set(templates.map(t => t.category).filter(Boolean))].sort((a,b) => a.localeCompare(b)), [templates]);
+  const visibleIds = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return new Set(templates.filter(t =>
+      (!q || String(t.name || "").toLowerCase().includes(q) || String(t.field || "").toLowerCase().includes(q)) &&
+      (!categoryFilter || (categoryFilter === "fallback" ? !t.category : `category:${t.category}` === categoryFilter))
+    ).map(t => t.id));
+  }, [templates, searchQuery, categoryFilter]);
 
   async function submitNew(e) {
     e.preventDefault();
@@ -6111,14 +6134,14 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
       <div className="cb-page-head">
         <div>
           <div className="cb-page-title cb-serif">Templates</div>
-          <div className="cb-page-sub">Standard task lists for each field of work, bookkeeping, payroll, tax, or anything else.</div>
+          <div className="cb-page-sub">Manage standard task lists for your work.</div>
         </div>
         {isAdmin && (
           <button className="cb-btn cb-btn-primary" onClick={() => setShowNew((v) => !v)}><Plus size={15} />New template</button>
         )}
       </div>
 
-      {showNew && (
+      {showNew && isAdmin && (
         <form className="cb-tmpl-card" onSubmit={submitNew} style={{ padding: 16 }}>
           <div className="cb-field-row">
             <div className="cb-field">
@@ -6145,17 +6168,36 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
         </form>
       )}
 
-      {templates.length === 0 ? (
-        <div className="cb-empty"><span className="cb-empty-title">No templates yet</span><br />Create one to give the team a consistent starting list of tasks.</div>
-      ) : (
-        templates.map((t) => (
-          <TemplateEditor
-            key={t.id} template={t} isAdmin={isAdmin} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
-            onAddTask={onAddTask} onUpdateTask={onUpdateTask} onDeleteTask={onDeleteTask} onMoveTask={onMoveTask} onDeleteTemplate={onDeleteTemplate}
-            onRenameTemplate={onRenameTemplate}
-          />
-        ))
-      )}
+      <div className="cb-client-toolbar cb-template-toolbar">
+        <div className="cb-client-search">
+          <Search size={15} />
+          <input spellCheck={false} lang="en" className="cb-input" aria-label="Search templates" placeholder="Search templates by name or field..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
+        </div>
+        <select className="cb-input" aria-label="Main category filter" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}>
+          <option value="">All categories</option>
+          {categories.map(c => <option key={c} value={`category:${c}`}>{c}</option>)}
+          <option value="fallback">Use task types</option>
+        </select>
+        <select className="cb-input" aria-label="Template sort order" value={sortOrder} onChange={e => setSortOrder(e.target.value)}>
+          <option value="asc">Name: A–Z</option><option value="desc">Name: Z–A</option>
+        </select>
+        <span className="cb-client-count">{visibleIds.size === templates.length ? templates.length : `${visibleIds.size} of ${templates.length}`} template{templates.length === 1 ? "" : "s"}</span>
+      </div>
+      <div className="cb-table-wrap">
+        <table className="cb-table cb-template-table">
+          <thead><tr><th scope="col" aria-sort={sortOrder === "asc" ? "ascending" : "descending"}>Template name</th><th scope="col">Main category</th><th scope="col" className="num">Tasks</th><th scope="col" aria-label="Actions" /></tr></thead>
+          <tbody>
+            {sortedTemplates.map(t => (
+              <TemplateEditor
+                key={t.id} template={t} visible={visibleIds.has(t.id)} isAdmin={isAdmin} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
+                onAddTask={onAddTask} onUpdateTask={onUpdateTask} onDeleteTask={onDeleteTask} onMoveTask={onMoveTask} onDeleteTemplate={onDeleteTemplate}
+                onRenameTemplate={onRenameTemplate}
+              />
+            ))}
+            {!visibleIds.size && <tr><td colSpan={4}><div className="cb-empty">{templates.length ? "No templates match your search or filters." : "No templates yet."}</div></td></tr>}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
