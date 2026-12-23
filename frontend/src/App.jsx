@@ -6375,21 +6375,27 @@ function ClientDetail({ client, taskCount, bankAccounts, isAdmin, canAssignPod, 
   return (
     <ClientDialog title="Client details" onClose={onClose} drawer>
       {isEditingName ? (
-        <div className="cb-row" style={{ background: "var(--paper)" }}>
-          <div className="cb-row-main" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div className="cb-client-edit-form">
+          <label>
+            <span className="cb-label">Client name</span>
             <input spellCheck={false} lang="en"
-              className="cb-input" style={{ maxWidth: 320 }} value={editedName}
+              className="cb-input" value={editedName}
               onChange={(e) => setEditedName(e.target.value)} autoFocus placeholder="Client name"
               onKeyDown={(e) => { if (e.key === "Enter") saveClientName(); if (e.key === "Escape") { e.stopPropagation(); setIsEditingName(false); } }}
             />
+          </label>
+          <label>
+            <span className="cb-label">Client code</span>
             <input spellCheck={false} lang="en"
-              className="cb-input" style={{ maxWidth: 140 }} value={editedCode}
+              className="cb-input" value={editedCode}
               onChange={(e) => setEditedCode(e.target.value)} placeholder="Client code"
               onKeyDown={(e) => { if (e.key === "Enter") saveClientName(); if (e.key === "Escape") { e.stopPropagation(); setIsEditingName(false); } }}
             />
-            <button className="cb-btn cb-btn-sm cb-btn-primary" disabled={renaming} onClick={saveClientName}>Save</button>
-            <button className="cb-btn cb-btn-sm cb-btn-ghost" disabled={renaming} onClick={() => setIsEditingName(false)}>Cancel</button>
-            {error && <div className="cb-error" style={{ width: "100%" }}>{error}</div>}
+          </label>
+          {error && <div className="cb-error" role="alert">{error}</div>}
+          <div className="cb-client-edit-actions">
+            <button type="button" className="cb-btn" disabled={renaming} onClick={() => setIsEditingName(false)}>Cancel</button>
+            <button type="button" className="cb-btn cb-btn-primary" disabled={renaming} onClick={saveClientName}>Save</button>
           </div>
         </div>
       ) : (

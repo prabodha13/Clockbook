@@ -810,3 +810,18 @@ html:has(.cb-planner-root), body:has(.cb-planner-root) { overflow: hidden; }
   }
   .cb-template-task-option-field { max-width: none; }
 }
+
+/* Client edit mode: labelled inputs and a dedicated right-aligned action row. */
+.cb-client-edit-form {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.cb-client-edit-form > label { display: grid; gap: 4px; min-width: 0; }
+.cb-client-edit-form > label > .cb-label { margin: 0; }
+.cb-client-edit-form .cb-error { margin: 0; }
+.cb-client-edit-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.cb-client-edit-actions .cb-btn { min-width: 84px; justify-content: center; }
