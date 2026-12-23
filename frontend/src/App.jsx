@@ -2129,27 +2129,10 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
   const [progressSearchMatches, setProgressSearchMatches] = useState(null);
   const [todoSearchMatches, setTodoSearchMatches] = useState(null);
   const quickSearchRef = useRef(null);
+  const pendingOwnSearchFocus = useRef(false);
   const dashboardControlsRef = useRef(null);
   const dashboardRef = useRef(null);
   useEffect(() => { setQuickSearchOpen(false); }, [viewFilter, correctionScope]);
-  // Only the mounted dashboard owns Ctrl+K. Never move focus behind a dialog or tour.
-  useEffect(() => {
-    const focusDashboardSearch = (event) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || !event.ctrlKey ||
-        event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "k") return;
-      if (tourOpen || document.querySelector('.cb-overlay, [role="dialog"][aria-modal="true"]')) return;
-      const input = quickSearchRef.current?.querySelector('input[type="search"]');
-      if (!input || input.disabled || !input.getClientRects().length) return;
-      event.preventDefault();
-      input.focus();
-      input.select();
-      setQuickSearchOpen(true);
-    };
-    window.addEventListener("keydown", focusDashboardSearch);
-    return () => window.removeEventListener("keydown", focusDashboardSearch);
-  }, [tourOpen]);
-
-
   const birthday = useBirthday(currentUser, localClock);
   const firstName = (currentUser.name || "there").trim().split(/\s+/)[0];
   const isSuperAdmin = currentUser.role === "super_admin";
@@ -2186,6 +2169,51 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
     setTaskSearch("");
     setQuickSearchOpen(false);
   };
+  // Ctrl+K is always personal. Manual search continues to filter the active view.
+  const ownTaskSearch = !showActiveOnly && (
+    (viewFilter === "mine" && (isAdmin || forceSelfOnly || tasks.every(t => t.owner_id === currentUser.id))) ||
+    (focusTasks && !focusedMember)
+  );
+  useEffect(() => {
+    const focusDashboardSearch = (event) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || !event.ctrlKey ||
+        event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "k") return;
+      if (tourOpen || document.querySelector('.cb-overlay, [role="dialog"][aria-modal="true"]')) return;
+      if (!ownTaskSearch) {
+        event.preventDefault();
+        pendingOwnSearchFocus.current = true;
+        setFocusedMemberChoice(null);
+        setShowActiveOnly(false);
+        setViewFilter("my-tasks");
+        setTaskSearch("");
+        setQuickSearchOpen(false);
+        return;
+      }
+      const input = quickSearchRef.current?.querySelector('input[type="search"]');
+      if (!input || input.disabled || !input.getClientRects().length) return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+      setQuickSearchOpen(true);
+    };
+    window.addEventListener("keydown", focusDashboardSearch);
+    return () => window.removeEventListener("keydown", focusDashboardSearch);
+  }, [tourOpen, ownTaskSearch]);
+  // On a view change, wait for the personal input to be committed before focusing it.
+  useEffect(() => {
+    if (!pendingOwnSearchFocus.current) return;
+    if (tourOpen || document.querySelector('.cb-overlay, [role="dialog"][aria-modal="true"]')) {
+      pendingOwnSearchFocus.current = false;
+      return;
+    }
+    if (!ownTaskSearch) return;
+    pendingOwnSearchFocus.current = false;
+    const input = quickSearchRef.current?.querySelector('input[type="search"]');
+    if (!input || input.disabled || !input.getClientRects().length) return;
+    input.focus();
+    input.select();
+    setQuickSearchOpen(true);
+  }, [ownTaskSearch, tourOpen]);
   const viewedMember = focusTasks ? null : pickableMembers.find((m) => m.id === viewFilter);
   const selectedUtilisationMember = canViewTeamUtilisation && viewedMember ? viewedMember : null;
   const teamUtilisation = useTeamUtilisation(teamUtilisationScope, canViewTeamUtilisation && !showActiveOnly && ((viewFilter === "team" && showTeamUtilisation) || !!selectedUtilisationMember), demoAdmin);
@@ -2358,16 +2386,16 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
         <Search size={16} aria-hidden="true" />
         <input spellCheck={false} lang="en"
           className="cb-input" type="search"
-          aria-label="Search client or task" aria-keyshortcuts="Control+K" placeholder="Search client or task…"
+          aria-label="Search client or task" aria-keyshortcuts={ownTaskSearch ? "Control+K" : undefined} placeholder="Search client or task…"
           aria-expanded={quickDropdownOpen} aria-controls={quickDropdownOpen ? "dashboard-quick-results" : undefined}
           value={taskSearch}
           onFocus={() => setQuickSearchOpen(true)}
           onClick={() => setQuickSearchOpen(true)}
           onChange={e => { setTaskSearch(e.target.value); setQuickSearchOpen(true); }}
-          style={{ width: "100%", paddingLeft: 36, paddingRight: taskSearch ? 92 : 66 }}
+          style={{ width: "100%", paddingLeft: 36, paddingRight: taskSearch ? (ownTaskSearch ? 92 : 36) : (ownTaskSearch ? 66 : 12) }}
         />
-        {taskSearch && <button type="button" aria-label="Clear task search" title="Clear search" className="cb-quick-task-clear" onClick={clearDashboardSearch}><X size={15}/></button>}
-        <kbd className="cb-quick-task-shortcut" aria-hidden="true">Ctrl+K</kbd>
+        {taskSearch && <button type="button" aria-label="Clear task search" title="Clear search" className="cb-quick-task-clear" style={ownTaskSearch ? undefined : {right: 7}} onClick={clearDashboardSearch}><X size={15}/></button>}
+        {ownTaskSearch && <kbd className="cb-quick-task-shortcut" aria-hidden="true">Ctrl+K</kbd>}
       </div>
       {quickDropdownOpen && <div id="dashboard-quick-results" className="cb-quick-task-results" role="region" aria-label="Matching active tasks">
         {renderQuickResults("In progress", quickProgress)}
