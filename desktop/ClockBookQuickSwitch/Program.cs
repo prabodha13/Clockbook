@@ -27,35 +27,41 @@ internal sealed class Companion : Form
     readonly Bridge bridge = new();
     readonly NotifyIcon tray;
     readonly Icon? appIcon;
-    readonly TableLayoutPanel layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Margin = System.Windows.Forms.Padding.Empty };
-    readonly Panel title = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
+    readonly BufferedLayout layout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Margin = System.Windows.Forms.Padding.Empty };
+    readonly BufferedPanel title = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
     readonly Label caption = new() { Text = "◷  Quick Switch", Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold", 14), ForeColor = Palette.Text, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     readonly Label connection = new() { AccessibleName = "ClockBook connection state", Text = "● Disconnected", Dock = DockStyle.Right, ForeColor = Palette.Muted, Font = new Font("Segoe UI",9), TextAlign = ContentAlignment.MiddleRight };
     readonly PaletteButton close = new() { Text = "×", Dock = DockStyle.Right, Quiet = true, AccessibleName = "Hide Quick Switch", TabStop = false };
     readonly PaletteSurface currently = new() { Dock = DockStyle.Fill, Fill = Palette.TimerSurface, Stroke = Palette.Divider, Margin = System.Windows.Forms.Padding.Empty };
-    readonly Panel trackingText = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent };
+    readonly BufferedPanel trackingText = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent };
     readonly Label trackingCaption = new() { Text = "NOW TRACKING", Dock = DockStyle.Top, Font = new Font("Segoe UI Semibold",9), ForeColor = Palette.Accent, BackColor = Color.Transparent };
     readonly Label tracking = new() { AutoEllipsis = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold",11), ForeColor = Palette.Text, BackColor = Color.Transparent, TextAlign = ContentAlignment.MiddleLeft };
     readonly Label trackingDetail = new() { AutoEllipsis = true, Dock = DockStyle.Bottom, Font = new Font("Segoe UI",9), ForeColor = Palette.Muted, BackColor = Color.Transparent, TextAlign = ContentAlignment.MiddleLeft };
-    readonly Panel timerColumn = new() { Dock = DockStyle.Right, BackColor = Color.Transparent };
+    readonly BufferedPanel timerColumn = new() { Dock = DockStyle.Right, BackColor = Color.Transparent };
     readonly Label timerDisplay = new() { AccessibleName = "Elapsed current task time", Dock = DockStyle.Top, Font = new Font("Consolas",17,FontStyle.Bold), ForeColor = Palette.Text, TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.Transparent };
     readonly PaletteButton pause = new() { Text = "Ⅱ  Pause", Dock = DockStyle.Bottom, Enabled = false, BackColor = Palette.TimerSurface, AccessibleName = "Pause current timer" };
     readonly PaletteSurface searchPanel = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
     readonly TextBox search = new() { PlaceholderText = "Search client or task…", Font = new Font("Segoe UI",11), MaxLength = 160, BorderStyle = BorderStyle.None, BackColor = Palette.Surface, ForeColor = Palette.Text };
     readonly PaletteButton searchKey = new() { Text = "Ctrl+K", Quiet = true, BackColor = Palette.Surface, TabStop = false, AccessibleName = "Focus search" };
     readonly Label section = new() { Text = "YOUR TASKS", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Palette.Muted, Font = new Font("Segoe UI Semibold",9), Margin = System.Windows.Forms.Padding.Empty };
-    readonly Panel resultsHost = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
+    readonly BufferedPanel resultsHost = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
     readonly ListBox results = new() { Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Palette.Background, ForeColor = Palette.Text, Font = new Font("Segoe UI",10), Margin = System.Windows.Forms.Padding.Empty };
     readonly Label emptyState = new() { Dock = DockStyle.Fill, Text = "Connect to ClockBook to see your tasks", ForeColor = Palette.Muted, Font = new Font("Segoe UI",10), TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true };
     readonly Label message = new() { Dock = DockStyle.Fill, ForeColor = Palette.Muted, Font = new Font("Segoe UI",9), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Margin = System.Windows.Forms.Padding.Empty };
-    readonly Panel footer = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
+    readonly BufferedPanel footer = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
     readonly PaletteButton action = new() { Text = "Hide window", Dock = DockStyle.Right, Primary = true };
     readonly Label help = new() { Text = "↑ ↓ Navigate   ·   Enter Confirm\r\nEsc Hide", Dock = DockStyle.Fill, ForeColor = Palette.Muted, Font = new Font("Segoe UI",9), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Margin = System.Windows.Forms.Padding.Empty };
     readonly Font rowTitleFont = new("Segoe UI Semibold",10);
     readonly Font rowDetailFont = new("Segoe UI",9);
     readonly ToolTip rowTip = new() { InitialDelay = 500, ReshowDelay = 200, AutoPopDelay = 10000 };
     readonly ToolTip controlsTip = new();
-    Size resizeStartClient;
+    // The entire window is client-drawn. Resize and move using mouse capture
+    // rather than creating a second, conflicting Windows nonclient frame.
+    int windowGesture; // -1 = header, 0 = none, 10–17 = resize edges/corners
+    Point gestureOrigin;
+    Rectangle gestureBounds, gestureWork, normalBounds;
+    bool headerDragged, expandedWindow;
+    int normalDpi;
     int latestUnfilteredCount = -1;
     const TextFormatFlags RowTextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
     int compactTrackingHeight, expandedTrackingHeight;
@@ -83,19 +89,20 @@ internal sealed class Companion : Form
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern bool ReleaseCapture();
-    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
 
-    // Keep the native sizing frame but remove its caption. The window still
-    // participates in normal Windows move/resize and per-monitor DPI handling.
+    // Do not reintroduce WS_THICKFRAME on a borderless form: DWM and the
+    // WinForms client layout must agree about exactly where painting begins.
     protected override CreateParams CreateParams
     {
         get
         {
             var cp=base.CreateParams;
-            cp.Style|=0x00040000; cp.Style&=~0x00C00000; // WS_THICKFRAME, no WS_CAPTION
+            cp.Style&=~(0x00040000|0x00C00000); // no WS_THICKFRAME or WS_CAPTION
             cp.ExStyle|=0x00000080; cp.ExStyle&=~0x00040000; // tool window, no taskbar/Alt-Tab tile
+            // Composite the whole child-window tree (including the native EDIT
+            // and LISTBOX), not just the parent surface, during live resize.
+            cp.ExStyle|=0x02000000; // WS_EX_COMPOSITED
             return cp;
         }
     }
@@ -103,7 +110,7 @@ internal sealed class Companion : Form
     {
         base.OnHandleCreated(e);
         try {
-            int dark=1, corner=2, border=ColorTranslator.ToWin32(Palette.Border);
+            int dark=1, corner=2, border=unchecked((int)0xFFFFFFFE); // no extra DWM border
             if (DwmSetWindowAttribute(Handle,20,ref dark,sizeof(int)) != 0)
                 DwmSetWindowAttribute(Handle,19,ref dark,sizeof(int));
             DwmSetWindowAttribute(Handle,33,ref corner,sizeof(int));
@@ -124,11 +131,14 @@ internal sealed class Companion : Form
         Text = "ClockBook Quick Switch"; FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; MaximizeBox = false; MinimizeBox = false;
         TopMost = true; StartPosition = FormStartPosition.Manual; ClientSize = new Size(600, 470);
         BackColor = Palette.Background; ForeColor = Palette.Text; Font = new Font("Segoe UI", 10); KeyPreview = true; DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint,true);
         appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (appIcon != null) Icon = appIcon;
         title.Controls.Add(caption); title.Controls.Add(connection); title.Controls.Add(close);
-        void DragHeader(object? sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle,0xA1,(IntPtr)2,IntPtr.Zero); } }
+        void DragHeader(object? sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) BeginWindowGesture(-1); }
         caption.MouseDown += DragHeader; connection.MouseDown += DragHeader; title.MouseDown += DragHeader;
+        controlsTip.SetToolTip(caption,"Click to expand or restore · drag to move");
+        controlsTip.SetToolTip(connection,"Click to expand or restore · drag to move");
         close.Click += (_,_) => HideWindow();
         controlsTip.SetToolTip(close,"Hide Quick Switch");
         controlsTip.SetToolTip(help,"Up/down to navigate · Enter to confirm · Esc to hide");
@@ -184,7 +194,17 @@ internal sealed class Companion : Form
         timer.Tick += (_, _) => Tick(); timer.Start();
         _ = Handle;
         ApplyDpiLayout(DeviceDpi, Screen.FromHandle(Handle).WorkingArea);
-        DpiChanged += (_, e) => { if (!IsDisposed) BeginInvoke(() => ApplyDpiLayout(e.DeviceDpiNew, Screen.FromHandle(Handle).WorkingArea)); };
+        DpiChanged += (_, e) => { if (!IsDisposed) BeginInvoke(() => {
+            if(windowGesture!=0) {
+                // Do not save device-pixel sizes against the old DPI during
+                // the monitor transition. Reapply saved logical dimensions.
+                applyingLayout=true;
+                EndWindowGesture(false);
+                applyingLayout=false;
+            }
+            ApplyDpiLayout(e.DeviceDpiNew, Screen.FromHandle(Handle).WorkingArea);
+            if(Visible) Save();
+        }); };
         registered = RegisterHotKey(Handle, HotkeyId, prefs.Modifiers | 0x4000, (uint)prefs.Key);
         if (!registered) tray.ShowBalloonTip(5000, "ClockBook Quick Switch", "Shortcut unavailable. Choose another shortcut from the tray.", ToolTipIcon.Warning);
         hideRegistered = RegisterHotKey(Handle, HideHotkeyId, 3 | 0x4000, (uint)Keys.X);
@@ -261,14 +281,15 @@ internal sealed class Companion : Form
             Math.Clamp(D(Math.Clamp(prefs.Height,350,3000)),minH,availableH));
         MinimumSize=new Size(minW+chromeW,minH+chromeH);
         layout.ResumeLayout(true); ResumeLayout(true); LayoutSearch();
-        if(Visible) Location=ClampLocation(Location,work);
+        if(expandedWindow) Bounds=work;
+        else if(Visible) Location=ClampLocation(Location,work);
         applyingLayout=false;
         FitResults();
         results.Invalidate(); Invalidate();
     }
     void FitResults()
     {
-        if (!Visible || applyingLayout || resizeStartClient!=Size.Empty || !prefs.AutoFit || latestUnfilteredCount < 0 || !string.IsNullOrWhiteSpace(search.Text)) return;
+        if (!Visible || applyingLayout || windowGesture!=0 || expandedWindow || !prefs.AutoFit || latestUnfilteredCount < 0 || !string.IsNullOrWhiteSpace(search.Text)) return;
         int fixedHeight = Padding.Vertical + layout.RowStyles.Cast<RowStyle>().Where(r=>r.SizeType==SizeType.Absolute).Sum(r=>(int)r.Height);
         var work=Screen.FromHandle(Handle).WorkingArea;
         int chromeH=Height-ClientSize.Height;
@@ -281,19 +302,100 @@ internal sealed class Companion : Form
         Location=ClampLocation(Location,work);
         applyingLayout=false;
     }
-    protected override void OnResizeBegin(EventArgs e)
+    int EdgeAt(Point p) => expandedWindow ? 0 :
+        QuickSwitchLayout.ResizeHit(p.X,p.Y,ClientSize.Width,ClientSize.Height,D(8));
+    static Cursor ResizeCursor(int edge) => edge switch {
+        10 or 11 => Cursors.SizeWE, 12 or 15 => Cursors.SizeNS,
+        13 or 17 => Cursors.SizeNWSE, 14 or 16 => Cursors.SizeNESW, _ => Cursors.Default
+    };
+    void BeginWindowGesture(int edge)
     {
-        resizeStartClient=ClientSize;
-        base.OnResizeBegin(e);
+        if(windowGesture!=0 || edge==0) return;
+        windowGesture=edge;
+        gestureOrigin=Cursor.Position;
+        gestureBounds=Bounds;
+        gestureWork=Screen.FromHandle(Handle).WorkingArea;
+        headerDragged=false;
+        ClearRowTip();
+        Capture=true;
+        if(edge>0) Cursor=ResizeCursor(edge);
     }
-    protected override void OnResizeEnd(EventArgs e)
+    protected override void OnMouseDown(MouseEventArgs e)
     {
-        base.OnResizeEnd(e);
-        if(Visible && !applyingLayout) {
-            if(resizeStartClient!=Size.Empty && resizeStartClient!=ClientSize) prefs=prefs with {AutoFit=false};
-            resizeStartClient=Size.Empty;
-            Save();
+        base.OnMouseDown(e);
+        if(e.Button==MouseButtons.Left) BeginWindowGesture(EdgeAt(e.Location));
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if(windowGesture==0) { Cursor=ResizeCursor(EdgeAt(e.Location)); return; }
+        Point p=Cursor.Position;
+        int dx=p.X-gestureOrigin.X,dy=p.Y-gestureOrigin.Y;
+        if(windowGesture==-1)
+        {
+            if(!headerDragged && Math.Abs(dx)<Math.Max(1,SystemInformation.DragSize.Width/2)
+                && Math.Abs(dy)<Math.Max(1,SystemInformation.DragSize.Height/2)) return;
+            headerDragged=true;
+            if(!expandedWindow) Location=new Point(gestureBounds.X+dx,gestureBounds.Y+dy);
+            return;
         }
+        Rectangle next=QuickSwitchLayout.ResizeBounds(gestureBounds,windowGesture,dx,dy,MinimumSize,gestureWork);
+        if(next==Bounds) return;
+        // Let the composited window and ResizeRedraw controls repaint once
+        // for each changed size. Do not repeatedly erase/invalidate every child.
+        Bounds=next;
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if(e.Button==MouseButtons.Left && windowGesture!=0) EndWindowGesture(true);
+        base.OnMouseUp(e);
+    }
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if(!Capture && windowGesture!=0) EndWindowGesture(false);
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if(windowGesture==0) Cursor=Cursors.Default;
+    }
+    void EndWindowGesture(bool released)
+    {
+        if(windowGesture==0) return;
+        int gesture=windowGesture;
+        bool toggle=released && gesture==-1 && !headerDragged;
+        windowGesture=0;
+        Capture=false;
+        Cursor=Cursors.Default;
+        if(gesture>0 && Bounds.Size!=gestureBounds.Size) prefs=prefs with {AutoFit=false};
+        if(gesture==-1 && headerDragged && !expandedWindow)
+            Location=ClampLocation(Location,Screen.FromHandle(Handle).WorkingArea);
+        if(toggle) ToggleExpandedWindow();
+        else if(Visible && !applyingLayout) Save();
+        Invalidate(true);
+        Update();
+    }
+    void ToggleExpandedWindow()
+    {
+        if(expandedWindow) { RestoreWindowSize(); return; }
+        Save();
+        normalBounds=Bounds; normalDpi=uiDpi;
+        expandedWindow=true;
+        Bounds=Screen.FromHandle(Handle).WorkingArea;
+        Invalidate(true);
+    }
+    void RestoreWindowSize()
+    {
+        if(!expandedWindow) return;
+        expandedWindow=false;
+        var work=Screen.FromHandle(Handle).WorkingArea;
+        int w=Math.Clamp((int)Math.Round(normalBounds.Width*(double)uiDpi/normalDpi),MinimumSize.Width,Math.Max(MinimumSize.Width,work.Width));
+        int h=Math.Clamp((int)Math.Round(normalBounds.Height*(double)uiDpi/normalDpi),MinimumSize.Height,Math.Max(MinimumSize.Height,work.Height));
+        Size=new Size(w,h);
+        Location=ClampLocation(normalBounds.Location,work);
+        Save();
+        Invalidate(true);
     }
     Point ClampLocation(Point point, Rectangle work) => new(Math.Clamp(point.X,work.Left,Math.Max(work.Left,work.Right-Width)),Math.Clamp(point.Y,work.Top,Math.Max(work.Top,work.Bottom-Height)));
     protected override void SetVisibleCore(bool value)
@@ -333,14 +435,6 @@ internal sealed class Companion : Form
     void PowerChanged(object? s, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Suspend) Ui(() => { bridge.Disconnect(); HideWindow(true); }); }
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == 0x0083 && m.WParam != IntPtr.Zero) { m.Result=IntPtr.Zero; return; } // WM_NCCALCSIZE
-        if (m.Msg == 0x0084) { // WM_NCHITTEST (signed screen coordinates)
-            long lp=m.LParam.ToInt64();
-            var p=PointToClient(new Point(unchecked((short)(lp&0xffff)),unchecked((short)((lp>>16)&0xffff))));
-            int hit=QuickSwitchLayout.ResizeHit(p.X,p.Y,ClientSize.Width,ClientSize.Height,D(7));
-            if(hit!=0) { m.Result=(IntPtr)hit; return; }
-            if(ClientRectangle.Contains(p)) { m.Result=(IntPtr)1; return; }
-        }
         if (m.Msg == 0x0312 && !dialogOpen)
         {
             if (m.WParam.ToInt32() == HotkeyId) { if (Visible) HideWindow(); else ShowWindow(); }
@@ -380,6 +474,7 @@ internal sealed class Companion : Form
     {
         if (pendingAction && !force) { SetMessage("Waiting for ClockBook to confirm the timer update…"); return; }
         if (!Visible) return;
+        EndWindowGesture(false); RestoreWindowSize();
         Save(); Hide(); search.Text = ""; Clear(); _ = bridge.ClearSnapshot();
         if (!force && previousWindow != IntPtr.Zero && IsWindow(previousWindow)) SetForegroundWindow(previousWindow);
     }
@@ -483,7 +578,7 @@ internal sealed class Companion : Form
         string tmp = prefPath + ".tmp";
         try
         {
-            if (Visible && !applyingLayout) prefs = prefs with {X=Left,Y=Top,Width=(int)Math.Round(ClientSize.Width*96.0/uiDpi),Height=prefs.AutoFit ? prefs.Height : (int)Math.Round(ClientSize.Height*96.0/uiDpi)};
+            if (Visible && !applyingLayout && !expandedWindow) prefs = prefs with {X=Left,Y=Top,Width=(int)Math.Round(ClientSize.Width*96.0/uiDpi),Height=prefs.AutoFit ? prefs.Height : (int)Math.Round(ClientSize.Height*96.0/uiDpi)};
             Directory.CreateDirectory(Path.GetDirectoryName(prefPath)!);
             File.WriteAllText(tmp,JsonSerializer.Serialize(prefs));
             File.Move(tmp,prefPath,true);

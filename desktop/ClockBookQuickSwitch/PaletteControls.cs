@@ -109,3 +109,15 @@ internal sealed class PaletteSurface : Panel
         base.OnPaint(e);
     }
 }
+
+// Buffer the containers as well as the individual painted cards, so moving
+// rows and footer controls during a resize does not expose stale paint strips.
+internal sealed class BufferedPanel : Panel
+{
+    internal BufferedPanel() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw,true);
+}
+
+internal sealed class BufferedLayout : TableLayoutPanel
+{
+    internal BufferedLayout() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw,true);
+}

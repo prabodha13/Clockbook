@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Drawing;
 using System.Text;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -74,9 +75,17 @@ Require(QuickSwitchLayout.FitHeight(260,64,0,320,800)==324,"empty state fits one
 Require(QuickSwitchLayout.FitHeight(260,64,3,320,800)==452,"three tasks fit naturally");
 Require(QuickSwitchLayout.FitHeight(260,64,30,320,800)==644,"long lists fit six rows and scroll");
 Require(QuickSwitchLayout.FitHeight(260,64,30,320,500)==500,"auto fit stays inside working area");
-Require(QuickSwitchLayout.ResizeHit(0,0,600,470,7)==13 && QuickSwitchLayout.ResizeHit(599,469,600,470,7)==17,"native corner resize handles");
-Require(QuickSwitchLayout.ResizeHit(0,200,600,470,7)==10 && QuickSwitchLayout.ResizeHit(300,469,600,470,7)==15,"native edge resize handles");
+Require(QuickSwitchLayout.ResizeHit(0,0,600,470,7)==13 && QuickSwitchLayout.ResizeHit(599,469,600,470,7)==17,"client corner resize handles");
+Require(QuickSwitchLayout.ResizeHit(0,200,600,470,7)==10 && QuickSwitchLayout.ResizeHit(300,469,600,470,7)==15,"client edge resize handles");
 Require(QuickSwitchLayout.ResizeHit(300,200,600,470,7)==0 && QuickSwitchLayout.ResizeHit(-1,200,600,470,7)==0,"interior and outside do not resize");
+var originalWindow=new Rectangle(200,150,600,470);
+var workArea=new Rectangle(0,0,1200,800);
+var minimumWindow=new Size(460,350);
+Require(QuickSwitchLayout.ResizeBounds(originalWindow,10,500,0,minimumWindow,workArea)==new Rectangle(340,150,460,470),"left edge anchors right and respects minimum");
+Require(QuickSwitchLayout.ResizeBounds(originalWindow,17,900,900,minimumWindow,workArea)==new Rectangle(200,150,1000,650),"bottom-right edge stops at the work area");
+Require(QuickSwitchLayout.ResizeBounds(originalWindow,13,-500,-500,minimumWindow,workArea)==new Rectangle(0,0,800,620),"top-left edge anchors bottom-right");
+Require(QuickSwitchLayout.ResizeBounds(originalWindow,15,300,-500,minimumWindow,workArea)==new Rectangle(200,150,600,350),"bottom resize changes only height");
+Require(QuickSwitchLayout.ResizeBounds(new Rectangle(-900,40,600,470),10,-500,0,minimumWindow,new Rectangle(-1200,0,1200,800))==new Rectangle(-1200,40,900,470),"negative monitor coordinates supported");
 Require(QuickSwitchLayout.ClockLabel(3661)=="01:01:01" && QuickSwitchLayout.ClockLabel(0)=="00:00:00","separate live clock label");
 Require(QuickSwitchLayout.ActionLabel("todo",false,false)=="Start task" && QuickSwitchLayout.ActionLabel("paused",false,false)=="Resume task","explicit task action labels");
 Require(QuickSwitchLayout.ActionLabel("paused",false,true)=="Switch task" && QuickSwitchLayout.ActionLabel("running",false,false)=="Pause task" && QuickSwitchLayout.ActionLabel("todo",true,true)=="Action unavailable","switch, pause and blocked labels");

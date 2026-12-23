@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Drawing;
 
 namespace ClockBookQuickSwitch;
 
@@ -17,12 +18,25 @@ internal static class QuickSwitchLayout
     internal static int FitHeight(int fixedHeight,int rowHeight,int count,int minimum,int maximum)
         => Math.Clamp(fixedHeight+Math.Clamp(count,1,6)*rowHeight,minimum,maximum);
 
-    // WM_NCHITTEST values. A zero means defer to the normal client handling.
+    // Edge identifiers use familiar Windows hit-test values, but are used
+    // only within the client area, not passed to the native frame.
     internal static int ResizeHit(int x,int y,int width,int height,int edge)
     {
         if(x<0||y<0||x>=width||y>=height) return 0;
         bool left=x<edge,right=x>=width-edge,top=y<edge,bottom=y>=height-edge;
         return top&&left?13:top&&right?14:bottom&&left?16:bottom&&right?17:left?10:right?11:top?12:bottom?15:0;
+    }
+
+    // Anchor the opposite edge while resizing. Never shrink below the
+    // layout minimum or grow past the monitor work area.
+    internal static Rectangle ResizeBounds(Rectangle original,int edge,int dx,int dy,Size minimum,Rectangle work)
+    {
+        int l=original.Left,r=original.Right,t=original.Top,b=original.Bottom;
+        if(edge is 10 or 13 or 16) l=Math.Clamp(l+dx,Math.Min(work.Left,r-minimum.Width),r-minimum.Width);
+        if(edge is 11 or 14 or 17) r=Math.Clamp(r+dx,l+minimum.Width,Math.Max(work.Right,l+minimum.Width));
+        if(edge is 12 or 13 or 14) t=Math.Clamp(t+dy,Math.Min(work.Top,b-minimum.Height),b-minimum.Height);
+        if(edge is 15 or 16 or 17) b=Math.Clamp(b+dy,t+minimum.Height,Math.Max(work.Bottom,t+minimum.Height));
+        return Rectangle.FromLTRB(l,t,r,b);
     }
 
     internal static string ClockLabel(long elapsed)
