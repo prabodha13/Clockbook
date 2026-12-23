@@ -13365,12 +13365,18 @@ export default function App() {
 
   async function handleLogout() {
     quickSwitch.disconnect();
+    // api.logout captures the current token synchronously before sending the
+    // request. Clear our local token immediately, so a concurrent background
+    // request returning 401 after the server deletes the session cannot be
+    // mistaken for an unexpected security revocation and forget Quick Switch.
+    const logoutRequest = api.logout();
+    clearToken();
+    setAuthState("loading");
     try {
-      await api.logout();
+      await logoutRequest;
     } catch (err) {
       // proceed with a local logout even if the server call fails
     }
-    clearToken();
     clearNavigation();
     setView("dashboard");
     setNavigationReady(false);
@@ -13398,9 +13404,11 @@ export default function App() {
   // Keeps the dashboard in step with teammates working at the same time
   useEffect(() => {
     const iv = setInterval(async () => {
+      const token = getToken();
+      if (!token) return;
       try {
         const tk = await api.getTasks();
-        setTasks(tk);
+        if (token === getToken()) setTasks(tk);
       } catch (err) {
         // a missed refresh is not worth interrupting the user, it will retry on the next tick
       }

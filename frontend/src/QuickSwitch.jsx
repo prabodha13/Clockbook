@@ -252,7 +252,19 @@ export function useQuickSwitch(options) {
       if (!paired && eligible(scope,token)) failed();
       else {
         clearResume();
-        setStatus(handshake.v===3 && paired ? "Device remembered. Reconnect when Quick Switch is running." : "Disconnected. Open the companion to pair again.");
+        // Unexpected transport loss (sleep, native restart, update) must not
+        // require another pairing or a browser focus event. stopTransport
+        // invalidates the operation and cancels this retry on logout, explicit
+        // disconnect or scope changes. No timer actions are retried.
+        if (paired && handshake.v===3 && rememberIntent.current && eligible(scope,token)) {
+          setStatus("Remembered device. Waiting for Quick Switch…");
+          retry.current=setTimeout(()=>{
+            retry.current=null;
+            if (operation.current===op && eligible(scope,token) && rememberIntent.current) reconnectRemembered();
+          },1000);
+        } else {
+          setStatus(handshake.v===3 && paired ? "Device remembered. Reconnect when Quick Switch is running." : "Disconnected. Open the companion to pair again.");
+        }
       }
     };
     ws.onerror = () => { if (socket.current === ws) ws.close(); };
@@ -395,7 +407,8 @@ export default function QuickSwitchSetup({connection, openRequest = 0}) {
             {downloadError && <div className="cb-hint" role="status" style={{margin:0}}>{downloadError}</div>}
           </>}
           <div><strong>Connection:</strong> {connection.status}</div>
-          {connection.remembered && <div className="cb-hint" style={{margin:0}}>This device is remembered for 90 days. Sign in to the same account and keep Quick Switch running to reconnect.</div>}
+          {connection.remembered && <div className="cb-hint" style={{margin:0}}>This device is remembered for 90 days from pairing. Signing out or closing the browser disconnects Quick Switch without forgetting the device. Sign in to the same account and workspace to reconnect.</div>}
+          {connected && !connection.remembered && <div className="cb-hint" style={{margin:0}}>Connected for this browser session only. To keep the pairing for 90 days, disconnect and pair again with “Remember this device for 90 days” selected.</div>}
           {waiting && <div className="cb-hint" style={{margin:0}}>Open ClockBook Quick Switch from the Windows Start menu if it has not started automatically. If remembered trust is still valid, it will reconnect automatically.</div>}
           {!connected && !connecting && <>
           <div className="cb-hint">In the Windows system tray, open ClockBook Quick Switch and choose Pair browser. Paste the one-time code below. Allow local network access if your browser asks.</div>
