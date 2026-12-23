@@ -97,6 +97,16 @@ const button=(nodes,t)=>nodes.find(n=>n.type==='button'&&text(n)===t);
    assert.ok(buttons.includes('Add bank account'));
    if(admin)assert.equal(nodes.find(n=>n.type==='button'&&text(n).trim()==='Delete client').props.disabled,true);
  }
+ // Edit UI: labels, matching action row, and the existing save/cancel callbacks.
+ nodes=renderDetail({isAdmin:true,onUpdateClient:async(...args)=>writes.push(args)},{3:true,4:' Revised name ',5:' NEW01 '});
+ const edit=nodes.find(n=>n.props?.className==='cb-client-edit-form');
+ assert.ok(edit);
+ assert.equal(walk(edit).filter(n=>n.type==='label').length,2);
+ const actions=walk(edit).find(n=>n.props?.className==='cb-client-edit-actions');
+ const buttons=walk(actions).filter(n=>n.type==='button');
+ assert.deepEqual(buttons.map(n=>text(n)),['Cancel','Save']);
+ buttons[0].props.onClick();assert.equal(state[3],false);
+ await buttons[1].props.onClick();assert.deepEqual(writes.at(-1),['z','Revised name','NEW01']);
  nodes=renderDetail({isAdmin:false},{0:'New bank'});
  await nodes.find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
  assert.deepEqual(writes.at(-1),['z','New bank']);
