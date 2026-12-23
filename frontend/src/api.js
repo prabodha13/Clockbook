@@ -44,13 +44,6 @@ async function request(path, options = {}, timeoutMs = 0) {
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
   }
-  if (res.status === 401 && token && getToken() === token) {
-    // Only revoke the browser session when this 401 belongs to the token that
-    // is still active. A workspace switch replaces the token; late responses
-    // from the previous workspace must not clear the newly-issued session.
-    clearToken();
-    window.dispatchEvent(new Event("clockbook-session-revoked"));
-  }
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
     try {
@@ -58,6 +51,23 @@ async function request(path, options = {}, timeoutMs = 0) {
       if (body.detail) message = body.detail;
     } catch (e) {
       // response had no JSON body, keep the generic message
+    }
+    if (res.status === 401 && token && getToken() === token) {
+      // Recheck after reading the response: never clear a newer login/token.
+      // An invalid or expired session is not in itself a device-trust revocation.
+      // Preserve the 90-day credential across ordinary session loss (including
+      // rolling deployments), but explicitly forget it on known account,
+      // membership or browser-instance security failures.
+      const forgetQuickSwitchDevice = [
+        "Account no longer exists in this workspace",
+        "Account no longer exists",
+        "Session membership is no longer valid",
+        "This ClockBook session is active in another browser instance",
+      ].includes(message);
+      clearToken();
+      window.dispatchEvent(new CustomEvent("clockbook-session-revoked", {
+        detail: { forgetQuickSwitchDevice },
+      }));
     }
     const err = new Error(message);
     err.status = res.status;

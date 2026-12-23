@@ -140,14 +140,27 @@ export function useQuickSwitch(options) {
     window.addEventListener("focus", focus);
     window.addEventListener("pagehide", hide);
     window.addEventListener("pageshow", show);
-    window.addEventListener("clockbook-session-revoked", forgetRemembered);
+    const sessionRevoked = event => {
+      // Losing web authentication always closes the live transport. The
+      // durable companion key is not a login token, and cannot authorize
+      // actions until a fresh verified session with the same scope exists.
+      // An explicit account/instance security failure still forgets trust.
+      if (event.detail?.forgetQuickSwitchDevice === true) {
+        void forgetRemembered();
+      } else {
+        disconnect();
+        identity.current = null;
+        setRemembered(false);
+      }
+    };
+    window.addEventListener("clockbook-session-revoked", sessionRevoked);
     window.addEventListener("offline", offline);
     window.addEventListener("online", online);
     return () => {
       window.removeEventListener("focus", focus);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
-      window.removeEventListener("clockbook-session-revoked", forgetRemembered);
+      window.removeEventListener("clockbook-session-revoked", sessionRevoked);
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
       stopTransport(false);
