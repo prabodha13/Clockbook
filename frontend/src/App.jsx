@@ -871,6 +871,20 @@ function AuthCard({ children, maxWidth = 620 }) {
   );
 }
 
+// Authentication is unresolved: never show the signed-in workspace shell yet.
+function AuthLoadingScreen() {
+  return (
+    <AuthCard maxWidth={380}>
+      <div className="cb-welcome" role="status" aria-live="polite" aria-busy="true">
+        <div className="cb-welcome-mark"><Clock size={24} strokeWidth={2.2} /></div>
+        <div className="cb-welcome-title">ClockBook</div>
+        <div className="cb-welcome-sub">Checking your session…</div>
+        <div className="cb-skeleton-bar" aria-hidden="true" style={{ width: "70%", height: 8, margin: "0 auto" }} />
+      </div>
+    </AuthCard>
+  );
+}
+
 function AuthField({ label, type = "text", value, onChange, placeholder, autoFocus = false, required = false, icon = null, trailing = null, minLength, autoComplete }) {
   return (
     <div className="cb-field" style={{ textAlign: "left", marginBottom: 18 }}>
@@ -3878,7 +3892,7 @@ function CompleteTaskForm({ task, now, roles, taskTypes, clients, learningCatego
           >
             <CheckCircle2 size={14} />Submit
           </button>
-          {canContinue && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>{continuingToday ? "Submit & continue creates today’s task and starts it using the usual timer checks." : "Submit & continue plans the remaining work for the next working day."}</div>}
+          {canContinue && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>{continuingToday ? "Submit & continue creates today’s task in To Do. Start it when you are ready." : "Submit & continue plans the remaining work for the next working day."}</div>}
           {canClose && <div className="cb-hint" style={{ flexBasis: "100%", textAlign: "left", marginTop: 4 }}>Submit &amp; close also marks the linked Karbon work item as completed.</div>}
         </div>
       </div>
@@ -14795,23 +14809,14 @@ export default function App() {
       if (continueWork) {
         const result = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning, reductionWorkDate, true);
         if (token !== getToken() || memberId !== currentUserRef.current?.id) return;
-        const {submitted, continuation, start_today: startToday} = result;
+        const {submitted, continuation} = result;
         mergeTask(submitted);
         setTasks(prev => [continuation, ...prev.filter(t => t.id !== continuation.id)]);
         if (wasRunning) startNoTrackCountdownFromClosedTask(submitted);
         setCompletingTask(null);
-        if (startToday) {
-          // Start only through the ordinary timer flow, including number prompts
-          // and any Away/recovery guard that appeared during the submission.
-          showToast("Previous time submitted. Today's continuation is ready.");
-          if (!sleepAlertRef.current && !idleNoTrackAlertRef.current && forgotToTrackGapMsRef.current == null && !isScreenLockedRef.current && !timerActionPendingRef.current) {
-            requestStart(continuation);
-          } else {
-            showToast("Time submitted. Resolve the pending check, then start today's task.");
-          }
-        } else {
-          showToast(`Time submitted. Continuation planned for ${continuation.execution_date || "the next working day"}.`);
-        }
+        // A continuation is only a new To Do task. Starting it is a separate,
+        // explicit action, even when the previous task was from an earlier day.
+        showToast(`Time submitted. Continuation planned for ${continuation.execution_date || "the next working day"}. Start it when ready.`);
         return;
       }
       const updated = await api.submitTask(taskId, note || "", endCount != null ? endCount : null, adjustedSeconds != null ? adjustedSeconds : null, role, taskType, clientId, period, learning, reductionWorkDate);
@@ -15487,7 +15492,7 @@ export default function App() {
   }, [karbonFormPreview, karbonFormBlocked, currentUser?.id, activeWorkspaceId]);
 
   if (authState === "loading") {
-    return <div className="cb-root" spellCheck={false}><LoadingScreen /></div>;
+    return <div className="cb-root" spellCheck={false}><AuthLoadingScreen /></div>;
   }
   if (authState === "invite" && invitationToken) {
     return <div className="cb-root" spellCheck={false}><InvitationAcceptScreen token={invitationToken} onAccepted={acceptInvitation} /></div>;
@@ -15497,6 +15502,9 @@ export default function App() {
   }
   if (authState === "login") {
     return <div className="cb-root" spellCheck={false}><LoginScreen onLogin={handleLogin} now={now} /></div>;
+  }
+  if (authState !== "ready" || !currentUser) {
+    return <div className="cb-root" spellCheck={false}><AuthLoadingScreen /></div>;
   }
   if (duplicateTabBlocked && authState === "ready" && currentUser) {
     return (
