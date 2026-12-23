@@ -45,9 +45,9 @@ console.log('Dashboard shortcut, modal guards, running highlight, and utilisatio
 const toolbar = app.slice(app.indexOf('<div className="cb-dashboard-view-controls">'), app.indexOf('{viewFilter !== "team" && taskSearchControl}'));
 assert.match(toolbar, /\{canUseTeamView && <button[^\n]+setViewFilter\("everyone"\)/);
 assert.match(toolbar, /\{canUseTeamView && <button[^\n]+setViewFilter\("team"\)/);
-assert.match(toolbar, /\{canUseTeamView && !focusTasks && pickableMembers\.length > 0 && \(/);
+assert.match(toolbar, /\{canUseTeamView && \(!focusTasks \|\| canPickFocusedMember\) && pickableMembers\.length > 0 && \(/);
 assert.match(toolbar, /options=\{pickableMembers\}/);
-assert.match(toolbar, /onChange=\{\(memberId\) => setViewFilter\(memberId \|\| "everyone"\)\}/);
+assert.match(toolbar, /onChange=\{\(memberId\) => focusTasks \? chooseFocusedMember\(memberId\) : setViewFilter\(memberId \|\| "everyone"\)\}/);
 assert.match(toolbar, /setViewFilter\("mine"\)/);
 assert.match(toolbar, /setViewFilter\("my-tasks"\)/);
 const css = read('styles.css');

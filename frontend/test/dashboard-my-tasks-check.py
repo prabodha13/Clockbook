@@ -15,10 +15,10 @@ entry = '''
 import React, {useState,useEffect,useLayoutEffect,useRef,Fragment} from "react";
 import {createRoot} from "react-dom/client";
 import {createPortal} from "react-dom";
-import {Building2,Play,Pause,RotateCcw,Edit3,Trash2,Search,X,Video,GraduationCap,HeartHandshake,Plus,ChevronDown,ChevronRight} from "lucide-react";
+import {Building2,Play,Pause,RotateCcw,Edit3,Trash2,Search,X,Video,GraduationCap,HeartHandshake,Plus,ChevronDown,ChevronRight,Users,UserRound,ListTodo,LayoutGrid} from "lucide-react";
 import {clientGroupKey,collapsedGroupTasks,groupQueuedTasks,indexQueuedPlannerWork,matchesDashboardSearch,queueWorkProgress,readQueueExpansion,saveQueueExpansion} from "./src/dashboardTodoGroups.js";
 import {visibleToday} from "./src/workweekDates.js";
-import {dashboardDemoScope} from "./src/dashboardDemoScope.js";
+import {dashboardDemoScope,resolveFocusedDashboardMember} from "./src/dashboardDemoScope.js";
 import {readNavigation,saveNavigation,clearNavigation,navigationScope} from "./src/navigationMemory.js";
 const isAdminRole = r => ["admin","super_admin"].includes(r);
 const hasAdditionalPermission=()=>false, ACCESS_PERMISSION={};
@@ -35,7 +35,7 @@ const isToday=d=>String(d||"").startsWith("2026-12-18");
 const useBirthday=()=>({isBirthday:false,birthdayOpen:false});
 const greetingForHour=()=>"Good afternoon", useTeamUtilisation=()=>null;
 const PerspectiveCard=()=><div className="cb-perspective">Today's Perspective</div>;
-const SeasonalExperience=()=>null, BirthdayCelebration=()=>null;
+const SeasonalExperience=()=>null, BirthdayCelebration=()=>null, HolidayAnnouncement=()=>null;
 const PersonalUtilisation=()=><div className="cb-personal-utilisation">My utilisation</div>;
 const SuggestedTasksSection=()=><div id="suggestions">Suggested tasks</div>;
 const TeamUtilisationSkeleton=()=>null, TeamUtilisationBars=()=>null, ChangeTaskClientModal=()=>null;
@@ -99,8 +99,9 @@ with tempfile.TemporaryDirectory() as temp:
             load_dashboard()
             expect(my).to_have_attribute("aria-pressed","true")
             expect(page.locator(".cb-group-title")).to_have_text(["In progress","To do today"])
-            for s in [".cb-perspective",".cb-dashboard-stats",".cb-personal-utilisation","#suggestions",".cb-dashboard-actions",".cb-dashboard-person-picker"]:
+            for s in [".cb-perspective",".cb-dashboard-stats",".cb-personal-utilisation","#suggestions",".cb-dashboard-actions"]:
                 expect(page.locator(s)).to_have_count(0)
+            expect(page.locator(".cb-dashboard-person-picker")).to_have_count(0 if staff else 1)
             rows=page.locator(".cb-task-row")
             expect(rows).to_have_count(3)
             assert set(rows.locator(".cb-row-task > span").all_text_contents())=={"Paused review","Running review","Process Dext invoices"}
@@ -204,7 +205,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator(".cb-personal-utilisation")).to_be_visible()
             if not staff:
                 # Real employee picker, not a height-mismatched mock. Switching to Team View
-                # hides the search field; switching to My tasks hides the employee picker.
+                # hides the search field; My tasks retains the authorised employee picker.
                 # The selector buttons must not move, even if scroll height changes.
                 team=page.get_by_role("button",name="Team View",exact=True)
                 everyone=page.get_by_role("button",name="Everyone",exact=True)
@@ -225,6 +226,32 @@ with tempfile.TemporaryDirectory() as temp:
                     content.evaluate("e=>e.scrollTop=0")
                     page.locator(".cb-dashboard").evaluate("e=>e.style.minHeight=''")
                 page.set_viewport_size({"width":1536,"height":864})
+                my.click()
+                picker=page.locator(".cb-dashboard-person-picker input")
+                picker.click()
+                page.locator(".cb-searchable-item").filter(has_text="Colleague").click()
+                expect(my).to_have_attribute("aria-pressed","true")
+                expect(page.locator(".cb-dashboard-focused-member-heading")).to_contain_text("Colleague")
+                expect(page.locator(".cb-group-title")).to_have_text(["In progress","To do today","Submitted today"])
+                expect(page.locator(".cb-personal-utilisation")).to_have_count(0)
+                expect(rows).to_have_count(3)
+                expect(page.locator('[data-task-id="x"] .cb-task-action-timer')).to_be_disabled()
+                expect(page.locator('[data-task-id="t"]')).to_have_count(0)
+                search.fill("Other employee")
+                expect(results.locator(".cb-quick-task-row")).to_have_count(2)
+                expect(results.locator(".cb-quick-task-row > .cb-btn")).to_have_count(0)
+                picker.click()
+                page.locator(".cb-searchable-item").filter(has_text="My own tasks").click()
+                expect(rows).to_have_count(3)
+                expect(page.locator('[data-task-id="t"]')).to_have_count(1)
+                expect(search).to_have_value("")
+                picker.click()
+                page.locator(".cb-searchable-item").filter(has_text="Colleague").click()
+                page.reload()
+                load_dashboard()
+                expect(my).to_have_attribute("aria-pressed","true")
+                expect(page.locator('[data-task-id="t"]')).to_have_count(1)
+                expect(page.locator(".cb-dashboard-focused-member-heading")).to_have_count(0)
                 everyone.click()
                 search.fill("Other employee")
                 expect(results.locator(".cb-quick-task-row")).to_have_count(2)
@@ -270,6 +297,16 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('[data-task-id="other-running"]')).to_have_count(0 if scoped else 1)
             expect(page.locator('[data-task-id="hidden-running"]')).to_have_count(0)
             page.get_by_role("button",name="Back to dashboard").click()
+            page.get_by_role("button",name="My tasks",exact=True).click()
+            page.locator(".cb-dashboard-person-picker input").click()
+            options=page.locator(".cb-searchable-item")
+            expect(options.filter(has_text="Hidden account")).to_have_count(0)
+            expect(options.filter(has_text="Colleague")).to_have_count(0 if scoped else 1)
+            options.filter(has_text="Same pod employee").click()
+            expect(page.locator('[data-task-id="same-running"]')).to_have_count(1)
+            expect(page.locator('[data-task-id="same-old"]')).to_have_count(0 if scoped else 1)
+            expect(page.locator('[data-task-id="hidden-running"]')).to_have_count(0)
+            expect(page.locator('[data-task-id="other-running"]')).to_have_count(0)
             page.get_by_role("button",name="Team View",exact=True).click()
             expect(page.get_by_text("Same pod employee",exact=True)).to_be_visible()
             expect(page.get_by_text("Colleague",exact=True)).to_have_count(0 if scoped else 1)
