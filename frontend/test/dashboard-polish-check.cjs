@@ -7,13 +7,16 @@ const { transformSync } = require('esbuild');
 const read = name => fs.readFileSync(path.join(__dirname, '../src', name), 'utf8');
 const app = read('App.jsx');
 const handlerSource = app.match(/const focusDashboardSearch = \(event\) => \{([\s\S]*?)\n    \};/)[1];
-const makeHandler = new Function('quickSearchRef', 'document', 'tourOpen', 'setQuickSearchOpen', 'return (event) => {' + handlerSource + '}');
-function run({ overrides = {}, modal = false, tour = false, visible = true, disabled = false, missing = false } = {}) {
+const makeHandler = new Function('quickSearchRef', 'document', 'tourOpen', 'setQuickSearchOpen', 'ownTaskSearch', 'pendingOwnSearchFocus', 'setFocusedMemberChoice', 'setShowActiveOnly', 'setViewFilter', 'setTaskSearch', 'return (event) => {' + handlerSource + '}');
+function run({ overrides = {}, modal = false, tour = false, visible = true, disabled = false, missing = false, own = true } = {}) {
   const calls = [];
   const input = { value: 'payroll', disabled, getClientRects: () => visible ? [{}] : [], focus: () => calls.push('focus'), select: () => calls.push('select') };
-  const handler = makeHandler({current: missing ? null : {querySelector: () => input}}, {querySelector: () => modal ? {} : null}, tour, v => calls.push(v));
+  const pending = {current:false};
+  const handler = makeHandler({current: missing ? null : {querySelector: () => input}}, {querySelector: () => modal ? {} : null}, tour, v => calls.push(v), own, pending, v => calls.push(['member',v]), v => calls.push(['active',v]), v => calls.push(['view',v]), v => calls.push(['search',v]));
   handler({key: 'k', ctrlKey: true, preventDefault: () => calls.push('preventDefault'), ...overrides});
   assert.equal(input.value, 'payroll');
+  if (calls.some(call => Array.isArray(call) && call[0] === 'view')) assert.equal(pending.current,true);
+  else assert.equal(pending.current,false);
   return calls;
 }
 assert.deepEqual(run(), ['preventDefault','focus','select',true]);
@@ -21,7 +24,34 @@ assert.deepEqual(run({overrides:{key:'K'}}), ['preventDefault','focus','select',
 for (const overrides of [{key:'j'},{ctrlKey:false},{altKey:true},{shiftKey:true},{metaKey:true},{repeat:true},{isComposing:true},{defaultPrevented:true}]) assert.deepEqual(run({overrides}), []);
 for (const options of [{modal:true},{tour:true},{visible:false},{disabled:true},{missing:true}]) assert.deepEqual(run(options), []);
 assert.match(app, /return \(\) => window.removeEventListener\("keydown", focusDashboardSearch\)/);
-assert.match(app, /aria-keyshortcuts="Control\+K"/);
+assert.deepEqual(run({own:false}), ['preventDefault',['member',null],['active',false],['view','my-tasks'],['search',''],false]);
+assert.deepEqual(run({own:false,missing:true}), ['preventDefault',['member',null],['active',false],['view','my-tasks'],['search',''],false]);
+assert.deepEqual(run({own:false,modal:true}), []);
+assert.deepEqual(run({own:false,tour:true}), []);
+const ownScopeSource = app.match(/const ownTaskSearch = ([\s\S]*?);/)[1];
+const ownScope = new Function('showActiveOnly','viewFilter','isAdmin','forceSelfOnly','tasks','currentUser','focusTasks','focusedMember','return '+ownScopeSource);
+const me = {id:'me'}, mine = {owner_id:'me'}, colleague = {owner_id:'other'};
+assert.equal(ownScope(false,'mine',true,false,[mine,colleague],me,false,null),true);
+assert.equal(ownScope(false,'mine',false,false,[mine,colleague],me,false,null),false);
+assert.equal(ownScope(false,'mine',false,false,[mine],me,false,null),true);
+assert.equal(ownScope(false,'my-tasks',true,false,[mine,colleague],me,true,null),true);
+assert.equal(ownScope(false,'my-tasks',true,false,[mine,colleague],me,true,{id:'other'}),false);
+for (const mode of ['team','everyone','other']) assert.equal(ownScope(false,mode,true,false,[mine,colleague],me,false,null),false);
+assert.equal(ownScope(true,'mine',true,false,[mine],me,false,null),false);
+assert.match(app, /aria-keyshortcuts=\{ownTaskSearch \? "Control\+K" : undefined\}/);
+assert.match(app, /\{ownTaskSearch && <kbd className="cb-quick-task-shortcut"/);
+const deferredSource = app.match(/\/\/ On a view change, wait for the personal input to be committed before focusing it\.\s*useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[ownTaskSearch, tourOpen\]\);/)[1];
+const deferred = new Function('quickSearchRef','document','tourOpen','ownTaskSearch','pendingOwnSearchFocus','setQuickSearchOpen',deferredSource);
+function finish({own=true,modal=false,tour=false,pending=true}={}) {
+  const calls=[], ref={current:pending}, input={disabled:false,getClientRects:()=>[{}], focus:()=>calls.push('focus'),select:()=>calls.push('select')};
+  deferred({current:{querySelector:()=>input}},{querySelector:()=>modal?{}:null},tour,own,ref,v=>calls.push(v));
+  return {calls,pending:ref.current};
+}
+assert.deepEqual(finish(),{calls:['focus','select',true],pending:false});
+assert.deepEqual(finish({own:false}),{calls:[],pending:true});
+assert.deepEqual(finish({modal:true}),{calls:[],pending:false});
+assert.deepEqual(finish({tour:true}),{calls:[],pending:false});
+assert.deepEqual(finish({pending:false}),{calls:[],pending:false});
 assert.match(app, /task\.status === "running" \? " cb-task-row-running" : ""/);
 assert.match(read('styles.css'), /\.cb-content\[data-view="dashboard"\] \.cb-task-row-running/);
 
