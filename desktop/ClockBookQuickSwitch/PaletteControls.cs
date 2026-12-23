@@ -191,3 +191,49 @@ internal sealed class LoadingSkeleton : Control
         }
     }
 }
+
+// A preview contains only a thin accent border, never task or timer data.
+// It is an owned, non-activating tool window and cannot take keyboard focus.
+internal sealed class ResizeOutline : Form
+{
+    int thickness;
+    internal ResizeOutline()
+    {
+        FormBorderStyle=FormBorderStyle.None;
+        StartPosition=FormStartPosition.Manual;
+        ShowInTaskbar=false;
+        TopMost=true;
+        BackColor=Palette.Accent;
+        AutoScaleMode=AutoScaleMode.None;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw,true);
+    }
+    protected override bool ShowWithoutActivation => true;
+    protected override CreateParams CreateParams
+    {
+        get {
+            var cp=base.CreateParams;
+            cp.ExStyle|=0x08000000|0x00000080|0x00000020; // no activate, tool window, transparent
+            return cp;
+        }
+    }
+    protected override void WndProc(ref Message m)
+    {
+        if(m.Msg==0x0084) { m.Result=(IntPtr)(-1); return; } // HTTRANSPARENT
+        base.WndProc(ref m);
+    }
+    internal void SetTarget(Rectangle target,int border)
+    {
+        if(Bounds==target && thickness==border) return;
+        if(Size!=target.Size || thickness!=border) {
+            thickness=border;
+            var ring=new Region(new Rectangle(Point.Empty,target.Size));
+            if(target.Width>border*2 && target.Height>border*2)
+                ring.Exclude(new Rectangle(border,border,target.Width-border*2,target.Height-border*2));
+            var old=Region;
+            Region=ring;
+            old?.Dispose();
+        }
+        Bounds=target;
+    }
+}

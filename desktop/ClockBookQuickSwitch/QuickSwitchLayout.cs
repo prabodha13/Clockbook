@@ -44,6 +44,10 @@ internal static class QuickSwitchLayout
         return Rectangle.FromLTRB(l,t,r,b);
     }
 
+    internal static Point ClampLocation(Point point,Size size,Rectangle work)
+        => new(Math.Clamp(point.X,work.Left,Math.Max(work.Left,work.Right-size.Width)),
+            Math.Clamp(point.Y,work.Top,Math.Max(work.Top,work.Bottom-size.Height)));
+
     internal static string ClockLabel(long elapsed)
     {
         elapsed=Math.Max(0,elapsed);

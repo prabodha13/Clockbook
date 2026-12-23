@@ -62,6 +62,7 @@ internal sealed class Companion : Form
     int windowGesture; // -1 = header, 0 = none, 10–17 = resize edges/corners
     Point gestureOrigin;
     Rectangle gestureBounds, gestureWork, normalBounds;
+    ResizeOutline? resizeOutline;
     bool headerDragged, expandedWindow;
     int normalDpi;
     int latestUnfilteredCount = -1;
@@ -92,6 +93,7 @@ internal sealed class Companion : Form
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr h, IntPtr rect, IntPtr region, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
 
     // Do not reintroduce WS_THICKFRAME on a borderless form: DWM and the
@@ -103,9 +105,9 @@ internal sealed class Companion : Form
             var cp=base.CreateParams;
             cp.Style&=~(0x00040000|0x00C00000); // no WS_THICKFRAME or WS_CAPTION
             cp.ExStyle|=0x00000080; cp.ExStyle&=~0x00040000; // tool window, no taskbar/Alt-Tab tile
-            // Composite the whole child-window tree (including the native EDIT
-            // and LISTBOX), not just the parent surface, during live resize.
-            cp.ExStyle|=0x02000000; // WS_EX_COMPOSITED
+            // Whole-window compositing can hold up the entire HWND tree
+            // during geometry changes. Keep local control double buffering.
+            cp.ExStyle&=~0x02000000; // no WS_EX_COMPOSITED
             return cp;
         }
     }
@@ -281,11 +283,14 @@ internal sealed class Companion : Form
         int minW=Math.Min(availableW,Math.Max(D(460),TextRenderer.MeasureText(g,caption.Text,caption.Font).Width+connection.Width+close.Width+Padding.Horizontal+D(12)));
         int minH=Math.Min(availableH,fixedHeight+results.ItemHeight);
         MinimumSize=Size.Empty;
-        ClientSize=new Size(Math.Clamp(D(Math.Clamp(prefs.Width,420,3000)),minW,availableW),
-            Math.Clamp(D(Math.Clamp(prefs.Height,350,3000)),minH,availableH));
+        // Expanded windows must not briefly shrink to stored normal dimensions
+        // during a DPI/monitor change before being laid out at full size again.
+        if(!expandedWindow)
+            ClientSize=new Size(Math.Clamp(D(Math.Clamp(prefs.Width,420,3000)),minW,availableW),
+                Math.Clamp(D(Math.Clamp(prefs.Height,350,3000)),minH,availableH));
         MinimumSize=new Size(minW+chromeW,minH+chromeH);
         layout.ResumeLayout(true); ResumeLayout(true); LayoutSearch();
-        if(expandedWindow) Bounds=work;
+        if(expandedWindow) ApplyWindowBounds(work);
         else if(Visible) Location=ClampLocation(Location,work);
         applyingLayout=false;
         FitResults();
@@ -302,9 +307,10 @@ internal sealed class Companion : Form
         int target=QuickSwitchLayout.FitHeight(fixedHeight,results.ItemHeight,latestUnfilteredCount,min,max);
         if (ClientSize.Height==target) return;
         applyingLayout=true;
-        ClientSize=new Size(ClientSize.Width,target);
-        Location=ClampLocation(Location,work);
-        applyingLayout=false;
+        try {
+            var size=new Size(Width,target+chromeH);
+            ApplyWindowBounds(new Rectangle(QuickSwitchLayout.ClampLocation(Location,size,work),size));
+        } finally { applyingLayout=false; }
     }
     int EdgeAt(Point p) => expandedWindow ? 0 :
         QuickSwitchLayout.ResizeHit(p.X,p.Y,ClientSize.Width,ClientSize.Height,D(8));
@@ -344,10 +350,19 @@ internal sealed class Companion : Form
             return;
         }
         Rectangle next=QuickSwitchLayout.ResizeBounds(gestureBounds,windowGesture,dx,dy,MinimumSize,gestureWork);
-        if(next==Bounds) return;
-        // Let the composited window and ResizeRedraw controls repaint once
-        // for each changed size. Do not repeatedly erase/invalidate every child.
-        Bounds=next;
+        if(next==gestureBounds) {
+            CloseResizeOutline();
+            return;
+        }
+        // Preview the target size with a lightweight, non-activating ring.
+        // The real window and its native children are not resized repeatedly.
+        if(resizeOutline==null) {
+            var preview=new ResizeOutline();
+            resizeOutline=preview;
+            preview.SetTarget(next,D(2));
+            preview.Show(this);
+        }
+        else resizeOutline.SetTarget(next,D(2));
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -364,30 +379,66 @@ internal sealed class Companion : Form
         base.OnMouseLeave(e);
         if(windowGesture==0) Cursor=Cursors.Default;
     }
+    void CloseResizeOutline()
+    {
+        var outline=resizeOutline;
+        resizeOutline=null;
+        outline?.Dispose();
+    }
     void EndWindowGesture(bool released)
     {
         if(windowGesture==0) return;
         int gesture=windowGesture;
         bool toggle=released && gesture==-1 && !headerDragged;
+        // Commit the final pointer position only on a deliberate release.
+        // Losing capture, locking, or hiding cancels an unfinished resize.
+        Rectangle target=gestureBounds;
+        if(released && gesture>0) {
+            Point p=Cursor.Position;
+            target=QuickSwitchLayout.ResizeBounds(gestureBounds,gesture,p.X-gestureOrigin.X,
+                p.Y-gestureOrigin.Y,MinimumSize,gestureWork);
+        }
         windowGesture=0;
         Capture=false;
         Cursor=Cursors.Default;
-        if(gesture>0 && Bounds.Size!=gestureBounds.Size) prefs=prefs with {AutoFit=false};
+        if(released && gesture>0 && target!=Bounds) {
+            prefs=prefs with {AutoFit=false};
+            try { ApplyWindowBounds(target); }
+            finally { CloseResizeOutline(); }
+        }
+        else CloseResizeOutline();
         if(gesture==-1 && headerDragged && !expandedWindow)
             Location=ClampLocation(Location,Screen.FromHandle(Handle).WorkingArea);
         if(toggle) ToggleExpandedWindow();
         else if(Visible && !applyingLayout) Save();
-        Invalidate(true);
-        Update();
+    }
+    // One geometry change and one layout pass. Paint the final HWND tree
+    // synchronously, including the native list, so exposed screen areas
+    // cannot be left displaying stale fragments until the next timer tick.
+    void ApplyWindowBounds(Rectangle target)
+    {
+        if(Bounds==target) return;
+        SuspendLayout();
+        layout.SuspendLayout();
+        try { Bounds=target; }
+        finally {
+            try { ResumeLayout(true); }
+            finally { layout.ResumeLayout(true); }
+        }
+        if(Visible && IsHandleCreated) {
+            const uint invalidate=0x0001, erase=0x0004, allChildren=0x0080, updateNow=0x0100;
+            if(!RedrawWindow(Handle,IntPtr.Zero,IntPtr.Zero,invalidate|erase|allChildren|updateNow)) {
+                Invalidate(true);
+                Update();
+            }
+        }
     }
     void ToggleExpandedWindow()
     {
         if(expandedWindow) { RestoreWindowSize(); return; }
-        Save();
         normalBounds=Bounds; normalDpi=uiDpi;
         expandedWindow=true;
-        Bounds=Screen.FromHandle(Handle).WorkingArea;
-        Invalidate(true);
+        ApplyWindowBounds(Screen.FromHandle(Handle).WorkingArea);
     }
     void RestoreWindowSize()
     {
@@ -396,12 +447,11 @@ internal sealed class Companion : Form
         var work=Screen.FromHandle(Handle).WorkingArea;
         int w=Math.Clamp((int)Math.Round(normalBounds.Width*(double)uiDpi/normalDpi),MinimumSize.Width,Math.Max(MinimumSize.Width,work.Width));
         int h=Math.Clamp((int)Math.Round(normalBounds.Height*(double)uiDpi/normalDpi),MinimumSize.Height,Math.Max(MinimumSize.Height,work.Height));
-        Size=new Size(w,h);
-        Location=ClampLocation(normalBounds.Location,work);
+        var size=new Size(w,h);
+        ApplyWindowBounds(new Rectangle(QuickSwitchLayout.ClampLocation(normalBounds.Location,size,work),size));
         Save();
-        Invalidate(true);
     }
-    Point ClampLocation(Point point, Rectangle work) => new(Math.Clamp(point.X,work.Left,Math.Max(work.Left,work.Right-Width)),Math.Clamp(point.Y,work.Top,Math.Max(work.Top,work.Bottom-Height)));
+    Point ClampLocation(Point point, Rectangle work) => QuickSwitchLayout.ClampLocation(point,Size,work);
     protected override void SetVisibleCore(bool value)
     {
         if (startup && value) { startup = false; base.SetVisibleCore(false); return; }
@@ -877,7 +927,7 @@ internal sealed class Companion : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (!exited && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HideWindow(); return; }
-        Save(); timer.Stop(); SystemEvents.SessionSwitch -= SessionChanged; SystemEvents.PowerModeChanged -= PowerChanged;
+        CloseResizeOutline(); Save(); timer.Stop(); SystemEvents.SessionSwitch -= SessionChanged; SystemEvents.PowerModeChanged -= PowerChanged;
         if (registered) UnregisterHotKey(Handle,HotkeyId); if (hideRegistered) UnregisterHotKey(Handle,HideHotkeyId); tray.Visible = false; tray.Dispose(); bridge.Dispose(); appIcon?.Dispose(); rowTip.Dispose(); controlsTip.Dispose(); rowTitleFont.Dispose(); rowDetailFont.Dispose(); base.OnFormClosing(e);
     }
 }

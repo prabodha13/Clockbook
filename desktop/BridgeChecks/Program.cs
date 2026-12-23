@@ -91,6 +91,8 @@ Require(QuickSwitchLayout.ResizeBounds(originalWindow,17,900,900,minimumWindow,w
 Require(QuickSwitchLayout.ResizeBounds(originalWindow,13,-500,-500,minimumWindow,workArea)==new Rectangle(0,0,800,620),"top-left edge anchors bottom-right");
 Require(QuickSwitchLayout.ResizeBounds(originalWindow,15,300,-500,minimumWindow,workArea)==new Rectangle(200,150,600,350),"bottom resize changes only height");
 Require(QuickSwitchLayout.ResizeBounds(new Rectangle(-900,40,600,470),10,-500,0,minimumWindow,new Rectangle(-1200,0,1200,800))==new Rectangle(-1200,40,900,470),"negative monitor coordinates supported");
+Require(QuickSwitchLayout.ClampLocation(new Point(1150,750),new Size(600,470),workArea)==new Point(600,330),"restore bounds clamp to working area");
+Require(QuickSwitchLayout.ClampLocation(new Point(-2000,30),new Size(600,470),new Rectangle(-1200,0,1200,800))==new Point(-1200,30),"restore works on negative-coordinate monitor");
 Require(QuickSwitchLayout.ClockLabel(3661)=="01:01:01" && QuickSwitchLayout.ClockLabel(0)=="00:00:00","separate live clock label");
 Require(QuickSwitchLayout.ActionLabel("todo",false,false)=="Start task" && QuickSwitchLayout.ActionLabel("paused",false,false)=="Resume task","explicit task action labels");
 Require(QuickSwitchLayout.ActionLabel("paused",false,true)=="Switch task" && QuickSwitchLayout.ActionLabel("running",false,false)=="Pause task" && QuickSwitchLayout.ActionLabel("todo",true,true)=="Action unavailable","switch, pause and blocked labels");
