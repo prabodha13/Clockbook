@@ -35,7 +35,8 @@ async function runForm(){
  assert.deepEqual(labels(),['Submit & close','Cancel','Submit & continue','Submit']);
  assert.ok(buttons(root)[0].props.style.marginRight==='auto');
  assert.ok(buttons(root)[3].props.className.includes('cb-btn-primary'));
- assert.ok(JSON.stringify(root.toJSON()).includes('today’s task'));
+ assert.ok(JSON.stringify(root.toJSON()).includes('today’s task in To Do'));
+ assert.ok(JSON.stringify(root.toJSON()).includes('Start it when you are ready'));
  await act(async()=>buttons(root)[2].props.onClick());
  assert.equal(calls.length,1);assert.equal(calls[0][10],false);assert.equal(calls[0][11],true);
  await act(async()=>buttons(root)[3].props.onClick());
@@ -66,12 +67,13 @@ async function runHandler(){
  vm.runInContext(fn('submitCompletion')+'\nthis.submit=submitCompletion;',scope);
  const call=(close=false,cont=false)=>scope.submit('old','note',null,null,null,null,null,null,null,null,close,cont);
  await call(false,true);
- assert.equal(writes[0][10],true);assert.equal(starts.length,1);assert.equal(starts[0].id,'new');
+ assert.equal(writes[0][10],true);assert.equal(starts.length,0); // even with legacy start_today=true
  assert.equal(merged[0].id,'old');assert.equal(items.filter(t=>t.id==='new').length,1);assert.equal(closes.length,0);
- scope.idleNoTrackAlertRef.current={since:1};await call(false,true);assert.equal(starts.length,1);assert.equal(items.filter(t=>t.id==='new').length,1);
- scope.idleNoTrackAlertRef.current=null;startToday=false;await call(false,true);assert.equal(starts.length,1);
+ assert.equal(items.find(t=>t.id==='new').status,'todo');assert.deepEqual(items.find(t=>t.id==='new').segments,[]);
+ scope.idleNoTrackAlertRef.current={since:1};await call(false,true);assert.equal(starts.length,0);assert.equal(items.filter(t=>t.id==='new').length,1);
+ scope.idleNoTrackAlertRef.current=null;startToday=false;await call(false,true);assert.equal(starts.length,0);
  await call(true,false);assert.equal(writes.at(-1).length,10);assert.deepEqual(closes,['old']);
  assert.ok(apiSource.includes('continueWork ? "submit-continue" : "submit"'));
  assert.ok(!app.includes('karbonCloseEnabled={!completingTask.previousDaySubmissionOnly'));
 }
-(async()=>{await runForm();await runHandler();console.log('PASS: actual submission buttons, ordinary validation, Karbon close, continuation and timer/recovery guards');})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{await runForm();await runHandler();console.log('PASS: actual submission buttons, ordinary validation, Karbon close, continuation remains To Do, no automatic timer start');})().catch(e=>{console.error(e);process.exitCode=1});
