@@ -21,14 +21,14 @@ COPY_FIELDS = (
 
 def destination(core, member, task, now):
     today = core._utc_naive_to_local(now, member).date()
-    # A paused prior-day task is being resumed today. A normal submission is
+    # A paused prior-day task is being re-planned for today. A normal submission is
     # scheduling the remaining work for the next working day, not starting it.
-    start_today = task.status != "running" and core._has_prior_day_recorded_time(task.segments, member, now)
-    day = today if start_today else today + timedelta(days=1)
-    if not start_today:
+    planned_today = task.status != "running" and core._has_prior_day_recorded_time(task.segments, member, now)
+    day = today if planned_today else today + timedelta(days=1)
+    if not planned_today:
         while day.weekday() >= 5:
             day += timedelta(days=1)
-    return day, start_today
+    return day, planned_today
 
 
 def _native_parents(db, task):
@@ -112,10 +112,9 @@ def submit_and_continue(core, db, member, task_id, payload):
         ).first()
         if not new:
             raise HTTPException(409, "Continuation already created; review your existing work")
-        today = core._utc_naive_to_local(datetime.utcnow(), member).date()
-        return {"submitted": task, "continuation": new,
-                "start_today": bool(event.changes.get("start_today") and new.execution_date == today and
-                                    new.status == "todo" and not new.segments)}
+        # Keep the legacy flag false even for old clients, which interpret it
+        # as an instruction to start the timer automatically.
+        return {"submitted": task, "continuation": new, "start_today": False}
     if task.status not in ("todo", "paused", "running"):
         raise HTTPException(409, "This task is already submitted or no longer available")
     if (task.source_calendar_event_id or task.quick_meeting_request_id or task.helped_member_id
@@ -126,7 +125,7 @@ def submit_and_continue(core, db, member, task_id, payload):
     if db.query(models.AuditEvent.id).filter_by(tenant_id=member.tenant_id, entity_type="TaskInstance",
             entity_id=task.id, action="task_reassignment_split").first():
         raise HTTPException(409, "This task has already been handed over")
-    day, start_today = destination(core, member, task, datetime.utcnow())
+    day, planned_today = destination(core, member, task, datetime.utcnow())
     native_parents = _native_parents(db, task)
     karbon_parent, slot = _karbon_mapping(core, db, member, mapping, task) if mapping else (None, None)
     if not mapping:
@@ -156,12 +155,12 @@ def submit_and_continue(core, db, member, task_id, payload):
             parent.task_links = [*(parent.task_links or []), dict(link)]
         db.add(models.AuditEvent(tenant_id=member.tenant_id, actor_member_id=member.id,
             action=ACTION, entity_type="TaskInstance", entity_id=task.id,
-            changes={"continuation_id": new.id, "execution_date": day.isoformat(), "start_today": start_today}))
+            changes={"continuation_id": new.id, "execution_date": day.isoformat(), "planned_today": planned_today, "start_today": False}))
         db.commit()
         db.refresh(submitted)
         db.refresh(new)
         core._attach_task_handover_labels(db, member, [submitted, new])
-        return {"submitted": submitted, "continuation": new, "start_today": start_today}
+        return {"submitted": submitted, "continuation": new, "start_today": False}
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Continuation could not be confirmed. Refresh ClockBook before retrying.")

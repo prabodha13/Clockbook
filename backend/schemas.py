@@ -653,7 +653,7 @@ class TaskSubmit(BaseModel):
 class TaskContinuationOut(BaseModel):
     submitted: TaskOut
     continuation: TaskOut
-    start_today: bool
+    start_today: bool  # Legacy compatibility flag; continuations never auto-start.
 
 
 class TaskStart(BaseModel):
