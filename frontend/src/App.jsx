@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
 import PersonalUtilisation, { usePersonalUtilisation, useTeamUtilisation, TeamUtilisationBars, TeamUtilisationSkeleton } from "./PersonalUtilisation.jsx";
 import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
+import { groupReportModes, auditPodOptions, auditMembersForPod, filterAuditRecords, groupAuditActivity } from "./reportPresentation.js";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
   ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, LayoutDashboard, ListTree, FileSpreadsheet, Users,
@@ -10409,7 +10410,7 @@ function ManualOverridesReportView() {
   );
 }
 
-function InactivityAuditView({ members }) {
+function InactivityAuditView({ members = [], pods = [] }) {
   const localDate = (d) => {
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -10439,6 +10440,8 @@ function InactivityAuditView({ members }) {
   const [events, setEvents] = useState(null);
   const [activityRows, setActivityRows] = useState(null);
   const [personId, setPersonId] = useState("");
+  const [podId, setPodId] = useState("");
+  const [groupByTimezone, setGroupByTimezone] = useState(true);
   const [error, setError] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -10462,15 +10465,26 @@ function InactivityAuditView({ members }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const filteredActivityRows = useMemo(() => {
-    const rows = activityRows || [];
-    return personId ? rows.filter((r) => r.member_id === personId) : rows;
-  }, [activityRows, personId]);
-
-  const filteredEvents = useMemo(() => {
-    const rows = events || [];
-    return personId ? rows.filter((e) => e.member_id === personId) : rows;
-  }, [events, personId]);
+  // The server still decides which records this user may receive. A pod
+  // selection only narrows the existing results via the permitted directory.
+  const podOptions = useMemo(() => auditPodOptions(members, pods), [members, pods]);
+  const visibleMembers = useMemo(() => auditMembersForPod(members, podId), [members, podId]);
+  useEffect(() => {
+    if (podId && !podOptions.some(option => option.id === podId)) {
+      setPodId(""); setPersonId("");
+    } else if (personId && !visibleMembers.some(member => String(member.id) === personId)) {
+      setPersonId("");
+    }
+  }, [podOptions, podId, personId, visibleMembers]);
+  const filteredActivityRows = useMemo(
+    () => filterAuditRecords(activityRows || [], members, podId, personId),
+    [activityRows, members, podId, personId]);
+  const filteredEvents = useMemo(
+    () => filterAuditRecords(events || [], members, podId, personId),
+    [events, members, podId, personId]);
+  const activityGroups = useMemo(
+    () => groupAuditActivity(filteredActivityRows, groupByTimezone),
+    [filteredActivityRows, groupByTimezone]);
 
   const summary = useMemo(() => {
     const byMember = new Map();
@@ -10492,15 +10506,7 @@ function InactivityAuditView({ members }) {
         <div className="cb-page-title cb-serif">Audit</div>
         <div className="cb-page-sub">Daily start activity plus Clockbook-detected lock, sleep, and offline gaps for people within your permitted scope. Times use each person’s configured time zone.</div>
 
-        <div style={{ display: "flex", gap: 14, alignItems: "flex-end", marginTop: 14, flexWrap: "wrap", minHeight: 64 }}>
-          <div style={{ flex: "0 0 150px" }}>
-            <div className="cb-label">Person</div>
-            <select className="cb-select" value={personId} onChange={(e) => setPersonId(e.target.value)} style={{ width: 150, minWidth: 150 }}>
-              <option value="">All people</option>
-              {[...(members || [])].sort((a, b) => a.name.localeCompare(b.name)).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-            </select>
-          </div>
-
+        <div className="cb-report-audit-filters">
           <div style={{ flex: "0 0 auto" }}>
             <div className="cb-label">Period</div>
             <div className="cb-tabs">
@@ -10520,15 +10526,38 @@ function InactivityAuditView({ members }) {
             <div><div className="cb-label">To</div><input className="cb-input" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} style={{ width: 145 }} /></div>
           </div>}
 
+          {podOptions.length > 0 && <label className="cb-report-filter-field">
+            <span className="cb-label">Pod</span>
+            <select className="cb-select" value={podId} onChange={e => { setPodId(e.target.value); setPersonId(""); }}>
+              <option value="">All permitted pods</option>
+              {podOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </select>
+          </label>}
+          <label className="cb-report-filter-field">
+            <span className="cb-label">Person</span>
+            <select className="cb-select" value={personId} onChange={e => setPersonId(e.target.value)}>
+              <option value="">All people</option>
+              {[...visibleMembers].sort((a,b) => a.name.localeCompare(b.name)).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </label>
           <button className="cb-btn cb-btn-sm" onClick={() => load(true)} disabled={isRefreshing} style={{ height: 36, padding: "0 12px", flex: "0 0 auto" }}><RotateCcw size={13} />{isRefreshing ? "Refreshing…" : "Refresh"}</button>
         </div>
       </div>
-      <div className="cb-group-head" style={{ marginTop: 18, justifyContent: "flex-start", gap: 8 }}><div className="cb-group-title">Daily start activity</div><div className="cb-group-count">{filteredActivityRows.length}</div></div>
+      <div className="cb-group-head cb-report-activity-head">
+        <div className="cb-report-activity-title"><div className="cb-group-title">Daily start activity</div><div className="cb-group-count">{filteredActivityRows.length}</div></div>
+        <label className="cb-report-group-selector"><span>Group by</span>
+          <select className="cb-select" value={groupByTimezone ? "timezone" : "none"} onChange={e => setGroupByTimezone(e.target.value === "timezone")}>
+            <option value="timezone">Time zone</option><option value="none">None</option>
+          </select>
+        </label>
+      </div>
       <div className="cb-hint" style={{ marginBottom: 10 }}>Gross login to shutdown is the full session span. Recorded inactivity is unexplained lock/sleep/offline time inside that span. Net login to shutdown is gross span less that inactivity.</div>
       {activityRows === null ? <TableSkeleton rows={3} /> : filteredActivityRows.length === 0 ? <div className="cb-empty">No login or clock-start activity was recorded in this period.</div> : (
-        <div className="cb-table-wrap" style={{ marginBottom: 18, overflowX: "hidden" }}>
-          <table className="cb-table" style={{ tableLayout: "fixed", width: "100%", minWidth: 0 }}><colgroup><col style={{ width: "15%" }} /><col style={{ width: "10%" }} /><col style={{ width: "12%" }} /><col style={{ width: "10%" }} /><col style={{ width: "11%" }} /><col style={{ width: "11%" }} /><col style={{ width: "11%" }} /><col style={{ width: "9%" }} /><col style={{ width: "11%" }} /></colgroup><thead><tr><th>Person</th><th>Date</th><th>Time zone</th><th className="num">First login</th><th className="num">First clock started</th><th className="num">Laptop turned off</th><th className="num" title="Full span from first login to inferred shutdown.">Gross login to shutdown</th><th className="num" title="Recorded unexplained inactivity inside the login-to-shutdown span.">Inactivity</th><th className="num" title="Gross login-to-shutdown span less recorded unexplained inactivity.">Net login to shutdown</th></tr></thead>
-          <tbody>{filteredActivityRows.map((r) => <tr key={`${r.member_id}-${r.date}`}><td>{r.member_name}</td><td>{formatDate(`${r.date}T12:00:00`)}</td><td>{r.timezone_name}</td><td className="num cb-mono">{r.first_login_at ? new Date(r.first_login_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: r.timezone_name }) : "—"}</td><td className="num cb-mono">{r.first_clock_at ? new Date(r.first_clock_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: r.timezone_name }) : "—"}</td><td className="num cb-mono">{r.laptop_turned_off_at ? new Date(r.laptop_turned_off_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: r.timezone_name }) : "—"}</td><td className="num cb-mono">{r.first_login_to_shutdown_seconds != null ? formatHM(r.first_login_to_shutdown_seconds) : "—"}</td><td className="num cb-mono">{r.inactivity_seconds != null ? formatHM(r.inactivity_seconds) : "—"}</td><td className="num cb-mono" style={{ fontWeight: 700 }}>{r.net_first_login_to_shutdown_seconds != null ? formatHM(r.net_first_login_to_shutdown_seconds) : "—"}</td></tr>)}</tbody></table>
+        <div className="cb-table-wrap cb-report-activity-table">
+          <table className="cb-table" style={{ minWidth: groupByTimezone ? 1040 : 1200 }}><thead><tr><th>Person</th><th>Date</th>{!groupByTimezone && <th>Time zone</th>}<th className="num">First login</th><th className="num">First clock started</th><th className="num">Laptop turned off</th><th className="num" title="Full span from first login to inferred shutdown.">Gross login to shutdown</th><th className="num" title="Recorded unexplained inactivity inside the login-to-shutdown span.">Inactivity</th><th className="num" title="Gross login-to-shutdown span less recorded unexplained inactivity.">Net login to shutdown</th></tr></thead>
+          <tbody>{activityGroups.map(group => <Fragment key={group.key}>
+          {groupByTimezone && <tr className="cb-report-zone-row"><td colSpan={8}><div className="cb-report-zone-band"><Clock size={15} /><strong>{group.timezone}</strong><span className="cb-report-zone-count">{group.people} {group.people === 1 ? "person" : "people"}</span></div></td></tr>}
+          {group.rows.map((r) => <tr key={`${r.member_id}-${r.date}`}><td>{r.member_name}</td><td>{formatDate(`${r.date}T12:00:00`)}</td>{!groupByTimezone && <td>{r.timezone_name}</td>}<td className="num cb-mono">{r.first_login_at ? new Date(r.first_login_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: r.timezone_name }) : "—"}</td><td className="num cb-mono">{r.first_clock_at ? new Date(r.first_clock_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: r.timezone_name }) : "—"}</td><td className="num cb-mono">{r.laptop_turned_off_at ? new Date(r.laptop_turned_off_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: r.timezone_name }) : "—"}</td><td className="num cb-mono">{r.first_login_to_shutdown_seconds != null ? formatHM(r.first_login_to_shutdown_seconds) : "—"}</td><td className="num cb-mono">{r.inactivity_seconds != null ? formatHM(r.inactivity_seconds) : "—"}</td><td className="num cb-mono" style={{ fontWeight: 700 }}>{r.net_first_login_to_shutdown_seconds != null ? formatHM(r.net_first_login_to_shutdown_seconds) : "—"}</td></tr>)}</Fragment>)}</tbody></table>
         </div>
       )}
       {enabled === false && <div className="cb-notice">Audit recording is currently off. An authorised Admin can turn it on from Settings.</div>}
@@ -11272,6 +11301,44 @@ function ConnectionDiagnosticsView() {
   </div>;
 }
 
+function ReportGroupNavigation({ available, value, onChange }) {
+  const groups = groupReportModes(available);
+  const [open, setOpen] = useState("");
+  const rootRef = useRef(null);
+  const triggerRefs = useRef({});
+  useEffect(() => {
+    const dismiss = event => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen("");
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+  const icons = { people: Users, audit: ShieldCheck, performance: BarChart3 };
+  return <nav className="cb-report-group-nav" aria-label="Reports view" ref={rootRef}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(""); }}
+    onKeyDown={e => { if (e.key === "Escape" && open) { e.preventDefault(); triggerRefs.current[open]?.focus(); setOpen(""); } }}>
+    {groups.map(group => {
+      const active = group.items.some(item => item.value === value);
+      const expanded = open === group.id;
+      const Icon = icons[group.id];
+      return <div className="cb-report-group" key={group.id}>
+        <button ref={node => { triggerRefs.current[group.id] = node; }} type="button" className={`cb-report-group-button${active ? " active" : ""}`}
+          aria-expanded={expanded} onClick={() => setOpen(expanded ? "" : group.id)}>
+          <Icon size={15} aria-hidden="true" /><span>{group.label}</span><ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {expanded && <div className="cb-report-group-menu" aria-label={group.label}>
+          {group.items.map(item => <button type="button" key={item.value}
+            className={`cb-report-group-option${item.value === value ? " active" : ""}`}
+            aria-current={item.value === value ? "page" : undefined}
+            onClick={() => { onChange(item.value); setOpen(""); triggerRefs.current[group.id]?.focus(); }}>
+            <span>{item.label}</span>{item.value === value && <Check size={14} aria-hidden="true" />}
+          </button>)}
+        </div>}
+      </div>;
+    })}
+  </nav>;
+}
+
 function SuperAdminReportsView({ members, pods = [], clients = [], realIsSuperAdmin = false, demoAdmin = false, allowedModes = ["help", "overrides", "inactivity", "integrity"] }) {
   const available = [
     { value: "help", label: "Help activity" },
@@ -11290,9 +11357,9 @@ function SuperAdminReportsView({ members, pods = [], clients = [], realIsSuperAd
   return (
     <div>
       {available.length > 1 && <div style={{ marginBottom: 16 }}>
-        <StableSaaSTabs value={mode} onChange={setMode} ariaLabel="Reports view" options={available} />
+        <ReportGroupNavigation available={available} value={mode} onChange={next => { if (available.some(item => item.value === next)) setMode(next); }} />
       </div>}
-      {mode === "help" ? <HelpReportView /> : mode === "overrides" ? <ManualOverridesReportView /> : mode === "inactivity" ? <InactivityAuditView members={members} /> : mode === "integrity" ? <TimeIntegrityAuditView members={members} pods={pods} clients={clients} canRepairLockedTime={realIsSuperAdmin} /> : mode === "workload" ? <ClientWorkloadReportView pods={pods} /> : mode === "activity-trends" && allowedModes.includes(mode) ? <ActivityTimeTrends key={String(demoAdmin)} pods={pods} demoAdmin={demoAdmin} /> : <ConnectionDiagnosticsView />}
+      {mode === "help" ? <HelpReportView /> : mode === "overrides" ? <ManualOverridesReportView /> : mode === "inactivity" ? <InactivityAuditView members={members} pods={pods} /> : mode === "integrity" ? <TimeIntegrityAuditView members={members} pods={pods} clients={clients} canRepairLockedTime={realIsSuperAdmin} /> : mode === "workload" ? <ClientWorkloadReportView pods={pods} /> : mode === "activity-trends" && allowedModes.includes(mode) ? <ActivityTimeTrends key={String(demoAdmin)} pods={pods} demoAdmin={demoAdmin} /> : <ConnectionDiagnosticsView />}
     </div>
   );
 }
