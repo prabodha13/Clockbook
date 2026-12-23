@@ -1437,7 +1437,7 @@ function TaskRow({ task, now, currentUser, members, onStart, onPause, onComplete
   const isHelpEntry = task.task_type === "Non-billable: Colleague Support";
   const withinHelpGraceWindow = isHelpEntry && task.submitted_at && (now - new Date(task.submitted_at).getTime()) <= 30 * 60 * 1000;
   return (
-    <div className="cb-row cb-task-row" data-task-id={task.id} tabIndex={-1}>
+    <div className={`cb-row cb-task-row${task.status === "running" ? " cb-task-row-running" : ""}`} data-task-id={task.id} tabIndex={-1}>
       <div className="cb-row-main">
         {!hideClient && <div className="cb-row-client"><Building2 size={11} />{taskClientLabel(task)}</div>}
         <div className="cb-row-task" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -2131,6 +2131,23 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
   const dashboardControlsRef = useRef(null);
   const dashboardRef = useRef(null);
   useEffect(() => { setQuickSearchOpen(false); }, [viewFilter, correctionScope]);
+  // Only the mounted dashboard owns Ctrl+K. Never move focus behind a dialog or tour.
+  useEffect(() => {
+    const focusDashboardSearch = (event) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || !event.ctrlKey ||
+        event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "k") return;
+      if (tourOpen || document.querySelector('.cb-overlay, [role="dialog"][aria-modal="true"]')) return;
+      const input = quickSearchRef.current?.querySelector('input[type="search"]');
+      if (!input || input.disabled || !input.getClientRects().length) return;
+      event.preventDefault();
+      input.focus();
+      input.select();
+      setQuickSearchOpen(true);
+    };
+    window.addEventListener("keydown", focusDashboardSearch);
+    return () => window.removeEventListener("keydown", focusDashboardSearch);
+  }, [tourOpen]);
+
 
   const birthday = useBirthday(currentUser, localClock);
   const firstName = (currentUser.name || "there").trim().split(/\s+/)[0];
@@ -2321,15 +2338,16 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
         <Search size={16} aria-hidden="true" />
         <input spellCheck={false} lang="en"
           className="cb-input" type="search"
-          aria-label="Search client or task" placeholder="Search client or task…"
+          aria-label="Search client or task" aria-keyshortcuts="Control+K" placeholder="Search client or task…"
           aria-expanded={quickDropdownOpen} aria-controls={quickDropdownOpen ? "dashboard-quick-results" : undefined}
           value={taskSearch}
           onFocus={() => setQuickSearchOpen(true)}
           onClick={() => setQuickSearchOpen(true)}
           onChange={e => { setTaskSearch(e.target.value); setQuickSearchOpen(true); }}
-          style={{ width: "100%", paddingLeft: 36, paddingRight: taskSearch ? 36 : 12 }}
+          style={{ width: "100%", paddingLeft: 36, paddingRight: taskSearch ? 92 : 66 }}
         />
         {taskSearch && <button type="button" aria-label="Clear task search" title="Clear search" className="cb-quick-task-clear" onClick={clearDashboardSearch}><X size={15}/></button>}
+        <kbd className="cb-quick-task-shortcut" aria-hidden="true">Ctrl+K</kbd>
       </div>
       {quickDropdownOpen && <div id="dashboard-quick-results" className="cb-quick-task-results" role="region" aria-label="Matching active tasks">
         {renderQuickResults("In progress", quickProgress)}

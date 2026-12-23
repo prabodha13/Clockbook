@@ -42,7 +42,7 @@ export function PersonalUtilisationVisibility({ memberId }) {
   </div>;
 }
 
-export function UtilisationBar({ name, metric, partial, dayClosed = false }) {
+export function UtilisationBar({ name, metric, partial, dayClosed = false, compact = false }) {
   if (!metric) return null;
   const billable = name === 'Billable utilisation';
   const targetLabel = billable ? 'Minimum target' : 'Target';
@@ -56,15 +56,19 @@ export function UtilisationBar({ name, metric, partial, dayClosed = false }) {
   const varianceClass = !applicable ? undefined : met ? 'cb-utilisation-met' : dayClosed ? 'cb-utilisation-shortfall' : 'cb-utilisation-pending';
   const varianceTime = seconds => seconds < 30 && seconds > 0 ? '<1m' : fmt(seconds);
   const varianceLabel = !applicable ? 'No applicable target' : excess > 0 ? `Variance: +${varianceTime(excess)} · ${targetLabel} exceeded` : met ? `Variance: 0m · ${targetLabel} achieved` : `Variance: −${varianceTime(remaining)}`;
-  return <div className="cb-personal-metric">
+  return <div className={`cb-personal-metric${compact ? ' cb-personal-metric-compact' : ''}`}>
     <div className="cb-personal-metric-line"><strong>{name}</strong><span className="cb-hint">{targetLabel}: {pct(metric.expected_utilisation)}</span></div>
+    {compact && <div className="cb-personal-metric-line cb-personal-actual-line">
+      <div className="cb-personal-actual-value"><strong className="cb-mono">{pct(metric.utilisation)}</strong><span className="cb-hint">Actual utilisation</span></div>
+      <span className="cb-hint cb-personal-target-progress">{achieved == null ? 'Target progress: N/A' : `${pct(achieved)} ${progressLabel}`}</span>
+    </div>}
     <div className="cb-personal-track" role="progressbar" aria-label={`${name} ${progressLabel === 'of target' ? 'target' : 'minimum target'} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={achieved == null ? undefined : width} aria-valuetext={achieved == null ? 'No applicable target' : `${pct(achieved)} ${progressLabel} achieved`}>
       <div className="cb-personal-fill" style={{width:`${width}%`}}>
-        <strong className="cb-personal-value cb-mono" aria-hidden="true">{achieved == null ? 'N/A' : `${pct(achieved)} ${progressLabel}`}</strong>
+        {!compact && <strong className="cb-personal-value cb-mono" aria-hidden="true">{achieved == null ? 'N/A' : `${pct(achieved)} ${progressLabel}`}</strong>}
       </div>
     </div>
     <div className="cb-personal-metric-line cb-hint"><span>{fmt(metric.progress_seconds)} / {fmt(metric.target_seconds)}</span><span className={varianceClass}>{varianceLabel}</span></div>
-    <div className="cb-hint cb-utilisation-actual">Actual utilisation: {pct(metric.utilisation)}</div>
+    {!compact && <div className="cb-hint cb-utilisation-actual">Actual utilisation: {pct(metric.utilisation)}</div>}
     {partial && <div className="cb-hint">Configured target days only</div>}
   </div>;
 }
@@ -135,8 +139,8 @@ export default function PersonalUtilisation({ snapshot, memberName }) {
       </div>
     </div>
     {summary.has_capacity ? <div className={`cb-personal-grid${summary.billable ? '' : ' cb-personal-grid-single'}`}>
-      <UtilisationBar name="Overall utilisation" metric={summary.overall} dayClosed={data.day_closed === true}/>
-      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
+      <UtilisationBar compact name="Overall utilisation" metric={summary.overall} dayClosed={data.day_closed === true}/>
+      <UtilisationBar compact name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
     {!memberName && <div className="cb-hint">Consistent utilisation and accurate time recording are expected. Unexplained gaps in working time may be subject to management review.</div>}

@@ -51,3 +51,10 @@
 .cb-dashboard .cb-personal-utilisation { padding-block: 9px; margin-bottom: 12px; gap: 6px; }
 .cb-dashboard .cb-personal-heading { padding-bottom: 5px; }
 .cb-dashboard .cb-personal-metric { gap: 4px; }
+
+/* Personal dashboard: make actual utilisation distinct from progress towards the target. */
+.cb-personal-metric-compact .cb-personal-actual-line { align-items: baseline; gap: 4px 12px; }
+.cb-personal-actual-value { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
+.cb-personal-actual-value > strong { font-size: 23px; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
+.cb-personal-target-progress { font-weight: 600; }
+.cb-personal-metric-compact .cb-personal-track { height: 8px; border-radius: 5px; }
