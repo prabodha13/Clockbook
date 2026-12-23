@@ -12062,9 +12062,20 @@ function IdleNoTrackModal({ alert, members, currentUser, onSnooze, onStartNew, o
   );
 }
 
+// Keep this rule aligned with the server's _task_belongs_to_local_work_date.
+function taskEligibleForRecovery(task, memberId, todayKey, timeZone) {
+  if (!task || task.owner_id !== memberId || !["todo", "paused"].includes(task.status) || !todayKey) return false;
+  const segments = task.segments || [];
+  if (segments.some(seg => workDateKeyInTimeZone(seg?.start, timeZone) === todayKey)) return true;
+  if (segments.length) return false;
+  if (task.execution_date) return task.execution_date === todayKey;
+  if (task.plan_for_later) return false;
+  return workDateKeyInTimeZone(task.created_at, timeZone) === todayKey;
+}
+
 function ForgottenTimeRecoveryModal({
   gapMs, tasks, currentUser, clients, templates, members, bankAccounts, roles, taskTypes,
-  onAddClient, onClose, onRecoverSplit, onCreateRecoveryTask, previewOnly = false,
+  onAddClient, onClose, onRecoverSplit, onCreateRecoveryTask, previewOnly = false, now = Date.now(),
 }) {
   // Recovery allocations are whole seconds. Always round down so the requested amount can
   // never exceed the exact active/no-timer window by a fractional second.
@@ -12075,24 +12086,20 @@ function ForgottenTimeRecoveryModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const timeZone = currentUser?.timezone_name || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const todayKey = workDateKeyInTimeZone(now, timeZone);
   const eligibleTasks = useMemo(() => {
-    const timeZone = currentUser?.timezone_name || Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const todayKey = workDateKeyInTimeZone(new Date(), timeZone);
-    const belongsToToday = (task) => {
-      if (workDateKeyInTimeZone(task.created_at, timeZone) === todayKey) return true;
-      return (task.segments || []).some((seg) => workDateKeyInTimeZone(seg?.start, timeZone) === todayKey);
-    };
     const combined = [...(tasks || []), ...createdTasks];
     const seen = new Set();
     return combined.filter((t) => {
       if (!t || seen.has(t.id)) return false;
       seen.add(t.id);
-      return t.owner_id === currentUser.id && (t.status === "paused" || t.status === "todo") && belongsToToday(t);
+      return taskEligibleForRecovery(t, currentUser.id, todayKey, timeZone);
     }).sort((a, b) => {
       const rank = (t) => t.status === "paused" ? 0 : 1;
       return rank(a) - rank(b) || String(a.client_name || "").localeCompare(String(b.client_name || "")) || String(a.name || "").localeCompare(String(b.name || ""));
     });
-  }, [tasks, createdTasks, currentUser.id, currentUser?.timezone_name]);
+  }, [tasks, createdTasks, currentUser.id, todayKey, timeZone]);
 
   const [allocations, setAllocations] = useState(() => [{ id: 1, taskId: "", seconds: 0 }]);
 
@@ -12141,6 +12148,10 @@ function ForgottenTimeRecoveryModal({
     }));
     if (normalized.some((row) => !row.task_id)) {
       setError("Select a task for every recovery allocation.");
+      return;
+    }
+    if (normalized.some(row => !eligibleTasks.some(task => task.id === row.task_id))) {
+      setError("A selected task is no longer available for today's recovery. Select another task.");
       return;
     }
     if (new Set(normalized.map((row) => row.task_id)).size !== normalized.length) {
@@ -15781,6 +15792,7 @@ export default function App() {
       )}
       {showForgottenRecoveryPreview && realIsSuperAdmin && superAdminViewMode === "super_admin" && (
         <ForgottenTimeRecoveryModal
+          now={now}
           gapMs={30 * 60 * 1000}
           tasks={tasks}
           currentUser={effectiveCurrentUser}
@@ -15807,6 +15819,7 @@ export default function App() {
       )}
       {showForgottenRecovery && forgotToTrackGapMsRef.current != null && !sleepAlert && (
         <ForgottenTimeRecoveryModal
+          now={now}
           gapMs={recoveryEligibleWindows ? recoveryEligibleWindows.reduce((acc,w) => acc + (w.end-w.start), 0) : forgotToTrackGapMsRef.current}
           tasks={tasks}
           currentUser={effectiveCurrentUser}
