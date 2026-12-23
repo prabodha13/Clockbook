@@ -179,8 +179,8 @@ export function TeamUtilisationBars({ data, period }) {
   if (!summary) return null;
   return <div className="cb-team-utilisation">
     {summary.has_capacity ? <div className="cb-personal-grid">
-      <UtilisationBar name="Overall utilisation" metric={summary.overall} dayClosed={data.day_closed === true}/>
-      <UtilisationBar name="Billable utilisation" metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
+      <UtilisationBar name="Overall utilisation" compact metric={summary.overall} dayClosed={data.day_closed === true}/>
+      <UtilisationBar name="Billable utilisation" compact metric={summary.billable} partial={summary.partial_billable_target} dayClosed={data.day_closed === true}/>
     </div> : <div className="cb-hint">No scheduled capacity for this period.</div>}
     {data.capacity_may_be_incomplete && <div className="cb-hint">Leave or public holiday adjustments may be incomplete.</div>}
   </div>;
@@ -190,11 +190,11 @@ export function TeamUtilisationBars({ data, period }) {
 export function TeamUtilisationSkeleton() {
   return <div className="cb-team-utilisation" role="status" aria-label="Loading team utilisation" aria-busy="true">
     <div className="cb-personal-grid" aria-hidden="true">
-      {[0, 1].map(key => <div className="cb-personal-metric" key={key}>
+      {[0, 1].map(key => <div className="cb-personal-metric cb-personal-metric-compact" key={key}>
         <div className="cb-personal-metric-line"><div className="cb-skeleton-bar cb-util-skeleton-title"/><div className="cb-skeleton-bar cb-util-skeleton-target"/></div>
+        <div className="cb-personal-metric-line cb-personal-actual-line"><div className="cb-skeleton-bar cb-util-skeleton-actual"/><div className="cb-skeleton-bar cb-util-skeleton-target"/></div>
         <div className="cb-skeleton-bar cb-util-skeleton-track"/>
         <div className="cb-personal-metric-line"><div className="cb-skeleton-bar cb-util-skeleton-meta"/><div className="cb-skeleton-bar cb-util-skeleton-meta"/></div>
-        <div className="cb-skeleton-bar cb-util-skeleton-actual"/>
       </div>)}
     </div>
   </div>;

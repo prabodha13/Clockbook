@@ -19,10 +19,9 @@
 
 .cb-team-utilisation-controls { display:flex; align-items:center; justify-content:flex-end; gap:10px; flex-wrap:wrap; padding:8px 12px; border-bottom:1px solid var(--line); }
 .cb-team-utilisation-controls label { display:flex; align-items:center; gap:6px; font-size:12px; }
-.cb-team-utilisation-row > td { padding: 4px 12px 10px !important; }
-.cb-team-utilisation { background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:8px 12px; display:grid; gap:5px; }
-.cb-team-utilisation .cb-personal-track { height:20px; }
-.cb-team-utilisation .cb-personal-value { font-size:11px; }
+.cb-team-utilisation-row > td { padding: 4px 12px 8px !important; }
+.cb-team-utilisation { background:var(--paper); border:1px solid var(--line); border-radius:6px; padding:6px 12px; display:grid; gap:4px; }
+
 
 .cb-utilisation-met { color: var(--green); font-weight: 600; }
 
@@ -37,9 +36,9 @@
 /* Keep the controls stationary when the team utilisation request is pending. */
 .cb-util-skeleton-title { width: 30%; height: 15px; }
 .cb-util-skeleton-target { width: 18%; height: 15px; }
-.cb-util-skeleton-track { width: 100%; height: 20px; border-radius: 6px; }
+.cb-util-skeleton-track { width: 100%; height: 6px; border-radius: 5px; }
 .cb-util-skeleton-meta { width: 26%; height: 15px; }
-.cb-util-skeleton-actual { width: 28%; height: 16px; }
+.cb-util-skeleton-actual { width: 28%; height: 22px; }
 @media (prefers-reduced-motion: reduce) { .cb-team-utilisation .cb-skeleton-bar { animation: none; } }
 
 /* A compact heading treatment for the personal dashboard only. */
@@ -52,9 +51,14 @@
 .cb-dashboard .cb-personal-heading { padding-bottom: 5px; }
 .cb-dashboard .cb-personal-metric { gap: 4px; }
 
-/* Personal dashboard: make actual utilisation distinct from progress towards the target. */
+/* Dashboard utilisation: make actual utilisation distinct from progress towards the target. */
 .cb-personal-metric-compact .cb-personal-actual-line { align-items: baseline; gap: 4px 12px; }
 .cb-personal-actual-value { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; }
 .cb-personal-actual-value > strong { font-size: 23px; line-height: 1.15; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cb-personal-target-progress { font-weight: 600; }
 .cb-personal-metric-compact .cb-personal-track { height: 8px; border-radius: 5px; }
+
+/* Team rows repeat the personal presentation with a smaller figure and track. */
+.cb-team-utilisation .cb-personal-metric-compact { gap: 4px; }
+.cb-team-utilisation .cb-personal-actual-value > strong { font-size: 19px; }
+.cb-team-utilisation .cb-personal-metric-compact .cb-personal-track { height: 6px; }
