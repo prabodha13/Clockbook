@@ -8,8 +8,8 @@ function find(name){let found;function visit(n){if(ts.isFunctionDeclaration(n)&&
 function walk(n){return n&&typeof n==='object'?[n,...(Array.isArray(n)?n:n.children||[]).flatMap(walk)]:[]}
 function text(n){return typeof n==='string'?n:Array.isArray(n)?n.map(text).join(' '):n?.children?text(n.children):''}
 let index=0,overrides={},writes=[],state={},setup=[];
-const scope=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:props||{},children}),Fragment:'fragment'},useState:init=>{const i=index++;return [Object.hasOwn(overrides,i)?overrides[i]:typeof init==='function'?init():init,x=>state[i]=x]},useEffect:()=>{},useMemo:f=>f(),useRef:init=>({current:init}),api:{saveKarbonWorkTypeRules:async(rules,revision)=>{scope.saved={rules,revision};return {rules,revision};}},Date,X:'X',Plus:'Plus',Search:'Search',FileSpreadsheet:'FileSpreadsheet',ClientRow:'ClientRow',ClientImportModal:'ClientImportModal',SearchableSelect:'SearchableSelect',taskNamePlaceholder:()=>'',isAdminRole:()=>false,BUILTIN_HELPING_TASK_TYPE:'Helping',PERIOD_TYPE_OPTIONS:[]});
-vm.runInContext(ts.transpileModule(find('NewTaskModal')+'\n'+find('Clients')+'\n'+find('KarbonWorkTypeRules'),{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2020},fileName:'modal.jsx'}).outputText+'\nthis.modal=NewTaskModal;this.clients=Clients;this.rules=KarbonWorkTypeRules;',scope);
+const scope=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:props||{},children}),Fragment:'fragment'},useState:init=>{const i=index++;return [Object.hasOwn(overrides,i)?overrides[i]:typeof init==='function'?init():init,x=>state[i]=x]},useEffect:()=>{},useMemo:f=>f(),useRef:init=>({current:init}),api:{saveKarbonWorkTypeRules:async(rules,revision)=>{scope.saved={rules,revision};return {rules,revision};}},Date,X:'X',Plus:'Plus',Search:'Search',FileSpreadsheet:'FileSpreadsheet',ClientDetail:'ClientDetail',ClientDialog:'ClientDialog',Building2:'Building2',ChevronRight:'ChevronRight',Edit3:'Edit3',Trash2:'Trash2',ClientImportModal:'ClientImportModal',SearchableSelect:'SearchableSelect',taskNamePlaceholder:()=>'',isAdminRole:()=>false,BUILTIN_HELPING_TASK_TYPE:'Helping',PERIOD_TYPE_OPTIONS:[]});
+vm.runInContext(ts.transpileModule(find('NewTaskModal')+'\n'+find('Clients')+'\n'+find('ClientDetail').replace('function ClientDetail(', 'function DetailTest(')+'\n'+find('KarbonWorkTypeRules'),{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2020},fileName:'modal.jsx'}).outputText+'\nthis.modal=NewTaskModal;this.clients=Clients;this.rules=KarbonWorkTypeRules;this.detail=DetailTest;',scope);
 const sub={id:'sub1',name:'Bank reconciliation',requires_bank_account:true,role:'Reviewer',task_type:'Bookkeeping',tracks_number_label:'Transactions',period_types:[]};
 const t1={id:'tpl1',name:'Standard bookkeeping',field:'Accounting',tasks:[sub]},t2={id:'tpl2',name:'Other template',field:'Accounting',tasks:[]};
 const props={clients:[{id:'client1',name:'Synthetic',code:'TEST01'}],templates:[t1,t2],bankAccounts:[],members:[],roles:[{id:'r',name:'Reviewer'}],taskTypes:[{id:'t',name:'Bookkeeping'}],currentUser:{id:'member1',name:'Synthetic user',role:'staff'},onClose:()=>{},onCreate:async(...args)=>writes.push(args),onAddClient:async()=>{throw Error('unexpected create')},onKarbonSetup:k=>setup.push(k)};
@@ -67,7 +67,39 @@ const button=(nodes,t)=>nodes.find(n=>n.type==='button'&&text(n)===t);
  nodes=render({...missing,setupAllowed:false});assert.ok(!button(nodes,'Set up client'));
  index=0;overrides={};nodes=walk(scope.clients({clients:[],tasks:[],bankAccounts:[],karbonSetup:{kind:'client',code:'NEW01',name:'New synthetic client'}}));
  assert.equal(nodes.find(n=>n.type==='input'&&n.props.placeholder==='New client name').props.value,'New synthetic client');assert.equal(nodes.find(n=>n.type==='input'&&n.props.placeholder==='Client code').props.value,'NEW01');
- index=0;nodes=walk(scope.clients({clients:props.clients,tasks:[],bankAccounts:[],karbonSetup:{kind:'bank',code:'TEST01'}}));assert.equal(nodes.find(n=>n.type==='ClientRow').props.initialExpanded,true);
- index=0;nodes=walk(scope.clients({clients:props.clients,tasks:[],bankAccounts:[]}));assert.equal(nodes.find(n=>n.type==='input'&&n.props.placeholder==='Client code').props.value,'');assert.equal(nodes.find(n=>n.type==='ClientRow').props.initialExpanded,false);
+ index=0;nodes=walk(scope.clients({clients:props.clients,tasks:[],bankAccounts:[],karbonSetup:{kind:'bank',code:'TEST01'}}));assert.equal(nodes.find(n=>n.type==='ClientDetail').props.client.id,'client1');
+ index=0;nodes=walk(scope.clients({clients:props.clients,tasks:[],bankAccounts:[]}));assert.ok(!nodes.find(n=>n.type==='ClientDetail'));assert.ok(!nodes.find(n=>n.type==='ClientDialog'));assert.ok(nodes.some(n=>n.type==='button'&&text(n).trim()==='New client'));
+ // Directory sorting, search, counts, and unchanged action visibility.
+ const cp=[{id:'z',name:'Zeta',code:'Z01',pod_id:'p'},{id:'b',name:'beta',code:'B01'},{id:'a',name:'Alpha',code:''}];
+ const directory={clients:cp,tasks:[{client_id:'z'},{client_id:'z'}],bankAccounts:[{id:'bank',client_id:'z',name:'Test bank'}],pods:[{id:'p',name:'Pod A'}]};
+ const renderClients=(flags={},values={})=>{index=0;overrides=values;state={};return walk(scope.clients({...directory,...flags}));};
+ const listed=n=>n.filter(x=>x.type==='button'&&x.props.className==='cb-client-table-name').map(x=>text(x).trim());
+ nodes=renderClients();assert.deepEqual(listed(nodes),['Alpha','beta','Zeta']);
+ assert.ok(!nodes.some(n=>n.type==='button'&&text(n).trim()==='Import CSV'));
+ assert.ok(!nodes.some(n=>n.type==='th'&&text(n)==='Pod'));
+ nodes=renderClients({isAdmin:true});assert.ok(nodes.some(n=>n.type==='button'&&text(n).trim()==='Import CSV'));assert.ok(nodes.some(n=>n.type==='th'&&text(n)==='Pod'));
+ assert.ok(nodes.some(n=>n.type==='th'&&text(n)==='Bank accounts'));
+ nodes=renderClients({}, {6:'desc'});assert.deepEqual(listed(nodes),['Zeta','beta','Alpha']);
+ nodes=renderClients({}, {7:'missing'});assert.deepEqual(listed(nodes),['Alpha']);
+ nodes=renderClients({}, {2:'b01'});assert.deepEqual(listed(nodes),['beta']);
+ nodes=renderClients({isAdmin:true}, {8:'z'});let detail=nodes.find(n=>n.type==='ClientDetail');
+ assert.equal(detail.props.taskCount,2);assert.equal(detail.props.bankAccounts.length,1);assert.equal(detail.props.client.id,'z');
+ const detailProps={...detail.props, onAddAccount:async(...args)=>writes.push(args)};
+ const renderDetail=(flags={},values={})=>{index=0;overrides=values;state={};return walk(scope.detail({...detailProps,...flags}));};
+ for(const admin of [false,true]) for(const assign of [false,true]){
+   nodes=renderDetail({isAdmin:admin,canAssignPod:assign});
+   const buttons=nodes.filter(n=>n.type==='button').map(n=>text(n).trim());
+   assert.equal(buttons.includes('Edit'),admin);
+   assert.equal(buttons.includes('Merge a duplicate into this client'),admin);
+   assert.equal(buttons.includes('Delete client'),admin);
+   assert.equal(nodes.some(n=>n.props?.['aria-label']==='Delete bank account Test bank'),admin);
+   assert.equal(nodes.some(n=>n.type==='select'&&n.props['aria-label']==='Client pod'),assign);
+   assert.ok(buttons.includes('Add bank account'));
+   if(admin)assert.equal(nodes.find(n=>n.type==='button'&&text(n).trim()==='Delete client').props.disabled,true);
+ }
+ nodes=renderDetail({isAdmin:false},{0:'New bank'});
+ await nodes.find(n=>n.type==='form').props.onSubmit({preventDefault(){}});
+ assert.deepEqual(writes.at(-1),['z','New bank']);
+ console.log('PASS: client directory A–Z/Z–A, search, missing codes, counts, admin guards, pod assignment and existing bank account callback');
  console.log('PASS: mandatory/suggested template selection, guarded submissions, bank and client setup prompts, existing Clients workflow and normal form isolation');
 })().catch(e=>{console.error(e);process.exitCode=1});
