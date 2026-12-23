@@ -12,6 +12,30 @@ internal static class QuickSwitchLayout
     internal static int RowHeight(int twoTitleLines, int detail, int gap, int padding, int minimum)
         => Math.Min(255, Math.Max(minimum, twoTitleLines + detail + gap + padding));
 
+    // Compact to at most six visible rows; an empty list still reserves one
+    // comfortable message row. Manual window bounds are managed by the form.
+    internal static int FitHeight(int fixedHeight,int rowHeight,int count,int minimum,int maximum)
+        => Math.Clamp(fixedHeight+Math.Clamp(count,1,6)*rowHeight,minimum,maximum);
+
+    // WM_NCHITTEST values. A zero means defer to the normal client handling.
+    internal static int ResizeHit(int x,int y,int width,int height,int edge)
+    {
+        if(x<0||y<0||x>=width||y>=height) return 0;
+        bool left=x<edge,right=x>=width-edge,top=y<edge,bottom=y>=height-edge;
+        return top&&left?13:top&&right?14:bottom&&left?16:bottom&&right?17:left?10:right?11:top?12:bottom?15:0;
+    }
+
+    internal static string ClockLabel(long elapsed)
+    {
+        elapsed=Math.Max(0,elapsed);
+        return $"{elapsed/3600:00}:{elapsed/60%60:00}:{elapsed%60:00}";
+    }
+
+    // Status-sensitive wording only. The existing Act/RefreshIntent guards
+    // remain the sole path through which the selected task can change a timer.
+    internal static string ActionLabel(string status,bool blocked,bool switching)
+        => blocked?"Action unavailable":status=="running"?"Pause task":switching?"Switch task":status=="paused"?"Resume task":"Start task";
+
     // Reserve at most two title lines; the renderer ellipsizes the second line.
     // Use text elements rather than UTF-16 offsets so emoji and combined letters
     // are not split. The width predicate uses the actual scaled font.

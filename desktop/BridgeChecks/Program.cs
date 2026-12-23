@@ -70,6 +70,16 @@ Require(QuickSwitchLayout.WrapTitle("12345678901234567890",s=>s.Length<=10)==("1
 Require(QuickSwitchLayout.WrapTitle("A😀BC",s=>s.Length<=3)==("A😀","BC"),"task title never splits a surrogate pair");
 Require(QuickSwitchLayout.WrapTitle("A\r\nB",s=>s.Length<=4)==("A  B",""),"embedded newline is rendered safely");
 Require(QuickSwitchLayout.TimeLabel(3660)=="1h 01m" && QuickSwitchLayout.TimeLabel(0)=="0m","compact recorded time labels");
+Require(QuickSwitchLayout.FitHeight(260,64,0,320,800)==324,"empty state fits one message row");
+Require(QuickSwitchLayout.FitHeight(260,64,3,320,800)==452,"three tasks fit naturally");
+Require(QuickSwitchLayout.FitHeight(260,64,30,320,800)==644,"long lists fit six rows and scroll");
+Require(QuickSwitchLayout.FitHeight(260,64,30,320,500)==500,"auto fit stays inside working area");
+Require(QuickSwitchLayout.ResizeHit(0,0,600,470,7)==13 && QuickSwitchLayout.ResizeHit(599,469,600,470,7)==17,"native corner resize handles");
+Require(QuickSwitchLayout.ResizeHit(0,200,600,470,7)==10 && QuickSwitchLayout.ResizeHit(300,469,600,470,7)==15,"native edge resize handles");
+Require(QuickSwitchLayout.ResizeHit(300,200,600,470,7)==0 && QuickSwitchLayout.ResizeHit(-1,200,600,470,7)==0,"interior and outside do not resize");
+Require(QuickSwitchLayout.ClockLabel(3661)=="01:01:01" && QuickSwitchLayout.ClockLabel(0)=="00:00:00","separate live clock label");
+Require(QuickSwitchLayout.ActionLabel("todo",false,false)=="Start task" && QuickSwitchLayout.ActionLabel("paused",false,false)=="Resume task","explicit task action labels");
+Require(QuickSwitchLayout.ActionLabel("paused",false,true)=="Switch task" && QuickSwitchLayout.ActionLabel("running",false,false)=="Pause task" && QuickSwitchLayout.ActionLabel("todo",true,true)=="Action unavailable","switch, pause and blocked labels");
 Require(await Rejected(async () => {using var client=await Open(origin);}),"no unsolicited connections before pairing");
 string code = bridge.NewCode();
 Require(code.Length == 64,"256-bit one-time code");
