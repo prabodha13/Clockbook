@@ -40,3 +40,21 @@ assert.ok(render({compact:true, metric:{...metric, target_achieved:125, utilisat
 assert.ok(render({compact:true, metric:{...metric, target_seconds:0,target_achieved:null, utilisation:null}}).includes('Target progress: N/A'));
 assert.ok(render({compact:true, dayClosed:true}).includes('cb-utilisation-shortfall'));
 console.log('Dashboard shortcut, modal guards, running highlight, and utilisation presentation checks passed');
+
+// The segmented display may change, but the role checks and actions must not.
+const toolbar = app.slice(app.indexOf('<div className="cb-dashboard-view-controls">'), app.indexOf('{viewFilter !== "team" && taskSearchControl}'));
+assert.match(toolbar, /\{canUseTeamView && <button[^\n]+setViewFilter\("everyone"\)/);
+assert.match(toolbar, /\{canUseTeamView && <button[^\n]+setViewFilter\("team"\)/);
+assert.match(toolbar, /\{canUseTeamView && !focusTasks && pickableMembers\.length > 0 && \(/);
+assert.match(toolbar, /options=\{pickableMembers\}/);
+assert.match(toolbar, /onChange=\{\(memberId\) => setViewFilter\(memberId \|\| "everyone"\)\}/);
+assert.match(toolbar, /setViewFilter\("mine"\)/);
+assert.match(toolbar, /setViewFilter\("my-tasks"\)/);
+const css = read('styles.css');
+assert.match(css, /\.cb-tracking \{[^}]*background: var\(--green-soft\)/);
+assert.match(css, /\.cb-tracking\.paused \{[^}]*background: var\(--amber-soft\)/);
+assert.match(css, /\.cb-dashboard-sticky \{[^}]*--cb-dashboard-control-height: 38px;[^}]*align-items: center/);
+assert.match(css, /\.cb-dashboard-view-controls \.cb-dashboard-segments \{[^}]*padding: 2px;[^}]*border: 1px solid/);
+assert.match(css, /\.cb-dashboard-sticky \.cb-dashboard-segments \.cb-tab \{[^}]*height: calc\(var\(--cb-dashboard-control-height\) - 6px\)/);
+assert.match(css, /\.cb-dashboard-sticky \.cb-dashboard-person-picker \.cb-input,\s*\.cb-dashboard-sticky \.cb-dashboard-task-search \.cb-input \{[^}]*height: var\(--cb-dashboard-control-height\)/);
+console.log('Dashboard toolbar roles, selection actions, colour states and shared control height checks passed');
