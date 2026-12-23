@@ -121,20 +121,53 @@ const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeo
   assert.equal(tomorrow.render().status,'Connected');
   // A suspended desktop drops the socket; returning to the signed-in tab
   // uses the durable key rather than prompting for pairing.
-  online.close();tomorrow.emit('focus');await wait(()=>tomorrow.sockets.length===beforeOnline+2);
+  online.close(); // no focus event needed
+  assert.match(tomorrow.render().status,/Waiting for Quick Switch/);
+  tomorrow.runRetry();await wait(()=>tomorrow.sockets.length===beforeOnline+2);
   tomorrow.render().disconnect();tomorrow.emit('offline');tomorrow.emit('online');tomorrow.emit('focus');
   await new Promise(r=>setTimeout(r,20));assert.equal(tomorrow.sockets.length,beforeOnline+2);
   await tomorrow.render().reconnectRemembered();
   const manual=tomorrow.sockets.at(-1);manual.open();
   const c4=manual.sent[0].client,s4='e'.repeat(64);
   await manual.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s4,proof:proof(derived,'remember','server',c4,s4)})});await manual.ack(3);
+  // The same mounted App can sign out and re-enter with a new token, not
+  // just reload or mount a new browser tab. Persistent trust is unchanged.
+  tomorrow.render().disconnect();
+  tomorrow.render({...withDevice,token:null,scope:'',rememberScope:''});
+  assert.equal(manual.readyState,3);
+  assert(await deviceModule.readDevice(deviceScope));
+  const count=tomorrow.sockets.length;
+  const freshLogin={...withDevice,scope:'next-login-tab',token:'next-login-token'};
+  tomorrow.render(freshLogin);
+  await wait(()=>tomorrow.sockets.length===count+1);
+  const fresh=tomorrow.sockets.at(-1);fresh.open();
+  const c5=fresh.sent[0].client,s5='f'.repeat(64);
+  await fresh.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s5,proof:proof(derived,'remember','server',c5,s5)})});await fresh.ack(3);
+  assert.equal(tomorrow.render().status,'Connected');
+  // Closing a remembered connection and immediately logging out cancels the
+  // pending automatic reconnect; no unauthorized transport can be reopened.
+  fresh.close();
+  tomorrow.render().disconnect();
+  tomorrow.render({...freshLogin,token:null,scope:'',rememberScope:''});
+  assert(await deviceModule.readDevice(deviceScope));
+  tomorrow.render(freshLogin);
+  await wait(()=>tomorrow.sockets.length===count+2);
+  const last=tomorrow.sockets.at(-1);last.open();
+  const c6=last.sent[0].client,s6='1'.repeat(64);
+  await last.onmessage({data:JSON.stringify({v:3,type:'challenge',server:s6,proof:proof(derived,'remember','server',c6,s6)})});await last.ack(3);
   await tomorrow.render().forgetRemembered();
-  assert.equal(manual.sent.at(-1).type,'forget-device');
+  assert.equal(last.sent.at(-1).type,'forget-device');
   assert.equal(await deviceModule.readDevice(deviceScope),null);
   const fake=await deviceModule.pairingSecret(code);
   await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll',c,{v:3,type:'challenge',server,proof:'0'.repeat(64)}));
   await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll','f'.repeat(64),{v:3,type:'challenge',server,proof:proof(codeBytes,'enroll','server',c,server)}));
   await assert.rejects(deviceModule.answerDeviceChallenge(fake,'enroll',c,{v:3,type:'challenge',server,proof:proof(codeBytes,'enroll','client',c,server)}));
+  await deviceModule.saveDevice(deviceScope,fake);
+  const revoked=harness('navigate',withDevice);
+  revoked.render();await wait(()=>revoked.sockets.length===1);
+  revoked.emit('clockbook-session-revoked');
+  await wait(()=>!records.has('remembered'));
+  assert.equal(revoked.sockets[0].readyState,3);
   await deviceModule.saveDevice(deviceScope,fake);
   records.get('remembered').expires=Date.now()-1;
   assert.equal(await deviceModule.readDevice(deviceScope),null);
