@@ -9922,7 +9922,7 @@ function HelpReportView() {
     <div style={{ position: "relative" }}>
       <div className="cb-page-head">
         <div>
-          <div className="cb-page-title cb-serif">Reports</div>
+          <div className="cb-page-title cb-serif">Help activity</div>
           <div className="cb-page-sub">Who's been helping out, and who's been getting help. Feeds future reporting, nothing here affects billing.</div>
         </div>
       </div>
@@ -10220,7 +10220,7 @@ function ManualOverridesReportView() {
     <div>
       <div className="cb-page-head">
         <div>
-          <div className="cb-page-title cb-serif">Reports</div>
+          <div className="cb-page-title cb-serif">Manual overrides</div>
           <div className="cb-page-sub">Manual time changes, including forgotten-time recovery. This report reads existing submitted entries and does not change recorded time.</div>
         </div>
       </div>
