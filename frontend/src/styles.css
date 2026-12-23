@@ -825,3 +825,10 @@ html:has(.cb-planner-root), body:has(.cb-planner-root) { overflow: hidden; }
 .cb-client-edit-form .cb-error { margin: 0; }
 .cb-client-edit-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
 .cb-client-edit-actions .cb-btn { min-width: 84px; justify-content: center; }
+
+/* Keep Edit aligned with the client's name, not the name/code block midpoint. */
+.cb-client-profile-name > .cb-btn {
+  align-self: flex-start;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
