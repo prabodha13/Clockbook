@@ -24,8 +24,8 @@ const scope=vm.createContext({
   Plus:'Plus',Search:'Search',ChevronDown:'ChevronDown',ChevronUp:'ChevronUp',ChevronLeft:'ChevronLeft',ChevronRight:'ChevronRight',ListTree:'ListTree',Edit3:'Edit3',Trash2:'Trash2',
   TEMPLATE_CATEGORY_OPTIONS:['Tax','Payroll'],taskNamePlaceholder:()=> 'Task name',
 });
-const code=transformSync(find('Templates')+'\n'+find('TemplateEditor').replace('function TemplateEditor(','function EditorUnderTest('),{loader:'jsx',format:'cjs'}).code;
-vm.runInContext(code+'\nthis.directory=Templates;this.editor=EditorUnderTest;',scope);
+const code=transformSync(find('Templates')+'\n'+find('TemplateEditor').replace('function TemplateEditor(','function EditorUnderTest(')+'\n'+find('TemplateTaskEditor').replace('function TemplateTaskEditor(','function TaskEditorUnderTest('),{loader:'jsx',format:'cjs'}).code;
+vm.runInContext(code+'\nthis.directory=Templates;this.editor=EditorUnderTest;this.taskEditor=TaskEditorUnderTest;',scope);
 const tax={id:'t',name:'Tax returns',field:'Income Tax',category:'Tax',tasks:[{id:'one',name:'Prepare',role:'Preparer',task_type:'Tax',requires_bank_account:true,period_types:['yearly'],period_required:true,tracks_number_label:'Returns'},{id:'two',name:'Review'}]};
 const pay={id:'p',name:'Payroll',field:'Payroll',category:'Payroll',tasks:[]};
 const admin={id:'a',name:'Client Admin',field:'CLIENT ADMIN',category:'',tasks:[]};
@@ -69,6 +69,17 @@ const hasButton=(n,txt)=>n.some(x=>x.type==='button'&&text(x).trim()===txt);
  view=render(scope.directory,{...props,templates:[pay,admin]},{7:'t',8:['t']});
  assert.equal(view.find(x=>x.props?.className==='cb-template-directory').props.hidden,false);assert.equal(writes[7],'');
  const detail={...props,template:tax,active:true,onBack:()=>calls.push(['back'])};
+ function assertOptionsAligned(view) {
+   const optionRow=view.find(x=>x.props?.className==='cb-tmpl-task-options');
+   const groups=optionRow.children.filter(x=>x && typeof x==='object');
+   assert.equal(groups[0].props.className,'cb-template-task-checks');
+   assert.equal(nodes(groups[0]).filter(x=>x.type==='input'&&x.props.type==='checkbox').length,2);
+   assert.equal(groups[1].props.className,'cb-template-task-option-field');
+   assert(nodes(groups[1]).some(x=>x.type==='WorkPeriodTypePicker'));
+   assert.equal(groups[2].props.className,'cb-template-task-option-field');
+   assert(nodes(groups[2]).some(x=>x.type==='select'&&x.props.className.includes('cb-tmpl-task-tracks-input')));
+ }
+ assertOptionsAligned(render(scope.taskEditor,{...detail,task:tax.tasks[0]}));
  view=render(scope.editor,{...detail,isAdmin:true});
  assert.equal(view.filter(x=>x.type==='TemplateTaskEditor').length,2);
  const taskEditors=view.filter(x=>x.type==='TemplateTaskEditor');
@@ -94,6 +105,7 @@ const hasButton=(n,txt)=>n.some(x=>x.type==='button'&&text(x).trim()===txt);
  await view.find(x=>x.type==='button'&&text(x).trim()==='Save').props.onClick();
  assert.deepEqual(calls.at(-1),['rename','t','Revised field','Revised name','Payroll']);
  view=render(scope.editor,{...detail,isAdmin:true},{5:true,6:' New task ',7:' Reviewer ',8:' Tax ',9:true,10:['yearly'],11:true,13:' Returns '});
+ assertOptionsAligned(view);
  await view.find(x=>x.type==='form').props.onSubmit({preventDefault(){}});
  assert.equal(JSON.stringify(calls.at(-1)),JSON.stringify(['add','t',{name:'New task',role:'Reviewer',task_type:'Tax',requires_bank_account:true,needs_pay_period:false,period_types:['yearly'],period_required:true,tracks_number_label:'Returns'}]));
  console.log('PASS: template sorting, category/name/field filters, dedicated view, preserved filters/scroll and editor state, read-only/admin permissions, unchanged create/rename/add/remove/move callbacks and task settings');
