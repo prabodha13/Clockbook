@@ -228,6 +228,7 @@ html, body, #root {
 .cb-dashboard-stats { margin: 2px 0 12px; padding: 8px 0; row-gap: 8px; }
 .cb-dashboard-stats .cb-stat { max-width: 100%; min-width: 0; align-items: center; }
 .cb-dashboard-task-search { margin: 2px 0 12px; max-width: 460px; }
+.cb-dashboard-focused-member-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin: 0 0 12px; }
 .cb-dashboard-focus .cb-dashboard-header { align-items: center; gap: 8px 16px; }
 .cb-dashboard-focus .cb-dashboard-toolbar { justify-content: flex-start; }
 /* One stable, sticky control strip for both personal Dashboard views.

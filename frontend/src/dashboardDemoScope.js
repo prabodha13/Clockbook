@@ -18,3 +18,10 @@ export function dashboardDemoScope(tasks, members, currentUser, demoAdmin) {
   );
   return {tasks: scopedTasks, members: scopedMembers};
 }
+
+// Return a member only when the focused selection is still valid in the
+// active workspace/role scope and the existing authorised selector.
+export function resolveFocusedDashboardMember({focusTasks, canPickFocusedMember, scope, choice, pickableMembers}) {
+  if (!focusTasks || !canPickFocusedMember || !choice || choice.scope !== scope) return null;
+  return pickableMembers.find(member => member.id === choice.memberId) || null;
+}

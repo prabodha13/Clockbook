@@ -12,7 +12,7 @@ import { navigationScope, allowedNavigationPage, readNavigation, saveNavigation,
 import { visibleToday } from "./workweekDates.js";
 import Planner from "./Planner.jsx";
 import { clientGroupKey, collapsedGroupTasks, groupQueuedTasks, indexQueuedPlannerWork, matchesDashboardSearch, queueWorkProgress, readQueueExpansion, saveQueueExpansion } from "./dashboardTodoGroups.js";
-import { dashboardDemoScope } from "./dashboardDemoScope.js";
+import { dashboardDemoScope, resolveFocusedDashboardMember } from "./dashboardDemoScope.js";
 import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, Fragment } from "react";
 import { createPortal } from "react-dom";
 import ActivityTimeTrends, { UtilisationField } from "./ActivityTimeTrends.jsx";
@@ -2103,6 +2103,7 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
     saveNavigation(pageScope, {page: "dashboard", dashboardView: viewFilter === "my-tasks" ? "my-tasks" : "mine"});
   }, [pageScope, viewFilter]);
   const focusTasks = viewFilter === "my-tasks";
+  const [focusedMemberChoice, setFocusedMemberChoice] = useState(null);
   // A replayed general tour needs the ordinary Dashboard controls; leave focus mode first.
   useEffect(() => { if (tourOpen && focusTasks) setViewFilter("mine"); }, [tourOpen, focusTasks]);
   const [teamPodFilter, setTeamPodFilter] = useState(""); // Team View only; empty means all accessible pods
@@ -2169,6 +2170,22 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
       (!currentUser.pod_id || String(m.pod_id || "") === String(currentUser.pod_id))
     ))
   );
+  // Focused employee selection is transient and must resolve against the current
+  // authorised picker list on every render, not a remembered member object.
+  const canPickFocusedMember = canUseTeamView && isAdmin && !forceSelfOnly;
+  const focusedMemberScope = JSON.stringify([pageScope, teamUtilisationScope, forceSelfOnly, isAdmin]);
+  const focusedMember = resolveFocusedDashboardMember({
+    focusTasks, canPickFocusedMember, scope: focusedMemberScope, choice: focusedMemberChoice, pickableMembers,
+  });
+  useEffect(() => {
+    if (focusedMemberChoice && !focusedMember) setFocusedMemberChoice(null);
+  }, [focusedMemberChoice, focusedMember]);
+  const chooseFocusedMember = (memberId) => {
+    setFocusedMemberChoice(canPickFocusedMember && pickableMembers.some(m => m.id === memberId)
+      ? {scope: focusedMemberScope, memberId} : null);
+    setTaskSearch("");
+    setQuickSearchOpen(false);
+  };
   const viewedMember = focusTasks ? null : pickableMembers.find((m) => m.id === viewFilter);
   const selectedUtilisationMember = canViewTeamUtilisation && viewedMember ? viewedMember : null;
   const teamUtilisation = useTeamUtilisation(teamUtilisationScope, canViewTeamUtilisation && !showActiveOnly && ((viewFilter === "team" && showTeamUtilisation) || !!selectedUtilisationMember), demoAdmin);
@@ -2181,7 +2198,8 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
   }, [viewFilter, viewedMember]);
 
   const visibleTasks = (() => {
-    if (forceSelfOnly || focusTasks) return tasks.filter((t) => t.owner_id === currentUser.id);
+    if (forceSelfOnly) return tasks.filter((t) => t.owner_id === currentUser.id);
+    if (focusTasks) return tasks.filter((t) => t.owner_id === (focusedMember?.id || currentUser.id));
     if (!isAdmin || viewFilter === "everyone" || viewFilter === "team") return tasks;
     if (viewFilter === "mine") return tasks.filter((t) => t.owner_id === currentUser.id);
     if (!viewedMember) return tasks.filter((t) => t.owner_id === currentUser.id);
@@ -2191,7 +2209,7 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
   const todo = visibleTasks.filter(t => visibleToday(t, userLocalClock(new Date(now), members.find(m => m.id === t.owner_id)?.timezone_name || currentUser.timezone_name).dayKey));
   const inProgress = visibleTasks.filter((t) => t.status === "running" || t.status === "paused");
   const normalizedTaskSearch = taskSearch.trim().toLowerCase();
-  const taskGroupScope = JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions]);
+  const taskGroupScope = JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions, ...(focusedMember ? [focusedMember.id] : [])]);
   const quickMatches = (items, matches) => {
     if (!normalizedTaskSearch) return [];
     const groupedIds = new Set(matches?.query === taskSearch && matches?.scope === taskGroupScope ? matches.ids : []);
@@ -2227,7 +2245,9 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
     else if (task.status === "todo" || task.status === "paused") onStart(task);
   };
 
-  const queueProgressOwners = forceSelfOnly || focusTasks || !isAdmin || viewFilter === "mine"
+  const queueProgressOwners = focusTasks
+    ? [focusedMember?.id || currentUser.id]
+    : forceSelfOnly || !isAdmin || viewFilter === "mine"
     ? [currentUser.id]
     : viewFilter === "everyone" ? [currentUser.id, ...pickableMembers.map(m => m.id)]
       : [viewedMember?.id || currentUser.id];
@@ -2364,15 +2384,17 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
               <div className="cb-tabs cb-dashboard-segments" role="group" aria-label="Dashboard view">
                 {canUseTeamView && <button type="button" className={`cb-tab ${viewFilter === "everyone" ? "active" : ""}`} aria-pressed={viewFilter === "everyone"} onClick={() => setViewFilter("everyone")}><Users size={14} aria-hidden="true"/>Everyone</button>}
                 <button type="button" className={`cb-tab ${viewFilter === "mine" ? "active" : ""}`} aria-pressed={viewFilter === "mine"} onClick={() => setViewFilter("mine")}><UserRound size={14} aria-hidden="true"/>Just me</button>
-                <button type="button" className={`cb-tab ${focusTasks ? "active" : ""}`} aria-pressed={focusTasks} onClick={() => setViewFilter("my-tasks")}><ListTodo size={14} aria-hidden="true"/>My tasks</button>
+                <button type="button" className={`cb-tab ${focusTasks ? "active" : ""}`} aria-pressed={focusTasks} onClick={() => { if (focusTasks && focusedMember) chooseFocusedMember(""); setViewFilter("my-tasks"); }}><ListTodo size={14} aria-hidden="true"/>My tasks</button>
                 {canUseTeamView && <button type="button" className={`cb-tab ${viewFilter === "team" ? "active" : ""}`} aria-pressed={viewFilter === "team"} onClick={() => setViewFilter("team")}><LayoutGrid size={14} aria-hidden="true"/>Team View</button>}
               </div>
-              {canUseTeamView && !focusTasks && pickableMembers.length > 0 && (
+              {canUseTeamView && (!focusTasks || canPickFocusedMember) && pickableMembers.length > 0 && (
                 <div className="cb-dashboard-person-picker">
                   <SearchableSelect
                     options={pickableMembers}
-                    value={viewedMember ? viewedMember.id : ""}
-                    onChange={(memberId) => setViewFilter(memberId || "everyone")}
+                    value={(focusTasks ? focusedMember : viewedMember)?.id || ""}
+                    onChange={(memberId) => focusTasks ? chooseFocusedMember(memberId) : setViewFilter(memberId || "everyone")}
+                    allowClear={focusTasks}
+                    clearLabel="My own tasks"
                     placeholder="Or pick someone..."
                     getLabel={(member) => member.name}
                   />
@@ -2382,6 +2404,10 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
             </div>
         {viewFilter !== "team" && taskSearchControl}
       </div>
+      {focusTasks && focusedMember && <div className="cb-dashboard-focused-member-heading">
+        <div className="cb-page-title cb-serif">{focusedMember.name}’s tasks</div>
+        <button type="button" className="cb-btn cb-btn-sm" onClick={() => chooseFocusedMember("")}>Back to my tasks</button>
+      </div>}
       {!focusTasks && <div className="cb-page-head cb-dashboard-header">
         <div className="cb-dashboard-greeting">
           <div className="cb-page-title cb-serif">{birthday.isBirthday ? `Happy Birthday, ${firstName}! 🎉` : `${greetingForHour(localClock.hour)}, ${firstName} ${localClock.hour >= 5 && localClock.hour < 12 ? "☀️" : localClock.hour >= 17 || localClock.hour < 5 ? "🌙" : ""}`}</div>
@@ -2509,8 +2535,8 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
       </>}
 
       <DashboardTodoGroups
-        key={`progress:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
-        scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        key={`progress:${taskGroupScope}`}
+        scopeKey={taskGroupScope}
         focusMode={focusTasks}
         onSearchMatchIds={setProgressSearchMatches}
         inProgressMode
@@ -2522,8 +2548,8 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
       />
 
       <DashboardTodoGroups
-        key={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
-        scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+        key={taskGroupScope}
+        scopeKey={taskGroupScope}
         focusMode={focusTasks}
         onSearchMatchIds={setTodoSearchMatches}
         items={todo} allQueued={todo} activeTasks={inProgress} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
@@ -2539,9 +2565,10 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
         />
       )}
 
-      {!focusTasks && <DashboardTodoGroups
-        key={`submitted:${JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}`}
-        scopeKey={JSON.stringify([workspaceId, currentUser.id, currentUser.role, currentUser.pod_id, forceSelfOnly, demoAdmin, viewFilter, currentUser.additional_permissions])}
+      {(!focusTasks || focusedMember) && <DashboardTodoGroups
+        key={`submitted:${taskGroupScope}`}
+        scopeKey={taskGroupScope}
+        focusMode={focusTasks}
         submittedMode
         items={submittedToday} allQueued={submittedToday} activeTasks={[]} visibleTasks={visibleTasks} permittedOwnerIds={queueProgressOwners} now={now} searchQuery={taskSearch}
         empty={normalizedTaskSearch ? "No submitted tasks match your search." : "Nothing submitted yet today."}
