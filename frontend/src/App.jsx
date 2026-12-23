@@ -21,7 +21,7 @@ import ClientWorkloadReportView from "./ClientWorkloadReport.jsx";
 import { groupReportModes, auditPodOptions, auditMembersForPod, filterAuditRecords, groupAuditActivity } from "./reportPresentation.js";
 import {
   Clock, Play, Pause, Plus, X, Trash2, Download, Copy,
-  ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, LayoutDashboard, ListTree, FileSpreadsheet, Users,
+  ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Building2, LayoutDashboard, ListTree, FileSpreadsheet, Users, UserRound, ListTodo, LayoutGrid,
   CheckCircle2, Check, StickyNote, ClipboardList, LogOut, Settings, RotateCcw,
   Calendar as CalendarIcon, Video, Edit3, Ban, MoreVertical, HeartHandshake, Search, HelpCircle,
   Mail, Lock, Eye, EyeOff, ShieldCheck, GraduationCap, BookOpen, ExternalLink,
@@ -2361,11 +2361,11 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
     <div ref={dashboardRef} className={`cb-dashboard${focusTasks ? " cb-dashboard-focus" : ""}`} style={{ position: "relative" }}>
       <div className="cb-dashboard-sticky" ref={dashboardControlsRef}>
             <div className="cb-dashboard-view-controls">
-              <div className="cb-tabs cb-tabs-plain" style={{ margin: 0 }}>
-                {canUseTeamView && <button type="button" className={`cb-tab cb-tab-plain ${viewFilter === "everyone" ? "active" : ""}`} aria-pressed={viewFilter === "everyone"} onClick={() => setViewFilter("everyone")}>Everyone</button>}
-                <button type="button" className={`cb-tab cb-tab-plain ${viewFilter === "mine" ? "active" : ""}`} aria-pressed={viewFilter === "mine"} onClick={() => setViewFilter("mine")}>Just me</button>
-                <button type="button" className={`cb-tab cb-tab-plain ${focusTasks ? "active" : ""}`} aria-pressed={focusTasks} onClick={() => setViewFilter("my-tasks")}>My tasks</button>
-                {canUseTeamView && <button type="button" className={`cb-tab cb-tab-plain ${viewFilter === "team" ? "active" : ""}`} aria-pressed={viewFilter === "team"} onClick={() => setViewFilter("team")}>Team View</button>}
+              <div className="cb-tabs cb-dashboard-segments" role="group" aria-label="Dashboard view">
+                {canUseTeamView && <button type="button" className={`cb-tab ${viewFilter === "everyone" ? "active" : ""}`} aria-pressed={viewFilter === "everyone"} onClick={() => setViewFilter("everyone")}><Users size={14} aria-hidden="true"/>Everyone</button>}
+                <button type="button" className={`cb-tab ${viewFilter === "mine" ? "active" : ""}`} aria-pressed={viewFilter === "mine"} onClick={() => setViewFilter("mine")}><UserRound size={14} aria-hidden="true"/>Just me</button>
+                <button type="button" className={`cb-tab ${focusTasks ? "active" : ""}`} aria-pressed={focusTasks} onClick={() => setViewFilter("my-tasks")}><ListTodo size={14} aria-hidden="true"/>My tasks</button>
+                {canUseTeamView && <button type="button" className={`cb-tab ${viewFilter === "team" ? "active" : ""}`} aria-pressed={viewFilter === "team"} onClick={() => setViewFilter("team")}><LayoutGrid size={14} aria-hidden="true"/>Team View</button>}
               </div>
               {canUseTeamView && !focusTasks && pickableMembers.length > 0 && (
                 <div className="cb-dashboard-person-picker">
@@ -2376,6 +2376,7 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
                     placeholder="Or pick someone..."
                     getLabel={(member) => member.name}
                   />
+                  <ChevronDown className="cb-dashboard-picker-chevron" size={14} aria-hidden="true"/>
                 </div>
               )}
             </div>
