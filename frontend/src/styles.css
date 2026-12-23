@@ -770,3 +770,43 @@ html:has(.cb-planner-root), body:has(.cb-planner-root) { overflow: hidden; }
 .cb-template-detail-rename { padding: 16px; }
 .cb-template-detail-tasks { margin-bottom: 12px; }
 .cb-template-detail-footer { display: flex; justify-content: flex-end; }
+
+/* Match secondary template controls to the task-name, role and type columns. */
+.cb-content[data-view="templates"] .cb-template-detail-page :is(.cb-tmpl-task-row,.cb-tmpl-task-options) {
+  grid-template-columns: minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) 116px;
+  column-gap: 10px;
+}
+.cb-template-detail-page .cb-tmpl-task-options {
+  display: grid;
+  align-items: end;
+  row-gap: 10px;
+  padding-top: 4px;
+  padding-bottom: 12px;
+}
+.cb-template-task-checks {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+}
+.cb-template-task-checks .cb-tmpl-task-option-checkbox { white-space: normal; }
+.cb-template-task-checks input { flex-shrink: 0; }
+.cb-template-task-option-field { display: grid; gap: 4px; width: 100%; max-width: 260px; min-width: 0; }
+.cb-template-option-label { font-size: 11.5px; color: var(--ink-soft); }
+.cb-template-task-option-field > .cb-select {
+  height: 34px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0 !important;
+  padding: 6px 9px !important;
+  font-size: 12.5px;
+}
+@media (max-width: 760px) {
+  .cb-content[data-view="templates"] .cb-template-detail-page :is(.cb-tmpl-task-row,.cb-tmpl-task-options) {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .cb-template-task-option-field { max-width: none; }
+}

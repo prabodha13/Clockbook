@@ -4195,23 +4195,25 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
         </div>
       </div>
       <div className="cb-tmpl-task-options">
-        <label className="cb-tmpl-task-option-checkbox">
-          <input
-            type="checkbox" className="cb-checkbox" checked={requiresBank}
-            onChange={(e) => setRequiresBank(e.target.checked)}
-          />
-          Requires a bank account
-        </label>
-        <label className="cb-tmpl-task-option-checkbox" title={periodTypes.length === 0 ? "Choose at least one Work period type first" : ""}>
-          <input
-            type="checkbox" className="cb-checkbox" checked={periodRequired}
-            disabled={periodTypes.length === 0}
-            onChange={(e) => setPeriodRequired(e.target.checked)}
-          />
-          Require period on completion
-        </label>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 12.5, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>Work period</span>
+        <div className="cb-template-task-checks">
+          <label className="cb-tmpl-task-option-checkbox">
+            <input
+              type="checkbox" className="cb-checkbox" checked={requiresBank}
+              onChange={(e) => setRequiresBank(e.target.checked)}
+            />
+            Requires a bank account
+          </label>
+          <label className="cb-tmpl-task-option-checkbox" title={periodTypes.length === 0 ? "Choose at least one Work period type first" : ""}>
+            <input
+              type="checkbox" className="cb-checkbox" checked={periodRequired}
+              disabled={periodTypes.length === 0}
+              onChange={(e) => setPeriodRequired(e.target.checked)}
+            />
+            Require period on completion
+          </label>
+        </div>
+        <div className="cb-template-task-option-field">
+          <span className="cb-template-option-label">Work period</span>
           <WorkPeriodTypePicker
             value={periodTypes}
             onChange={(next) => { setPeriodTypes(next); if (next.length === 0) setPeriodRequired(false); }}
@@ -4219,8 +4221,8 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
             onOpenChange={setPeriodPickerOpen}
           />
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <span style={{ fontSize: 12.5, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>Tracking</span>
+        <div className="cb-template-task-option-field">
+          <span className="cb-template-option-label">Tracking</span>
           <select
             className="cb-select cb-tmpl-task-tracks-input"
             value={tracksLabel}
@@ -4234,7 +4236,7 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
           </select>
         </div>
         {isDirty && (
-          <button className="cb-btn cb-btn-sm cb-btn-primary" disabled={saving} onClick={handleSave} style={{ marginLeft: "auto" }}>
+          <button className="cb-btn cb-btn-sm cb-btn-primary" disabled={saving} onClick={handleSave} style={{ justifySelf: "start" }}>
             {saving ? "Saving..." : "Save"}
           </button>
         )}
@@ -4375,16 +4377,18 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
                 <button type="submit" className="cb-icon-btn"><Plus size={13} /></button>
               </div>
               <div className="cb-tmpl-task-options">
-                <label className="cb-tmpl-task-option-checkbox">
-                  <input type="checkbox" className="cb-checkbox" checked={tRequiresBank} onChange={(e) => setTRequiresBank(e.target.checked)} />
-                  Requires a bank account
-                </label>
-                <label className="cb-tmpl-task-option-checkbox" title={tPeriodTypes.length === 0 ? "Choose at least one Work period type first" : ""}>
-                  <input type="checkbox" className="cb-checkbox" checked={tPeriodRequired} disabled={tPeriodTypes.length === 0} onChange={(e) => setTPeriodRequired(e.target.checked)} />
-                  Require period on completion
-                </label>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontSize: 12.5, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>Work period</span>
+                <div className="cb-template-task-checks">
+                  <label className="cb-tmpl-task-option-checkbox">
+                    <input type="checkbox" className="cb-checkbox" checked={tRequiresBank} onChange={(e) => setTRequiresBank(e.target.checked)} />
+                    Requires a bank account
+                  </label>
+                  <label className="cb-tmpl-task-option-checkbox" title={tPeriodTypes.length === 0 ? "Choose at least one Work period type first" : ""}>
+                    <input type="checkbox" className="cb-checkbox" checked={tPeriodRequired} disabled={tPeriodTypes.length === 0} onChange={(e) => setTPeriodRequired(e.target.checked)} />
+                    Require period on completion
+                  </label>
+                </div>
+                <div className="cb-template-task-option-field">
+                  <span className="cb-template-option-label">Work period</span>
                   <WorkPeriodTypePicker
                     value={tPeriodTypes}
                     onChange={(next) => { setTPeriodTypes(next); if (next.length === 0) setTPeriodRequired(false); }}
@@ -4392,8 +4396,8 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
                     onOpenChange={setTPeriodPickerOpen}
                   />
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ fontSize: 12.5, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>Tracking</span>
+                <div className="cb-template-task-option-field">
+                  <span className="cb-template-option-label">Tracking</span>
                   <select
                     className="cb-select cb-tmpl-task-tracks-input"
                     value={tTracksLabel}
