@@ -2091,6 +2091,23 @@ function DashboardTodoGroups({ items, allQueued, activeTasks, visibleTasks, perm
   </div>;
 }
 
+function TeamCurrentTaskStatus({ runningTask, pausedTask }) {
+  const task = runningTask || pausedTask;
+  if (!task) return <span style={{ color: "var(--ink-soft)" }}>No timer running</span>;
+  const client = taskClientLabel(task);
+  return (
+    <div className="cb-team-current-task">
+      {runningTask ? (
+        <span style={{ color: "var(--green)", fontWeight: 600 }}>
+          <span className="cb-live-dot" style={{ display: "inline-block", marginRight: 6 }} />
+          Tracking: {taskDisplayHeading(task)}
+        </span>
+      ) : <span>Paused: {taskDisplayHeading(task)}</span>}
+      {client && <span className="cb-team-current-client"><Building2 size={12} aria-hidden="true"/>{client}</span>}
+    </div>
+  );
+}
+
 function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboardMembers, pods = [], isAdmin, forceSelfOnly = false, onStart, onPause, onComplete, onDelete, onReassign, onReset, onCorrectClient, onNewTask, onAdHocMeeting, onManualHelp, onLearningDevelopment, clients, templates, roles, taskTypes, bankAccounts, onCreateTasks, timerActionPending = null, workspaceLogo = "", workspaceId = "", calamariConnected = false, personalUtilisation = null, demoAdmin = false, tourOpen = false, pageScope = "" }) {
   const {tasks, members} = dashboardDemoScope(dashboardTasks, dashboardMembers, currentUser, demoAdmin);
   const [clientCorrection, setClientCorrection] = useState(null);
@@ -2501,18 +2518,7 @@ function Dashboard({ tasks: dashboardTasks, now, currentUser, members: dashboard
                     <td className="num cb-mono">{formatHM(trackedToday)}</td>
                     <td className="num cb-mono">{inProgressCount}</td>
                     <td className="num cb-mono">{submittedTodayCount}</td>
-                    <td>
-                      {runningTask ? (
-                        <span style={{ color: "var(--green)", fontWeight: 600 }}>
-                          <span className="cb-live-dot" style={{ display: "inline-block", marginRight: 6 }} />
-                          Tracking: {taskDisplayHeading(runningTask)}
-                        </span>
-                      ) : pausedTask ? (
-                        <span>Paused: {taskDisplayHeading(pausedTask)}</span>
-                      ) : (
-                        <span style={{ color: "var(--ink-soft)" }}>No timer running</span>
-                      )}
-                    </td>
+                    <td><TeamCurrentTaskStatus runningTask={runningTask} pausedTask={pausedTask}/></td>
                     {calamariConnected && <td>
                       {teamLeaveStatuses[member.id] === "on_leave" ? <span style={{ color: teamLeaveDetails[member.id]?.full_day === false ? "#946000" : "var(--green)", fontWeight: 600 }}>{teamLeaveDetails[member.id]?.label || "On leave"}</span>
                         : teamLeaveStatuses[member.id] === "not_on_leave" ? <span style={{ color: "var(--ink-soft)" }}>Not on leave</span>
