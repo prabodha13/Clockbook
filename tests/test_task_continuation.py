@@ -61,8 +61,8 @@ def test_today_submit_and_continue_keeps_time_and_native_deadline():
         assert new.period_required and new.period_type=="monthly" and new.period_number==12
         assert not new.planned_reminder_enabled and new.planned_start_minute is None and new.estimated_minutes is None
         # If the actual clock was before 02:00 UTC, the synthetic time is from yesterday.
-        expected, start=continuation.destination(main, member, SimpleNamespace(status="paused",segments=old_segments),now)
-        assert new.execution_date==expected and result["start_today"] is start
+        expected, _=continuation.destination(main, member, SimpleNamespace(status="paused",segments=old_segments),now)
+        assert new.execution_date==expected and result["start_today"] is False
         db.refresh(parent)
         assert parent.due_date==due and parent.task_links[0]["hours"]==1.5
         assert parent.task_links[1]["task_id"]==new.id and parent.task_links[1]["hours"]==0
@@ -76,7 +76,7 @@ def test_today_submit_and_continue_keeps_time_and_native_deadline():
     finally:db.close()
 
 
-def test_previous_day_continuation_uses_normal_start_guard_and_original_history():
+def test_previous_day_continuation_stays_todo_until_explicit_start_and_keeps_history():
     db, member, client = seed("tenant_continue_prior", "continueprior")
     try:
         member.timezone_name="UTC";db.commit()
@@ -87,8 +87,16 @@ def test_previous_day_continuation_uses_normal_start_guard_and_original_history(
         assert e.value.status_code==409
         result=main.submit_continue(old.id,schemas.TaskSubmit(),member,db)
         new=result["continuation"]
-        assert result["start_today"] and new.execution_date==datetime.utcnow().date()
+        assert result["start_today"] is False and new.execution_date==datetime.utcnow().date()
         assert new.status=="todo" and new.segments==[]
+        # Simulate a continuation created before the fix; an old audit flag
+        # must never cause a retry to instruct an older UI to start the task.
+        event = db.query(models.AuditEvent).filter_by(entity_id=old.id, action=continuation.ACTION).one()
+        event.changes = {**event.changes, "start_today": True}
+        db.commit()
+        retry = main.submit_continue(old.id,schemas.TaskSubmit(),member,db)
+        assert retry["start_today"] is False and retry["continuation"].id==new.id
+        assert retry["continuation"].status=="todo" and retry["continuation"].segments==[]
         main.start_task(new.id,schemas.TaskStart(),member,db)
         db.refresh(old);db.refresh(new)
         assert old.segments==old_segments and old.status=="submitted"
@@ -136,7 +144,7 @@ def test_karbon_continuation_retains_template_bank_period_and_close_gate(kp, mon
     r=kp.api.post(f"/api/tasks/{task_id}/submit-continue",headers=kp.headers,json=payload)
     assert r.status_code==200,r.text
     data=r.json();new=data["continuation"];old=data["submitted"];new_id=new["id"]
-    assert data["start_today"] and new["execution_date"]==kp.today
+    assert data["start_today"] is False and new["execution_date"]==kp.today
     assert new["status"]=="todo" and new["segments"]==[]
     assert new["bank_account_id"]==kp.bank and new["source_template_task_id"]==kp.tt
     assert new["period_type"]=="monthly" and new["period_number"]==11
