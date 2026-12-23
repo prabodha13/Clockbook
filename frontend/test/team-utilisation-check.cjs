@@ -68,3 +68,28 @@ assert.match(css,/\.cb-team-utilisation \.cb-personal-actual-value > strong \{ f
 assert.match(css,/\.cb-team-utilisation \.cb-personal-metric-compact \.cb-personal-track \{ height: 6px/);
 assert.match(css,/\.cb-util-skeleton-track \{[^}]*height: 6px/);
 console.log('Compact team metrics, actual versus target, exceeded target, capacity, and loading layout checks passed');
+
+// Team status uses only the already-authorised running/paused task, including
+// the client label already used throughout the dashboard.
+const statusSource = app.slice(app.indexOf('function TeamCurrentTaskStatus('), app.indexOf('function Dashboard({ tasks: dashboardTasks,'));
+const statusJs = transformSync(statusSource+'\nreturn TeamCurrentTaskStatus;', {loader:'jsx',jsx:'transform'}).code;
+const statusComponent = new Function('React','Building2','taskClientLabel','taskDisplayHeading',statusJs)(
+  React,require('lucide-react').Building2,t=>t.client_name||'',t=>t.name
+);
+const renderStatus = props => renderToStaticMarkup(React.createElement(statusComponent,props));
+const run = {name:'Year-End Preparation',client_name:'Get Green Leads Ltd'};
+const paused = {name:'Review',client_name:'Example Client'};
+const runningHtml = renderStatus({runningTask:run,pausedTask:paused});
+assert.ok(runningHtml.includes('Tracking: Year-End Preparation'));
+assert.ok(runningHtml.includes('Get Green Leads Ltd'));
+assert.ok(!runningHtml.includes('Example Client'));
+const pausedHtml = renderStatus({pausedTask:paused});
+assert.ok(pausedHtml.includes('Paused: Review'));
+assert.ok(pausedHtml.includes('Example Client'));
+assert.ok(!pausedHtml.includes('Get Green Leads Ltd'));
+assert.ok(renderStatus({}).includes('No timer running'));
+assert.ok(!renderStatus({}).includes('cb-team-current-client'));
+assert.ok(!renderStatus({runningTask:{name:'Internal task'}}).includes('cb-team-current-client'));
+assert.match(app,/<TeamCurrentTaskStatus runningTask=\{runningTask\} pausedTask=\{pausedTask\}\/>/);
+assert.match(app,/const memberTasks = tasks.filter\(\(t\) => t.owner_id === member.id\)/);
+console.log('Team current status: authorised client labels, running/paused priority, empty state and no-client fallback passed');
