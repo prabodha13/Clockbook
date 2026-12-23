@@ -4126,7 +4126,7 @@ function WorkPeriodTypePicker({ value, onChange, open, onOpenChange }) {
   );
 }
 
-function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, onUpdateTask, onDeleteTask, onMoveTask, canMoveUp, canMoveDown }) {
+function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, onUpdateTask, onDeleteTask, onMoveTask, canMoveUp, canMoveDown, active = true }) {
   const [name, setName] = useState(task.name);
   const [role, setRole] = useState(task.role);
   const [taskType, setTaskType] = useState(task.task_type);
@@ -4136,6 +4136,7 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
   const [tracksLabel, setTracksLabel] = useState(task.tracks_number_label);
   const [saving, setSaving] = useState(false);
   const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
+  useEffect(() => { if (!active) setPeriodPickerOpen(false); }, [active]);
 
   // Resyncs local state whenever the underlying task actually changes, e.g. after a save
   // completes and fresh data comes back, or if this same slot ends up showing a different
@@ -4214,7 +4215,7 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
           <WorkPeriodTypePicker
             value={periodTypes}
             onChange={(next) => { setPeriodTypes(next); if (next.length === 0) setPeriodRequired(false); }}
-            open={periodPickerOpen}
+            open={active && periodPickerOpen}
             onOpenChange={setPeriodPickerOpen}
           />
         </div>
@@ -4242,7 +4243,7 @@ function TemplateTaskEditor({ template, task, roles, taskTypes, trackedMetrics, 
   );
 }
 
-function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, onAddTask, onUpdateTask, onDeleteTask, onMoveTask, onDeleteTemplate, onRenameTemplate, visible = true }) {
+function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, onAddTask, onUpdateTask, onDeleteTask, onMoveTask, onDeleteTemplate, onRenameTemplate, active, editRequest, onBack }) {
   const [isEditingHeader, setIsEditingHeader] = useState(false);
   const [editedField, setEditedField] = useState(template.field);
   const [editedName, setEditedName] = useState(template.name);
@@ -4274,7 +4275,14 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
       setRenaming(false);
     }
   }
-  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    if (!active || !isAdmin || !editRequest) return;
+    setEditedField(template.field);
+    setEditedName(template.name);
+    setEditedCategory(template.category || "");
+    setIsEditingHeader(true);
+  }, [editRequest]);
+
   const [addingTask, setAddingTask] = useState(false);
   const [tName, setTName] = useState("");
   const [tRole, setTRole] = useState("");
@@ -4284,6 +4292,7 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
   const [tPeriodRequired, setTPeriodRequired] = useState(false);
   const [tPeriodPickerOpen, setTPeriodPickerOpen] = useState(false);
   const [tTracksLabel, setTTracksLabel] = useState("");
+  useEffect(() => { if (!active) setTPeriodPickerOpen(false); }, [active]);
 
   async function addTask(e) {
     e.preventDefault();
@@ -4296,12 +4305,22 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
   }
 
   return (
-    <>
-      {isAdmin && isEditingHeader ? (
-        <tr hidden={!visible}>
-          <td colSpan={4} className="cb-template-rename-cell">
+    <section className="cb-template-detail-page" hidden={!active}>
+      <button type="button" className="cb-template-back" onClick={onBack}><ChevronLeft size={17} />Back to templates</button>
+      <div className="cb-page-head cb-template-detail-head">
+        <div>
+          <div className="cb-page-title cb-serif" tabIndex={-1} data-template-detail-title>{template.name}</div>
+          <div className="cb-template-detail-meta">
+            {String(template.field || "").trim().toLowerCase() !== String(template.name || "").trim().toLowerCase() && template.field && <span>{template.field}</span>}
+            <span className={`cb-template-category ${template.category ? "" : "cb-template-category-fallback"}`}>{template.category || "Use task types"}</span>
+            <span>{template.tasks.length} task{template.tasks.length === 1 ? "" : "s"}</span>
+          </div>
+        </div>
+        {isAdmin && !isEditingHeader && <button className="cb-btn" type="button" onClick={startEditingHeader}><Edit3 size={14} />Edit details</button>}
+      </div>
+      {isAdmin && isEditingHeader && <div className="cb-tmpl-card cb-template-detail-rename">
             <div className="cb-template-rename">
-              <label className="cb-field"><span className="cb-label">Field</span><input spellCheck={false} lang="en" className="cb-input" value={editedField} onChange={(e) => setEditedField(e.target.value)} placeholder="Field" autoFocus /></label>
+              <label className="cb-field"><span className="cb-label">Field</span><input spellCheck={false} lang="en" className="cb-input" value={editedField} onChange={(e) => setEditedField(e.target.value)} placeholder="Field" autoFocus={active} /></label>
               <label className="cb-field"><span className="cb-label">Template name</span><input spellCheck={false} lang="en" className="cb-input" value={editedName} onChange={(e) => setEditedName(e.target.value)} placeholder="Template name" /></label>
               <label className="cb-field"><span className="cb-label">Main category</span><select className="cb-select" value={editedCategory} onChange={(e) => setEditedCategory(e.target.value)}>
                 <option value="">Use each task's Task Type</option>
@@ -4312,47 +4331,17 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
                 <button className="cb-btn cb-btn-sm cb-btn-ghost" disabled={renaming} onClick={() => setIsEditingHeader(false)}>Cancel</button>
               </div>
             </div>
-          </td>
-        </tr>
-      ) : (
-        <tr className={`cb-template-summary ${expanded ? "cb-template-summary-open" : ""}`} hidden={!visible} onClick={() => setExpanded(v => !v)}>
-          <td>
-            <button type="button" className="cb-template-name-button" aria-expanded={expanded} onClick={e => { e.stopPropagation(); setExpanded(v => !v); }}>
-              <span className="cb-template-icon"><ListTree size={16} /></span>
-              <span><strong>{template.name}</strong>
-                {String(template.field || "").trim().toLowerCase() !== String(template.name || "").trim().toLowerCase() && template.field && <small>{template.field}</small>}
-              </span>
-            </button>
-          </td>
-          <td><span className={`cb-template-category ${template.category ? "" : "cb-template-category-fallback"}`}>{template.category || "Use task types"}</span></td>
-          <td className="num cb-mono">{template.tasks.length}</td>
-          <td>
-            <div className="cb-template-row-actions">
-              {isAdmin && <button type="button" className="cb-icon-btn" title="Edit template details" aria-label={`Edit template ${template.name}`} onClick={startEditingHeader}><Edit3 size={14} /></button>}
-              <button type="button" className="cb-template-view-button" aria-label={`${expanded ? "Hide" : "View"} tasks for ${template.name}`} aria-expanded={expanded} onClick={e => { e.stopPropagation(); setExpanded(v => !v); }}>
-                {expanded ? "Hide tasks" : "View tasks"} {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-              </button>
-            </div>
-          </td>
-        </tr>
-      )}
-      {expanded && (
-        <tr className="cb-template-expanded" hidden={!visible}>
-          <td colSpan={4}>
-            <div className="cb-template-task-heading">
-              <strong>Template tasks</strong>
-          {isAdmin && (
-            <div className="cb-client-actions">
-              <button className="cb-btn cb-btn-sm" onClick={() => setAddingTask((v) => !v)}><Plus size={13} />{addingTask ? "Cancel new task" : "Add task"}</button>
-              <button className="cb-icon-btn cb-btn-danger" title="Delete template" aria-label="Delete template" onClick={() => onDeleteTemplate(template.id)}><Trash2 size={14} /></button>
-            </div>
-          )}
-            </div>
+      </div>}
+      <div className="cb-tmpl-card cb-template-detail-tasks">
+        <div className="cb-template-task-heading">
+          <strong>Template tasks</strong>
+          {isAdmin && <button className="cb-btn cb-btn-primary cb-btn-sm" onClick={() => setAddingTask(v => !v)}><Plus size={13} />{addingTask ? "Cancel new task" : "Add task"}</button>}
+        </div>
           {isAdmin && (template.tasks.length > 0 || addingTask) && <div className="cb-tmpl-task-row cb-template-task-labels"><span>Task name</span><span>Role</span><span>Task type</span><span>Actions</span></div>}
           {template.tasks.map((t, taskIndex) =>
             isAdmin ? (
               <TemplateTaskEditor
-                key={t.id} template={template} task={t} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
+                key={t.id} template={template} task={t} active={active} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
                 onUpdateTask={onUpdateTask} onDeleteTask={onDeleteTask} onMoveTask={onMoveTask}
                 canMoveUp={taskIndex > 0} canMoveDown={taskIndex < template.tasks.length - 1}
               />
@@ -4374,7 +4363,7 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
           {isAdmin && addingTask && (
             <form className="cb-tmpl-task-block" onSubmit={addTask}>
               <div className="cb-tmpl-task-row">
-                <input spellCheck={false} lang="en" className="cb-input" placeholder={taskNamePlaceholder(template, tType)} value={tName} onChange={(e) => setTName(e.target.value)} autoFocus />
+                <input spellCheck={false} lang="en" className="cb-input" placeholder={taskNamePlaceholder(template, tType)} value={tName} onChange={(e) => setTName(e.target.value)} autoFocus={active} />
                 <select className="cb-select" value={tRole} onChange={(e) => setTRole(e.target.value)}>
                   <option value="">No role</option>
                   {roles.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
@@ -4399,7 +4388,7 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
                   <WorkPeriodTypePicker
                     value={tPeriodTypes}
                     onChange={(next) => { setTPeriodTypes(next); if (next.length === 0) setTPeriodRequired(false); }}
-                    open={tPeriodPickerOpen}
+                    open={active && tPeriodPickerOpen}
                     onOpenChange={setTPeriodPickerOpen}
                   />
                 </div>
@@ -4418,10 +4407,9 @@ function TemplateEditor({ template, isAdmin, roles, taskTypes, trackedMetrics, o
             </form>
           )}
           {template.tasks.length === 0 && !addingTask && <div className="cb-empty">No tasks yet in this template.</div>}
-          </td>
-        </tr>
-      )}
-    </>
+      </div>
+      {isAdmin && <div className="cb-template-detail-footer"><button type="button" className="cb-btn cb-btn-sm cb-btn-danger" aria-label="Delete template" onClick={() => onDeleteTemplate(template.id)}><Trash2 size={14} />Delete template</button></div>}
+    </section>
   );
 }
 
@@ -6109,6 +6097,41 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [sortOrder, setSortOrder] = useState("asc");
+  const [selectedId, setSelectedId] = useState("");
+  const [openedIds, setOpenedIds] = useState([]);
+  const [editRequest, setEditRequest] = useState(null);
+  const pageRef = useRef(null);
+  const directoryScroll = useRef(0);
+  const returnFocus = useRef(null);
+  const previousDetail = useRef("");
+  const selected = templates.find(t => t.id === selectedId);
+
+  function openTemplate(id, edit = false, trigger = null) {
+    const scroller = pageRef.current?.closest(".cb-content");
+    directoryScroll.current = scroller?.scrollTop || 0;
+    returnFocus.current = trigger;
+    setOpenedIds(ids => ids.includes(id) ? ids : [...ids,id]);
+    setEditRequest(edit ? {id} : null);
+    setSelectedId(id);
+  }
+  function backToTemplates() {
+    setEditRequest(null);
+    setSelectedId("");
+  }
+  useLayoutEffect(() => {
+    const scroller = pageRef.current?.closest(".cb-content");
+    if (selected) {
+      if (scroller) scroller.scrollTop = 0;
+      pageRef.current?.querySelector(".cb-template-detail-page:not([hidden]) [data-template-detail-title]")?.focus({preventScroll:true});
+    } else if (previousDetail.current) {
+      if (scroller) scroller.scrollTop = directoryScroll.current;
+      if (returnFocus.current?.isConnected) returnFocus.current.focus({preventScroll:true});
+    }
+    previousDetail.current = selected?.id || "";
+  }, [selected?.id]);
+  useEffect(() => {
+    if (selectedId && !selected) backToTemplates();
+  }, [selectedId, selected]);
 
   const sortedTemplates = useMemo(() => [...templates].sort((a,b) =>
     (sortOrder === "desc" ? -1 : 1) * String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" })
@@ -6130,7 +6153,8 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
   }
 
   return (
-    <div style={{ position: "relative" }}>
+    <div ref={pageRef} style={{ position: "relative" }}>
+      <div hidden={!!selected} className="cb-template-directory">
       <div className="cb-page-head">
         <div>
           <div className="cb-page-title cb-serif">Templates</div>
@@ -6187,17 +6211,32 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
         <table className="cb-table cb-template-table">
           <thead><tr><th scope="col" aria-sort={sortOrder === "asc" ? "ascending" : "descending"}>Template name</th><th scope="col">Main category</th><th scope="col" className="num">Tasks</th><th scope="col" aria-label="Actions" /></tr></thead>
           <tbody>
-            {sortedTemplates.map(t => (
-              <TemplateEditor
-                key={t.id} template={t} visible={visibleIds.has(t.id)} isAdmin={isAdmin} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
-                onAddTask={onAddTask} onUpdateTask={onUpdateTask} onDeleteTask={onDeleteTask} onMoveTask={onMoveTask} onDeleteTemplate={onDeleteTemplate}
-                onRenameTemplate={onRenameTemplate}
-              />
+            {sortedTemplates.filter(t => visibleIds.has(t.id)).map(t => (
+              <tr key={t.id} className="cb-template-summary" onClick={e => openTemplate(t.id, false, e.currentTarget.querySelector(".cb-template-name-button"))}>
+                <td><button type="button" className="cb-template-name-button" onClick={e => { e.stopPropagation(); openTemplate(t.id,false,e.currentTarget); }}>
+                  <span className="cb-template-icon"><ListTree size={16} /></span><span><strong>{t.name}</strong>
+                    {String(t.field || "").trim().toLowerCase() !== String(t.name || "").trim().toLowerCase() && t.field && <small>{t.field}</small>}
+                  </span>
+                </button></td>
+                <td><span className={`cb-template-category ${t.category ? "" : "cb-template-category-fallback"}`}>{t.category || "Use task types"}</span></td>
+                <td className="num cb-mono">{t.tasks.length}</td>
+                <td><div className="cb-template-row-actions">
+                  {isAdmin && <button type="button" className="cb-icon-btn" title="Edit template details" aria-label={`Edit template ${t.name}`} onClick={e => { e.stopPropagation(); openTemplate(t.id,true,e.currentTarget); }}><Edit3 size={14} /></button>}
+                  <button type="button" className="cb-template-view-button" aria-label={`View tasks for ${t.name}`} onClick={e => { e.stopPropagation(); openTemplate(t.id,false,e.currentTarget); }}>View tasks <ChevronRight size={15} /></button>
+                </div></td>
+              </tr>
             ))}
             {!visibleIds.size && <tr><td colSpan={4}><div className="cb-empty">{templates.length ? "No templates match your search or filters." : "No templates yet."}</div></td></tr>}
           </tbody>
         </table>
       </div>
+      </div>
+      {templates.filter(t => openedIds.includes(t.id)).map(t => (
+        <TemplateEditor key={t.id} template={t} active={selected?.id === t.id} editRequest={editRequest?.id === t.id ? editRequest : null}
+          onBack={backToTemplates} isAdmin={isAdmin} roles={roles} taskTypes={taskTypes} trackedMetrics={trackedMetrics}
+          onAddTask={onAddTask} onUpdateTask={onUpdateTask} onDeleteTask={onDeleteTask} onMoveTask={onMoveTask}
+          onDeleteTemplate={onDeleteTemplate} onRenameTemplate={onRenameTemplate} />
+      ))}
     </div>
   );
 }
