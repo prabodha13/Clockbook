@@ -6763,24 +6763,33 @@ def _create_task_record(payload: schemas.TaskCreate, current_member: models.Memb
     return task
 
 def _task_belongs_to_local_work_date(task: models.TaskInstance, member: models.Member, work_date):
-    """Return True when the task was created or actually worked on during work_date.
+    """Match today's actual work or an untouched task explicitly planned for today.
 
-    This is intentionally based on the member's configured timezone. An older task may still
-    qualify when it has a real timer segment on the recovery date, but an untouched task from
-    yesterday/last week cannot be used as a destination for today's forgotten time.
+    Continuations and Planner tasks may have been created on an earlier day.
+    Honour their planned date rather than their creation date. Existing tasks
+    already worked on today remain eligible; untouched future/missed/backlog
+    tasks must first be moved to today. Legacy unplanned tasks retain the
+    same-day creation fallback.
     """
-    if task.created_at and _utc_naive_to_local(task.created_at, member).date() == work_date:
-        return True
-    for seg in (task.segments or []):
+    segments = task.segments or []
+    for seg in segments:
         if not isinstance(seg, dict) or not seg.get("start"):
             continue
         try:
             seg_start = parse_utc_naive(seg.get("start"))
         except Exception:
             continue
-        if _utc_naive_to_local(seg_start, member).date() == work_date:
+        if seg_start is not None and _utc_naive_to_local(seg_start, member).date() == work_date:
             return True
-    return False
+    # Don't turn prior-day recorded time into today's work just because the
+    # task has been replanned. It must be submitted/continued first.
+    if segments:
+        return False
+    if task.execution_date is not None:
+        return task.execution_date == work_date
+    if task.plan_for_later:
+        return False
+    return bool(task.created_at and _utc_naive_to_local(task.created_at, member).date() == work_date)
 
 
 
