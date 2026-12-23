@@ -159,6 +159,8 @@ internal sealed class Companion : Form
         action.Click += (_, _) => ConfirmSelection(); pause.Click += (_, _) => Act(running,true);
         search.TextChanged += (_, _) => { dirty = true; awaitingQuery = true; queued = null; UpdateButtons(); };
         var menu = new ContextMenuStrip();
+        // Initialise before the menu callbacks capture the field; publish only once populated.
+        tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "ClockBook Quick Switch", ContextMenuStrip = menu, Visible = false };
         menu.Items.Add("Pair browser", null, (_, _) => Pair());
         menu.Items.Add("Quick Switch", null, (_, _) => ShowWindow());
         var hideItem = menu.Items.Add("Hide Quick Switch", null, (_, _) => HideWindow());
@@ -173,7 +175,7 @@ internal sealed class Companion : Form
         });
         menu.Items.Add("Check for updates", null, (_, _) => { nextUpdate = DateTime.UtcNow; CheckUpdate(true); });
         menu.Items.Add("Exit", null, (_, _) => { exited = true; Close(); });
-        tray = new NotifyIcon { Icon = appIcon ?? SystemIcons.Application, Text = "ClockBook Quick Switch", ContextMenuStrip = menu, Visible = true };
+        tray.Visible = true;
         tray.DoubleClick += (_, _) => ShowWindow();
         bridge.Message += raw => Ui(() => Receive(raw));
         bridge.Disconnected += () => Ui(() => { bool uncertain = pendingAction, confirmed = awaitingRefresh; Clear(); if (Visible && !message.Text.StartsWith("Timer update", StringComparison.Ordinal)) SetMessage(confirmed ? "Timer update confirmed. Current timer unavailable; check ClockBook." : uncertain ? "Timer update not confirmed. Check ClockBook before retrying." : "Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray."); });

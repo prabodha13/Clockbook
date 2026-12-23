@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -51,7 +52,11 @@ internal static class Palette
 internal sealed class PaletteButton : Button
 {
     bool hovering, pressing;
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool Primary { get; set; }
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal bool Quiet { get; set; }
     internal PaletteButton()
     {
@@ -87,7 +92,11 @@ internal sealed class PaletteButton : Button
 
 internal sealed class PaletteSurface : Panel
 {
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal Color Fill { get; set; } = Palette.Surface;
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal Color Stroke { get; set; } = Palette.Border;
     internal PaletteSurface()
     {
