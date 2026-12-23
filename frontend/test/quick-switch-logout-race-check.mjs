@@ -7,8 +7,8 @@ import {api,getToken,setToken,clearToken} from '../src/api.js';
 const entries=new Map();
 globalThis.sessionStorage={getItem:k=>entries.get(k)??null,setItem:(k,v)=>entries.set(k,v),removeItem:k=>entries.delete(k)};
 globalThis.window=new EventTarget();
-let revocations=0;
-window.addEventListener('clockbook-session-revoked',()=>revocations++);
+let revocations=0, lastRevocation;
+window.addEventListener('clockbook-session-revoked',event=>{revocations++;lastRevocation=event.detail;});
 const requests=[];
 globalThis.fetch=(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}));
 const app=fs.readFileSync(new URL('../src/App.jsx',import.meta.url),'utf8');
@@ -40,12 +40,28 @@ assert.equal(revocations,0,'intentional logout must not trigger unexpected revoc
 requests[1].resolve(new Response(null,{status:204}));
 await logout;
 assert.equal(auth,'login');
-// Real unexpected 401s still revoke the current session and invoke the
-// Quick Switch trust-forgetting listener, tested by the lifecycle check.
+// Generic 401s still revoke the current web session without deleting durable trust.
 setToken('new-session');
 const unexpected=api.getTasks().catch(e=>e);
 requests[2].resolve(new Response('{"detail":"Session no longer valid"}',{status:401}));
 assert.equal((await unexpected).status,401);
 assert.equal(revocations,1);
 assert.equal(getToken(),null);
-console.log('PASS: logout race preserves remembered trust; unexpected revocation remains enforced');
+assert.equal(lastRevocation.forgetQuickSwitchDevice,false);
+// Confirmed membership/instance errors keep the existing device-forgetting path.
+setToken('security-session');
+const security=api.getTasks().catch(e=>e);
+requests[3].resolve(new Response('{"detail":"Session membership is no longer valid"}',{status:401}));
+assert.equal((await security).status,401);
+assert.equal(revocations,2);
+assert.equal(lastRevocation.forgetQuickSwitchDevice,true);
+assert.equal(getToken(),null);
+// A delayed response from an old session must not revoke a newer one.
+setToken('old-session');
+const old=api.getTasks().catch(e=>e);
+setToken('replacement-session');
+requests[4].resolve(new Response('{"detail":"Session membership is no longer valid"}',{status:401}));
+assert.equal((await old).status,401);
+assert.equal(revocations,2);
+assert.equal(getToken(),'replacement-session');
+console.log('PASS: logout race preserves remembered trust; generic session loss disconnects; confirmed security failure forgets; stale response ignored');

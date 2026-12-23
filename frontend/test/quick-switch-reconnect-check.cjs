@@ -165,8 +165,23 @@ const wait=async fn=>{for(let i=0;i<100&&!fn();i++)await new Promise(r=>setTimeo
   await deviceModule.saveDevice(deviceScope,fake);
   const revoked=harness('navigate',withDevice);
   revoked.render();await wait(()=>revoked.sockets.length===1);
-  revoked.emit('clockbook-session-revoked');
+  // Railway may return a generic 401 while replacing instances. The transport
+  // must close, but the 90-day key remains and a fresh valid session can reconnect.
+  const originalExpiry=(await deviceModule.readDevice(deviceScope)).expires;
+  revoked.emit('clockbook-session-revoked',{detail:{forgetQuickSwitchDevice:false}});
+  assert.equal(revoked.sockets[0].readyState,3);
+  assert.equal((await deviceModule.readDevice(deviceScope)).expires,originalExpiry);
+  revoked.render({...withDevice,token:null,scope:'',rememberScope:''});
+  assert.equal(revoked.sockets.length,1);
+  revoked.render({...withDevice,token:'post-deploy-login'});
+  await wait(()=>revoked.sockets.length===2);
+  const postDeploy=revoked.sockets[1];
+  postDeploy.open();
+  assert.equal(postDeploy.sent[0].type,'remember');
+  // Explicit security rejection still clears the credential, even before pairing.
+  revoked.emit('clockbook-session-revoked',{detail:{forgetQuickSwitchDevice:true}});
   await wait(()=>!records.has('remembered'));
+  assert.equal(postDeploy.readyState,3);
   assert.equal(revoked.sockets[0].readyState,3);
   await deviceModule.saveDevice(deviceScope,fake);
   records.get('remembered').expires=Date.now()-1;
