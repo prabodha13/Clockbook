@@ -63,6 +63,11 @@ Require(QuickSwitchLayout.TimerHeight(34,76,false,false,false)==34,"idle timer u
 Require(QuickSwitchLayout.TimerHeight(34,76,true,false,false)==76,"running timer expands");
 Require(QuickSwitchLayout.TimerHeight(34,76,false,true,true)==76,"confirmation refresh keeps timer panel stable");
 Require(QuickSwitchLayout.TimerHeight(34,76,false,false,true)==34,"paused timer releases list space");
+Require(QuickSwitchLayout.ShowTaskSkeleton(true,true,false,false),"connected initial load uses task skeleton");
+Require(QuickSwitchLayout.ShowTaskSkeleton(true,false,false,true),"unresolved empty search uses task skeleton");
+Require(!QuickSwitchLayout.ShowTaskSkeleton(true,false,true,true),"existing search results stay visible while refreshing");
+Require(!QuickSwitchLayout.ShowTaskSkeleton(true,false,false,false),"confirmed empty list does not blink on passive refresh");
+Require(!QuickSwitchLayout.ShowTaskSkeleton(false,true,false,true),"disconnected state never shows skeleton");
 Require(QuickSwitchLayout.RowHeight(32,15,2,8,51)==57,"task row reserves two title lines and detail");
 Require(QuickSwitchLayout.RowHeight(400,100,2,8,51)==255,"WinForms row height limit");
 Require(QuickSwitchLayout.WrapTitle("Short title",s=>s.Length<=20)==("Short title",""),"short task title remains on one line");

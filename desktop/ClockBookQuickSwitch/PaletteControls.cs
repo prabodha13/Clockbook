@@ -121,3 +121,73 @@ internal sealed class BufferedLayout : TableLayoutPanel
 {
     internal BufferedLayout() => SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw,true);
 }
+
+// Static skeletons match the card/list geometry. No animation timer means
+// the placeholders cannot introduce recurring flashes or resize repaint work.
+internal sealed class LoadingSkeleton : Control
+{
+    readonly bool current;
+    int rowHeight=64;
+    internal LoadingSkeleton(bool currentTimer)
+    {
+        current=currentTimer;
+        Dock=DockStyle.Fill;
+        Visible=false;
+        TabStop=false;
+        BackColor=current ? Palette.TimerSurface : Palette.Background;
+        AccessibleName=current ? "Loading current timer" : "Loading tasks";
+        SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw,true);
+        SetStyle(ControlStyles.Selectable,false);
+    }
+    internal void SetRowHeight(int height)
+    {
+        if(rowHeight==height) return;
+        rowHeight=Math.Max(1,height);
+        Invalidate();
+    }
+    int D(int logical) => Math.Max(1,(int)Math.Round(logical*DeviceDpi/96.0));
+    void Bar(Graphics g,Brush brush,int x,int y,int w,int h)
+    {
+        if(w<2 || h<2 || x<0 || y<0 || x+w>Width || y+ h>Height) return;
+        using var path=Palette.Rounded(new Rectangle(x,y,w,h),D(4));
+        g.FillPath(brush,path);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        using var primary=new SolidBrush(current ? Color.FromArgb(66,88,78) : Color.FromArgb(59,69,76));
+        using var secondary=new SolidBrush(current ? Color.FromArgb(57,76,67) : Color.FromArgb(48,57,63));
+        if(current)
+        {
+            int right=Math.Min(D(130),Width/3);
+            int left=Math.Max(1,Width-right-D(22));
+            int center=Height/2;
+            Bar(g,secondary,0,D(3),Math.Min(left,D(95)),D(10));
+            Bar(g,primary,0,center-D(6),left*4/5,D(14));
+            Bar(g,secondary,0,Height-D(15),left/2,D(10));
+            Bar(g,primary,Width-right,Math.Max(0,D(6)),right,D(19));
+            Bar(g,secondary,Width-right,Math.Max(0,Height-D(32)),right,D(28));
+            return;
+        }
+        int pad=D(12), textX=D(31);
+        int endWidth=Math.Min(D(80),Width/5);
+        int textWidth=Math.Max(0,Width-textX-endWidth-pad-D(16));
+        for(int i=0;i<Math.Min(6,Math.Max(1,Height/rowHeight));i++)
+        {
+            int top=i*rowHeight;
+            int mid=top+rowHeight/2;
+            Bar(g,secondary,pad,mid-D(4),D(8),D(8));
+            Bar(g,primary,textX,mid-D(14),textWidth*(i%3==1?3:4)/5,D(12));
+            Bar(g,secondary,textX,mid+D(4),textWidth*(i%2==0?2:3)/5,D(10));
+            Bar(g,secondary,Width-pad-endWidth,mid-D(5),endWidth,D(10));
+            if(top+rowHeight-1<Height)
+            {
+                using var pen=new Pen(Palette.Divider);
+                g.DrawLine(pen,pad,top+rowHeight-1,Math.Max(pad,Width-pad),top+rowHeight-1);
+            }
+        }
+    }
+}

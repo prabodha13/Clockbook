@@ -33,6 +33,7 @@ internal sealed class Companion : Form
     readonly Label connection = new() { AccessibleName = "ClockBook connection state", Text = "● Disconnected", Dock = DockStyle.Right, ForeColor = Palette.Muted, Font = new Font("Segoe UI",9), TextAlign = ContentAlignment.MiddleRight };
     readonly PaletteButton close = new() { Text = "×", Dock = DockStyle.Right, Quiet = true, AccessibleName = "Hide Quick Switch", TabStop = false };
     readonly PaletteSurface currently = new() { Dock = DockStyle.Fill, Fill = Palette.TimerSurface, Stroke = Palette.Divider, Margin = System.Windows.Forms.Padding.Empty };
+    readonly LoadingSkeleton currentSkeleton = new(true);
     readonly BufferedPanel trackingText = new() { Dock = DockStyle.Fill, BackColor = Color.Transparent };
     readonly Label trackingCaption = new() { Text = "NOW TRACKING", Dock = DockStyle.Top, Font = new Font("Segoe UI Semibold",9), ForeColor = Palette.Accent, BackColor = Color.Transparent };
     readonly Label tracking = new() { AutoEllipsis = true, Dock = DockStyle.Fill, Font = new Font("Segoe UI Semibold",11), ForeColor = Palette.Text, BackColor = Color.Transparent, TextAlign = ContentAlignment.MiddleLeft };
@@ -46,6 +47,7 @@ internal sealed class Companion : Form
     readonly Label section = new() { Text = "YOUR TASKS", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Palette.Muted, Font = new Font("Segoe UI Semibold",9), Margin = System.Windows.Forms.Padding.Empty };
     readonly BufferedPanel resultsHost = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
     readonly ListBox results = new() { Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false, BorderStyle = BorderStyle.None, BackColor = Palette.Background, ForeColor = Palette.Text, Font = new Font("Segoe UI",10), Margin = System.Windows.Forms.Padding.Empty };
+    readonly LoadingSkeleton taskSkeleton = new(false);
     readonly Label emptyState = new() { Dock = DockStyle.Fill, Text = "Connect to ClockBook to see your tasks", ForeColor = Palette.Muted, Font = new Font("Segoe UI",10), TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true };
     readonly Label message = new() { Dock = DockStyle.Fill, ForeColor = Palette.Muted, Font = new Font("Segoe UI",9), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Margin = System.Windows.Forms.Padding.Empty };
     readonly BufferedPanel footer = new() { Dock = DockStyle.Fill, Margin = System.Windows.Forms.Padding.Empty };
@@ -65,7 +67,8 @@ internal sealed class Companion : Form
     int latestUnfilteredCount = -1;
     const TextFormatFlags RowTextFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
     int compactTrackingHeight, expandedTrackingHeight;
-    bool trackingExpanded;
+    bool trackingExpanded, initialLoading;
+    bool IsInitialLoading => initialLoading && bridge.Connected && !sessionLocked;
     string hoverTip = "";
 
     string serviceMessage = "";
@@ -144,7 +147,7 @@ internal sealed class Companion : Form
         controlsTip.SetToolTip(help,"Up/down to navigate · Enter to confirm · Esc to hide");
         trackingText.Controls.Add(tracking); trackingText.Controls.Add(trackingDetail); trackingText.Controls.Add(trackingCaption);
         timerColumn.Controls.Add(timerDisplay); timerColumn.Controls.Add(pause);
-        currently.Controls.Add(trackingText); currently.Controls.Add(timerColumn);
+        currently.Controls.Add(trackingText); currently.Controls.Add(timerColumn); currently.Controls.Add(currentSkeleton);
         controlsTip.SetToolTip(tracking,"");
         searchPanel.Controls.Add(search); searchPanel.Controls.Add(searchKey);
         searchPanel.Resize += (_,_) => LayoutSearch();
@@ -152,7 +155,7 @@ internal sealed class Companion : Form
         searchKey.Click += (_,_) => search.Focus();
         search.GotFocus += (_,_) => { searchPanel.Stroke = Palette.Accent; searchPanel.Invalidate(); };
         search.LostFocus += (_,_) => { searchPanel.Stroke = Palette.Border; searchPanel.Invalidate(); };
-        resultsHost.Controls.Add(results); resultsHost.Controls.Add(emptyState);
+        resultsHost.Controls.Add(results); resultsHost.Controls.Add(emptyState); resultsHost.Controls.Add(taskSkeleton);
         footer.Controls.Add(help); footer.Controls.Add(action);
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         for (int i=0; i<7; i++) layout.RowStyles.Add(new RowStyle(i==4 ? SizeType.Percent : SizeType.Absolute,i==4 ? 100 : 1));
@@ -254,7 +257,7 @@ internal sealed class Companion : Form
         Padding = new Padding(D(14));
         compactTrackingHeight = Math.Max(D(42),trackingLine+D(20));
         expandedTrackingHeight = Math.Max(D(110),trackingLine*2+detail*2+D(24));
-        int timerHeight = QuickSwitchLayout.TimerHeight(compactTrackingHeight,expandedTrackingHeight,running!=null,awaitingRefresh,trackingExpanded);
+        int timerHeight = QuickSwitchLayout.TimerHeight(compactTrackingHeight,expandedTrackingHeight,running!=null || IsInitialLoading,awaitingRefresh,trackingExpanded);
         trackingExpanded = timerHeight == expandedTrackingHeight;
         int[] heights = {Math.Max(D(40),header+D(10)),timerHeight+D(8),
             Math.Max(D(46),search.PreferredHeight+D(20))+D(6),Math.Max(D(25),detail+D(8)),
@@ -271,6 +274,7 @@ internal sealed class Companion : Form
         action.Width=Math.Max(D(148),TextRenderer.MeasureText(g,"Action unavailable",action.Font).Width+D(18));
         footer.Padding=new Padding(0,D(4),0,0); help.Padding=new Padding(0,0,D(8),0);
         results.ItemHeight=QuickSwitchLayout.RowHeight(titleLine*2,detail,D(3),D(14),D(64));
+        taskSkeleton.SetRowHeight(results.ItemHeight);
         int fixedHeight=heights.Sum()+Padding.Vertical+expandedTrackingHeight-timerHeight;
         int chromeW=Width-ClientSize.Width,chromeH=Height-ClientSize.Height;
         int availableW=Math.Max(1,work.Width-D(12)-chromeW),availableH=Math.Max(1,work.Height-D(12)-chromeH);
@@ -466,9 +470,19 @@ internal sealed class Companion : Form
         var savedScreen = prefs.X == -1 && prefs.Y == -1 ? null : Screen.AllScreens.FirstOrDefault(s => s.WorkingArea.Contains(point));
         if (savedScreen == null)
             point = new Point(screen.WorkingArea.Left + (screen.WorkingArea.Width - Width) / 2, screen.WorkingArea.Top + (screen.WorkingArea.Height - Height) / 3);
+        // Set the first visual state before the form becomes visible, avoiding
+        // a flash of the empty or no-timer state while the first snapshot loads.
+        initialLoading=bridge.Connected;
+        SetMessage(initialLoading ? "Loading your tasks…" :
+            "Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray.");
+        UpdateTracking(); UpdateButtons();
         Location = point; Show(); ApplyDpiLayout(DeviceDpi,(savedScreen ?? Screen.FromHandle(Handle)).WorkingArea); Activate(); search.Focus();
-        if (!bridge.Connected) SetMessage("Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray.");
-        else { SetMessage("Loading your tasks…"); RequestRead(true); }
+        if (bridge.Connected) RequestRead(true);
+        else {
+            initialLoading=false;
+            SetMessage("Open ClockBook and sign in to use Quick Switch. Pair the browser from the tray.");
+            UpdateTracking(); UpdateButtons();
+        }
     }
     void HideWindow(bool force = false)
     {
@@ -593,7 +607,16 @@ internal sealed class Companion : Form
     void UpdateEmptyState()
     {
         bool none=results.Items.Count==0;
-        if(emptyState.Visible!=none) emptyState.Visible=none;
+        bool loading=QuickSwitchLayout.ShowTaskSkeleton(bridge.Connected && !sessionLocked,IsInitialLoading,!none,awaitingQuery);
+        // Explicitly set child visibility even when the form is hidden:
+        // Control.Visible otherwise reports the inherited hidden state.
+        results.Visible=!loading;
+        emptyState.Visible=none && !loading;
+        taskSkeleton.Visible=loading;
+        if(loading) {
+            if(resultsHost.Controls.GetChildIndex(taskSkeleton)!=0) taskSkeleton.BringToFront();
+            return;
+        }
         if(!none) return;
         if(resultsHost.Controls.GetChildIndex(emptyState)!=0) emptyState.BringToFront();
         emptyState.Text = !bridge.Connected ? "Connect to ClockBook to see your tasks" :
@@ -615,7 +638,7 @@ internal sealed class Companion : Form
     }
     void Clear()
     {
-        pending = null; pendingAction = false; queued = null; awaitingRefresh = false; awaitingQuery = false;
+        pending = null; pendingAction = false; queued = null; awaitingRefresh = false; awaitingQuery = false; initialLoading=false;
         snapshotAt = default; confirmedUntil = default; latestUnfilteredCount=-1;
         ClearRowTip();
         running = null; previousTaskId = null; results.Items.Clear(); dirty = false; UpdateTracking(); UpdateButtons();
@@ -650,6 +673,11 @@ internal sealed class Companion : Form
         if (sessionLocked || !Visible || pending != null || !bridge.Connected) return;
         dirty = false; string id = Guid.NewGuid().ToString("N"); pending = id; pendingAction = false;
         deadline = DateTime.UtcNow.AddSeconds(9); lastRead = DateTime.UtcNow;
+        if(snapshotAt==default && !awaitingRefresh && !initialLoading) {
+            initialLoading=true;
+            SetMessage("Loading your tasks…");
+            UpdateTracking();
+        }
         UpdateButtons();
         if (!await bridge.Send(new {v=1,type="read",id,query=search.Text,refresh}) && pending == id) { Clear(); SetMessage("ClockBook is unavailable."); }
     }
@@ -697,7 +725,7 @@ internal sealed class Companion : Form
             previousTaskId = m.GetProperty("previous").GetString();
             string? selected = (results.SelectedItem as TaskRow)?.id ?? previousTaskId;
             running = m.GetProperty("running").Deserialize<TaskRow>();
-            snapshotAt = DateTime.UtcNow;
+            snapshotAt = DateTime.UtcNow; initialLoading=false;
             bool justConfirmed = awaitingRefresh; awaitingRefresh = false; awaitingQuery = false;
             if (justConfirmed) confirmedUntil = DateTime.UtcNow.AddSeconds(5);
             // Do not clear/reselect identical rows every few seconds. Preserve scroll
@@ -734,6 +762,7 @@ internal sealed class Companion : Form
     }
     void UpdateTracking()
     {
+        bool loading=IsInitialLoading;
         bool active=running!=null && bridge.Connected && !awaitingRefresh;
         string name=awaitingRefresh ? "Refreshing current timer…" : !bridge.Connected ? "No timer available" : running?.name ?? "No timer running";
         string detail=active ? running!.client : "";
@@ -744,7 +773,10 @@ internal sealed class Companion : Form
         if(timerDisplay.Text!=elapsed) timerDisplay.Text=elapsed;
         trackingCaption.Visible=active;
         trackingDetail.Visible=active;
-        timerColumn.Visible=active;
+        trackingText.Visible=!loading;
+        timerColumn.Visible=active && !loading;
+        currentSkeleton.Visible=loading;
+        if(loading && currently.Controls.GetChildIndex(currentSkeleton)!=0) currentSkeleton.BringToFront();
     }
     bool UpdateIdle => !sessionLocked && !Visible && !bridge.ReconnectPending && !dialogOpen && !pendingAction && !exited && DateTime.UtcNow >= pairingUntil;
     async void CheckUpdate(bool manual = false)
@@ -785,7 +817,7 @@ internal sealed class Companion : Form
     void UpdateTrackingLayout()
     {
         if (compactTrackingHeight == 0 || applyingLayout) return;
-        int next = QuickSwitchLayout.TimerHeight(compactTrackingHeight,expandedTrackingHeight,running!=null,awaitingRefresh,trackingExpanded);
+        int next = QuickSwitchLayout.TimerHeight(compactTrackingHeight,expandedTrackingHeight,running!=null || IsInitialLoading,awaitingRefresh,trackingExpanded);
         next += D(8);
         if (layout.RowStyles[1].Height == next) return;
         trackingExpanded = next-D(8) == expandedTrackingHeight;

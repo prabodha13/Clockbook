@@ -10,6 +10,11 @@ internal static class QuickSwitchLayout
     internal static int TimerHeight(int compact, int expanded, bool running, bool refreshing, bool wasExpanded)
         => running || (refreshing && wasExpanded) ? expanded : compact;
 
+    // Only render placeholders for initial loads or unresolved searches with
+    // no existing rows. An empty but confirmed result remains an empty state.
+    internal static bool ShowTaskSkeleton(bool connected,bool initial,bool hasRows,bool searching)
+        => connected && !hasRows && (initial || searching);
+
     internal static int RowHeight(int twoTitleLines, int detail, int gap, int padding, int minimum)
         => Math.Min(255, Math.Max(minimum, twoTitleLines + detail + gap + padding));
 
