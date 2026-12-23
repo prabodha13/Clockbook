@@ -6160,8 +6160,36 @@ function Templates({ templates, isAdmin, roles, taskTypes, trackedMetrics, onAdd
   );
 }
 
-function ClientRow({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pods = [], onAssignPod, allClients, onUpdateClient, onDeleteClient, onAddAccount, onDeleteAccount, onMergeClients, initialExpanded = false }) {
-  const [expanded, setExpanded] = useState(initialExpanded);
+function ClientDialog({ title, onClose, drawer = false, children }) {
+  const panelRef = useRef(null);
+  const closeRef = useRef(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    closeRef.current?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
+  function handleKeyDown(e) {
+    if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+    if (e.key !== "Tab") return;
+    const focusable = Array.from(panelRef.current?.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]') || []).filter(el => el.getClientRects().length);
+    const first = focusable[0], last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+  }
+  return (
+    <div className={`cb-overlay ${drawer ? "cb-client-drawer-overlay" : ""}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={panelRef} className={drawer ? "cb-client-drawer" : "cb-modal"} role="dialog" aria-modal="true" aria-label={title} onKeyDown={handleKeyDown}>
+        <div className="cb-modal-head">
+          <div className="cb-modal-title">{title}</div>
+          <button type="button" ref={closeRef} className="cb-icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
+        </div>
+        <div className={drawer ? "cb-client-drawer-body" : "cb-modal-body"}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function ClientDetail({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pods = [], onAssignPod, allClients, onUpdateClient, onDeleteClient, onAddAccount, onDeleteAccount, onMergeClients, onClose }) {
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -6260,19 +6288,19 @@ function ClientRow({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pod
   }
 
   return (
-    <div>
+    <ClientDialog title="Client details" onClose={onClose} drawer>
       {isEditingName ? (
         <div className="cb-row" style={{ background: "var(--paper)" }}>
           <div className="cb-row-main" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <input spellCheck={false} lang="en"
               className="cb-input" style={{ maxWidth: 320 }} value={editedName}
               onChange={(e) => setEditedName(e.target.value)} autoFocus placeholder="Client name"
-              onKeyDown={(e) => { if (e.key === "Enter") saveClientName(); if (e.key === "Escape") setIsEditingName(false); }}
+              onKeyDown={(e) => { if (e.key === "Enter") saveClientName(); if (e.key === "Escape") { e.stopPropagation(); setIsEditingName(false); } }}
             />
             <input spellCheck={false} lang="en"
               className="cb-input" style={{ maxWidth: 140 }} value={editedCode}
               onChange={(e) => setEditedCode(e.target.value)} placeholder="Client code"
-              onKeyDown={(e) => { if (e.key === "Enter") saveClientName(); if (e.key === "Escape") setIsEditingName(false); }}
+              onKeyDown={(e) => { if (e.key === "Enter") saveClientName(); if (e.key === "Escape") { e.stopPropagation(); setIsEditingName(false); } }}
             />
             <button className="cb-btn cb-btn-sm cb-btn-primary" disabled={renaming} onClick={saveClientName}>Save</button>
             <button className="cb-btn cb-btn-sm cb-btn-ghost" disabled={renaming} onClick={() => setIsEditingName(false)}>Cancel</button>
@@ -6280,48 +6308,40 @@ function ClientRow({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pod
           </div>
         </div>
       ) : (
-        <button className="cb-client-row-toggle" onClick={() => setExpanded((v) => !v)}>
-          <div className="cb-row-main">
-            <div className="cb-row-task" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              {client.name}
-              {isAdmin && (
-                <span
-                  role="button" tabIndex={0} title="Edit client name" onClick={startEditingName}
-                  onKeyDown={(e) => { if (e.key === "Enter") startEditingName(e); }}
-                  className="cb-icon-btn" style={{ padding: 3 }}
-                >
-                  <Edit3 size={13} />
-                </span>
-              )}
+        <div className="cb-client-profile">
+          <div className="cb-client-profile-name">
+            <div className="cb-client-avatar"><Building2 size={22} /></div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="cb-client-name">{client.name}</div>
+              <div className="cb-hint">{client.code || "Code missing"}</div>
             </div>
-            <div className="cb-row-meta">
-              {client.code ? <span>Code: {client.code}</span> : <span>Code missing</span>}
-              {taskCount} task{taskCount === 1 ? "" : "s"} tracked, {bankAccounts.length} bank account{bankAccounts.length === 1 ? "" : "s"}
-            </div>
+            {isAdmin && <button type="button" className="cb-btn cb-btn-sm" onClick={startEditingName}><Edit3 size={13} />Edit</button>}
           </div>
-          <ChevronDown size={16} style={{ transform: expanded ? "rotate(180deg)" : "none", transition: "transform 0.15s" }} />
-        </button>
+          <div className="cb-client-metrics">
+            <div><strong>{taskCount}</strong><span>Tasks tracked</span></div>
+            <div><strong>{bankAccounts.length}</strong><span>Bank accounts</span></div>
+          </div>
+        </div>
       )}
-      {expanded && (
-        <div className="cb-client-detail">
-          <div className="cb-hint" style={{ marginBottom: 8 }}>Client pod</div>
-          {canAssignPod ? <select className="cb-input" value={client.pod_id || ""} onChange={async (e) => { try { await onAssignPod(client.id, e.target.value); } catch (err) { setError(err.message); } }} style={{ maxWidth: 280, marginBottom: 12 }}>
+        <div className="cb-client-drawer-section">
+          <div className="cb-client-section-title">Client pod</div>
+          {canAssignPod ? <select className="cb-input" aria-label="Client pod" value={client.pod_id || ""} onChange={async (e) => { try { await onAssignPod(client.id, e.target.value); } catch (err) { setError(err.message); } }} style={{ maxWidth: 280, marginBottom: 12 }}>
             <option value="">Unassigned (report restricted)</option>
             {pods.map((pod) => <option key={pod.id} value={pod.id}>{pod.name}</option>)}
           </select> : <div className="cb-hint" style={{ marginBottom: 12 }}>{pods.find((pod) => pod.id === client.pod_id)?.name || "Unassigned"}</div>}
-          <div className="cb-hint" style={{ marginBottom: 8 }}>Bank accounts</div>
+          <div className="cb-client-section-title cb-client-bank-title">Bank accounts</div>
           {bankAccounts.length === 0 && <div className="cb-hint" style={{ marginBottom: 8 }}>No bank accounts added yet.</div>}
           {bankAccounts.map((a) => (
             <div key={a.id} className="cb-client-account-row">
               <div style={{ fontSize: 13.5 }}>{a.name}</div>
               {isAdmin && (
-                <button className="cb-icon-btn cb-btn-danger" onClick={() => handleDeleteAccount(a.id)}><Trash2 size={13} /></button>
+                <button className="cb-icon-btn cb-btn-danger" aria-label={`Delete bank account ${a.name}`} onClick={() => handleDeleteAccount(a.id)}><Trash2 size={13} /></button>
               )}
             </div>
           ))}
           <form onSubmit={submitAccount} style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <input spellCheck={false} lang="en" className="cb-input" placeholder="e.g. ANZ Business Checking" value={name} onChange={(e) => setName(e.target.value)} />
-            <button type="submit" className="cb-btn cb-btn-sm" disabled={busy} style={{ flexShrink: 0 }}><Plus size={13} />Add account</button>
+            <input spellCheck={false} lang="en" className="cb-input" aria-label="Bank account name" placeholder="Bank account name" value={name} onChange={(e) => setName(e.target.value)} />
+            <button type="submit" className="cb-btn cb-btn-sm" disabled={busy} style={{ flexShrink: 0 }}><Plus size={13} />Add bank account</button>
           </form>
           {isAdmin && (
             <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--line)" }}>
@@ -6362,8 +6382,7 @@ function ClientRow({ client, taskCount, bankAccounts, isAdmin, canAssignPod, pod
           )}
           {error && <div className="cb-error" style={{ marginTop: 6 }}>{error}</div>}
         </div>
-      )}
-    </div>
+    </ClientDialog>
   );
 }
 
@@ -6538,26 +6557,54 @@ function Clients({ clients, tasks, bankAccounts, pods = [], isAdmin, canAssignPo
   const [searchQuery, setSearchQuery] = useState(karbonSetup?.code || "");
   const [showImport, setShowImport] = useState(false);
   const [error, setError] = useState("");
+  const [showAdd, setShowAdd] = useState(karbonSetup?.kind === "client");
+  const [sortOrder, setSortOrder] = useState("asc");
+  const [codeFilter, setCodeFilter] = useState("all");
+  // null allows Karbon to open the matching client automatically; "" is an explicit close.
+  const [selectedId, setSelectedId] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const autoClient = karbonSetup && clients.find(c => String(c.code || "").trim().toUpperCase() === karbonSetup.code);
+  const selected = clients.find(c => c.id === (selectedId === null ? autoClient?.id : selectedId));
+  const showPod = isAdmin || canAssignPod;
+  const taskCounts = useMemo(() => {
+    const counts = new Map();
+    for (const task of tasks) counts.set(task.client_id, (counts.get(task.client_id) || 0) + 1);
+    return counts;
+  }, [tasks]);
+  const accountsByClient = useMemo(() => {
+    const groups = new Map();
+    for (const account of bankAccounts) {
+      if (!groups.has(account.client_id)) groups.set(account.client_id, []);
+      groups.get(account.client_id).push(account);
+    }
+    return groups;
+  }, [bankAccounts]);
 
   const visibleClients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return [...clients]
-      .sort((a, b) => (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" }))
+      .sort((a, b) => (sortOrder === "desc" ? -1 : 1) * (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" }))
+      .filter(c => codeFilter !== "missing" || !String(c.code || "").trim())
       .filter((c) => !q || (c.name || "").toLowerCase().includes(q) || (c.code || "").toLowerCase().includes(q));
-  }, [clients, searchQuery]);
+  }, [clients, searchQuery, sortOrder, codeFilter]);
 
   async function submit(e) {
     e.preventDefault();
     if (!name.trim()) { setError("Enter a client name"); return; }
     if (!code.trim()) { setError("Client code is required"); return; }
+    if (adding) return;
+    setAdding(true);
     try {
       await onAdd(name, code);
       setName("");
       setCode("");
       setError("");
+      setShowAdd(false);
     } catch (err) {
       setError(err.message);
       setTimeout(() => setError(""), 4000);
+    } finally {
+      setAdding(false);
     }
   }
 
@@ -6566,43 +6613,60 @@ function Clients({ clients, tasks, bankAccounts, pods = [], isAdmin, canAssignPo
       <div className="cb-page-head">
         <div>
           <div className="cb-page-title cb-serif">Clients</div>
-          <div className="cb-page-sub">Every task on the dashboard is tracked against one of these. Click a client to manage its bank accounts.</div>
+          <div className="cb-page-sub">Manage clients, client codes and their bank accounts.</div>
         </div>
-        {isAdmin && <button type="button" className="cb-btn" onClick={() => setShowImport(true)}><FileSpreadsheet size={14} />Import CSV</button>}
+        <div className="cb-client-actions">
+          {isAdmin && <button type="button" className="cb-btn" onClick={() => setShowImport(true)}><FileSpreadsheet size={14} />Import CSV</button>}
+          <button type="button" className="cb-btn cb-btn-primary" onClick={() => setShowAdd(true)}><Plus size={15} />New client</button>
+        </div>
       </div>
       {karbonSetup && <div className="cb-hint" style={{marginBottom: 10}}>{karbonSetup.kind === "client" ? "Review the prefilled client details and add the client. Add bank accounts if needed." : "Add the required bank accounts to the selected client."} Reopen the Karbon work item when setup is complete.</div>}
-      <form onSubmit={submit} style={{ display: "flex", gap: 8, marginBottom: 10, maxWidth: 560 }}>
-        <input spellCheck={false} lang="en" className="cb-input" placeholder="New client name" value={name} onChange={(e) => setName(e.target.value)} required />
-        <input spellCheck={false} lang="en" className="cb-input" style={{ maxWidth: 160 }} placeholder="Client code" value={code} onChange={(e) => setCode(e.target.value)} required />
-        <button type="submit" className="cb-btn cb-btn-primary" style={{ flexShrink: 0 }}><Plus size={15} />Add</button>
-      </form>
-      {error && <div className="cb-error" style={{ marginBottom: 10 }}>{error}</div>}
-      <div style={{ position: "relative", maxWidth: 420, marginBottom: 12 }}>
-        <Search size={15} style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", color: "var(--ink-soft)", pointerEvents: "none" }} />
-        <input spellCheck={false} lang="en"
-          className="cb-input"
-          style={{ paddingLeft: 34 }}
-          placeholder="Search clients by name or code..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-        />
+      <div className="cb-client-toolbar">
+        <div className="cb-client-search">
+          <Search size={15} />
+          <input spellCheck={false} lang="en" className="cb-input" aria-label="Search clients" placeholder="Search clients by name or code..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+        </div>
+        <select className="cb-input" aria-label="Client code filter" value={codeFilter} onChange={e => setCodeFilter(e.target.value)}>
+          <option value="all">All clients</option><option value="missing">Missing code</option>
+        </select>
+        <select className="cb-input" aria-label="Client sort order" value={sortOrder} onChange={e => setSortOrder(e.target.value)}>
+          <option value="asc">Name: A–Z</option><option value="desc">Name: Z–A</option>
+        </select>
+        <span className="cb-client-count">{visibleClients.length === clients.length ? clients.length : `${visibleClients.length} of ${clients.length}`} clients</span>
       </div>
-      <div className="cb-card-list">
-        {clients.length === 0 && <div className="cb-empty">No clients yet. Add your first one above.</div>}
-        {clients.length > 0 && visibleClients.length === 0 && <div className="cb-empty">No clients match your search.</div>}
-        {visibleClients.map((c) => {
-          const count = tasks.filter((t) => t.client_id === c.id).length;
-          const accounts = bankAccounts.filter((a) => a.client_id === c.id);
-          return (
-            <ClientRow
-              key={c.id} client={c} taskCount={count} bankAccounts={accounts} initialExpanded={!!karbonSetup && String(c.code || "").trim().toUpperCase() === karbonSetup.code} isAdmin={isAdmin} canAssignPod={canAssignPod} pods={pods} onAssignPod={onAssignPod} allClients={clients}
-              onUpdateClient={onUpdate} onDeleteClient={onDelete} onAddAccount={onAddAccount} onDeleteAccount={onDeleteAccount}
-              onMergeClients={onMergeClients}
-            />
-          );
-        })}
+      <div className="cb-table-wrap">
+        <table className="cb-table cb-client-table">
+          <thead><tr><th scope="col" aria-sort={sortOrder === "asc" ? "ascending" : "descending"}>Client name</th><th scope="col">Client code</th>{showPod && <th scope="col">Pod</th>}<th scope="col" className="num">Tasks tracked</th><th scope="col" className="num">Bank accounts</th><th scope="col" aria-label="Details" /></tr></thead>
+          <tbody>
+            {visibleClients.map(c => (
+              <tr key={c.id} onClick={() => setSelectedId(c.id)}>
+                <td><button type="button" className="cb-client-table-name" onClick={e => { e.stopPropagation(); setSelectedId(c.id); }}><span className="cb-client-avatar"><Building2 size={15} /></span><span>{c.name}</span></button></td>
+                <td>{c.code ? <span className="cb-client-code">{c.code}</span> : <span className="cb-client-missing-code">Code missing</span>}</td>
+                {showPod && <td>{pods.find(pod => pod.id === c.pod_id)?.name || "Unassigned"}</td>}
+                <td className="num cb-mono">{taskCounts.get(c.id) || 0}</td>
+                <td className="num cb-mono">{(accountsByClient.get(c.id) || []).length}</td>
+                <td><span className="cb-client-view">View <ChevronRight size={15} /></span></td>
+              </tr>
+            ))}
+            {!visibleClients.length && <tr><td colSpan={showPod ? 6 : 5}><div className="cb-empty">{clients.length ? "No clients match your search or filters." : "No clients yet. Add your first client."}</div></td></tr>}
+          </tbody>
+        </table>
       </div>
-      {showImport && <ClientImportModal onClose={() => setShowImport(false)} onImport={onImport} />}
+      {showAdd && <ClientDialog title="New client" onClose={() => { if (!adding) setShowAdd(false); }}>
+        <form onSubmit={submit} className="cb-client-add-form">
+          <label className="cb-field">Client name<input spellCheck={false} lang="en" className="cb-input" placeholder="New client name" value={name} onChange={e => setName(e.target.value)} required /></label>
+          <label className="cb-field">Client code<input spellCheck={false} lang="en" className="cb-input" placeholder="Client code" value={code} onChange={e => setCode(e.target.value)} required /></label>
+          {error && <div className="cb-error" role="alert">{error}</div>}
+          <div className="cb-client-actions"><button type="button" className="cb-btn" disabled={adding} onClick={() => setShowAdd(false)}>Cancel</button><button type="submit" className="cb-btn cb-btn-primary" disabled={adding}>{adding ? "Adding..." : "Add client"}</button></div>
+        </form>
+      </ClientDialog>}
+      {!showAdd && !showImport && selected && <ClientDetail
+        key={selected.id} client={selected} taskCount={taskCounts.get(selected.id) || 0} bankAccounts={accountsByClient.get(selected.id) || []}
+        isAdmin={isAdmin} canAssignPod={canAssignPod} pods={pods} onAssignPod={onAssignPod} allClients={clients}
+        onUpdateClient={onUpdate} onDeleteClient={onDelete} onAddAccount={onAddAccount} onDeleteAccount={onDeleteAccount}
+        onMergeClients={onMergeClients} onClose={() => setSelectedId("")}
+      />}
+      {showImport && isAdmin && <ClientImportModal onClose={() => setShowImport(false)} onImport={onImport} />}
     </div>
   );
 }
